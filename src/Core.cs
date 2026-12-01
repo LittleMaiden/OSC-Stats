@@ -450,7 +450,7 @@ namespace OscStats
             List<string> outLines = new List<string>();
             foreach (string line in template)
             {
-                bool missing = false;
+                bool missing = false, alwaysHide = false;
                 string r = Placeholder.Replace(line, delegate (Match m)
                 {
                     string v;
@@ -459,6 +459,8 @@ namespace OscStats
                         if (v == null)
                         {
                             string k = m.Groups[1].Value;
+                            // Chat tab lines (status messages) are simply gone while they're off or empty, never "--"
+                            if (k == "status") { alwaysHide = true; return ""; }
                             // lines for things that aren't running (VRChat, SteamVR, Virtual Desktop) vanish
                             if (k == "fps" || k == "frametime" || k == "fpsSource" || k == "fpsAvg" || k == "fpsAvg1m" || k == "vrFps" || k == "hmdHz" || k == "reproj" ||
                                 k == "vdPing" || k == "vdCodec" || k == "vdHeadset" || k == "vdLatency" || k == "vdLatencySource" ||
@@ -471,7 +473,7 @@ namespace OscStats
                     }
                     return m.Value; // unknown placeholder: leave as typed
                 });
-                if (missing && hideUnavailable) continue;
+                if (alwaysHide || (missing && hideUnavailable)) continue;
                 outLines.Add(r);
             }
             return string.Join("\n", outLines.ToArray());
