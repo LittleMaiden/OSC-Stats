@@ -251,6 +251,7 @@ namespace OscStats
             if (!Connected || batteryHandle == 0 || cfg == null) return;
             PlaceOverlay(batteryHandle, cfg.BatteryAttach, cfg.BatteryPlacement);
             OpenVR.Overlay.SetOverlayAlpha(batteryHandle, Math.Max(0f, Math.Min(1f, cfg.OverlayOpacity)));
+            batteryShowingBack = false;   // the back-side check re-applies next tick
         }
 
         // places an overlay relative to the headset or a hand (falls back to the headset if that hand isn't there)
@@ -306,33 +307,63 @@ namespace OscStats
 
         public void UpdateBackface()
         {
-            if (!Connected || cfg == null || handle == 0) return;
-            bool wantHide = false;
-            if (Visible && cfg.OverlayHideBack && attachedDevice != OpenVR.k_unTrackedDeviceIndex_Hmd)
+            if (!Connected || cfg == null) return;
+            bool posesRead = false;
+            // stats overlay
+            if (handle != 0)
             {
-                OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseStanding, 0, poses);
-                if (attachedDevice < poses.Length && poses[attachedDevice].bPoseIsValid && poses[0].bPoseIsValid)
+                bool wantHide = false;
+                if (Visible && cfg.OverlayHideBack && attachedDevice != OpenVR.k_unTrackedDeviceIndex_Hmd)
                 {
+                    OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseStanding, 0, poses); posesRead = true;
                     Config.Placement p;
                     if (!cfg.Placements.TryGetValue(Attach, out p)) p = cfg.Placements["hmd"];
-                    HmdMatrix34_t d = poses[attachedDevice].mDeviceToAbsoluteTracking, r = Transform(p), h = poses[0].mDeviceToAbsoluteTracking;
-                    // overlay centre in the world, and the direction its front faces (its +Z axis)
-                    float cx = d.m0 * p.X + d.m1 * p.Y + d.m2 * p.Z + d.m3;
-                    float cy = d.m4 * p.X + d.m5 * p.Y + d.m6 * p.Z + d.m7;
-                    float cz = d.m8 * p.X + d.m9 * p.Y + d.m10 * p.Z + d.m11;
-                    float nx = d.m0 * r.m2 + d.m1 * r.m6 + d.m2 * r.m10;
-                    float ny = d.m4 * r.m2 + d.m5 * r.m6 + d.m6 * r.m10;
-                    float nz = d.m8 * r.m2 + d.m9 * r.m6 + d.m10 * r.m10;
-                    float dot = nx * (h.m3 - cx) + ny * (h.m7 - cy) + nz * (h.m11 - cz);
-                    // small dead zone so it doesn't flicker when seen edge-on
-                    wantHide = showingBack ? dot < 0.02f : dot < -0.02f;
+                    wantHide = SeenFromBehind(attachedDevice, p, showingBack);
+                }
+                if (wantHide != showingBack)
+                {
+                    showingBack = wantHide;
+                    OpenVR.Overlay.SetOverlayAlpha(handle, wantHide ? 0f : Math.Max(0f, Math.Min(1f, cfg.OverlayOpacity)));
                 }
             }
-            if (wantHide != showingBack)
+            // battery overlay (on a wrist): fully see-through from behind
+            if (batteryHandle != 0)
             {
-                showingBack = wantHide;
-                OpenVR.Overlay.SetOverlayAlpha(handle, wantHide ? 0f : Math.Max(0f, Math.Min(1f, cfg.OverlayOpacity)));
+                bool wantHide = false;
+                if (BatteryVisible && cfg.BatteryHideBack)
+                {
+                    uint dev = OpenVR.System.GetTrackedDeviceIndexForControllerRole(cfg.BatteryAttach == "rightHand" ? ETrackedControllerRole.RightHand : ETrackedControllerRole.LeftHand);
+                    if (dev != OpenVR.k_unTrackedDeviceIndexInvalid)
+                    {
+                        if (!posesRead) OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseStanding, 0, poses);
+                        wantHide = SeenFromBehind(dev, cfg.BatteryPlacement, batteryShowingBack);
+                    }
+                }
+                if (wantHide != batteryShowingBack)
+                {
+                    batteryShowingBack = wantHide;
+                    OpenVR.Overlay.SetOverlayAlpha(batteryHandle, wantHide ? 0f : Math.Max(0f, Math.Min(1f, cfg.OverlayOpacity)));
+                }
             }
+        }
+
+        bool batteryShowingBack;
+
+        // true when the headset is behind an overlay placed at p on device (uses the poses just read)
+        bool SeenFromBehind(uint device, Config.Placement p, bool hiddenNow)
+        {
+            if (device >= poses.Length || !poses[device].bPoseIsValid || !poses[0].bPoseIsValid) return hiddenNow;
+            HmdMatrix34_t d = poses[device].mDeviceToAbsoluteTracking, r = Transform(p), h = poses[0].mDeviceToAbsoluteTracking;
+            // overlay centre in the world, and the direction its front faces (its +Z axis)
+            float cx = d.m0 * p.X + d.m1 * p.Y + d.m2 * p.Z + d.m3;
+            float cy = d.m4 * p.X + d.m5 * p.Y + d.m6 * p.Z + d.m7;
+            float cz = d.m8 * p.X + d.m9 * p.Y + d.m10 * p.Z + d.m11;
+            float nx = d.m0 * r.m2 + d.m1 * r.m6 + d.m2 * r.m10;
+            float ny = d.m4 * r.m2 + d.m5 * r.m6 + d.m6 * r.m10;
+            float nz = d.m8 * r.m2 + d.m9 * r.m6 + d.m10 * r.m10;
+            float dot = nx * (h.m3 - cx) + ny * (h.m7 - cy) + nz * (h.m11 - cz);
+            // small dead zone so it doesn't flicker when seen edge-on
+            return hiddenNow ? dot < 0.02f : dot < -0.02f;
         }
 
         // The configured width is for a full-width texture; a narrower (fit-to-text) texture gets a

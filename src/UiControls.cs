@@ -279,13 +279,24 @@ namespace OscStats
         }
     }
 
-    // Live list of SteamVR devices with a battery bar each (Devices tab).
+    // Live list of SteamVR devices (Devices tab): per row a type tag, a name box (your own name; empty = SteamVR's
+    // name, shown greyed), the battery bar and %, and a switch for showing it on the battery overlay.
     public class DeviceListView : Control
     {
         System.Collections.Generic.List<VrDevice> devs = new System.Collections.Generic.List<VrDevice>();
         string empty = "SteamVR isn't running.";
-        string sig = "";
-        public int RowH { get { return Theme.S(42); } }
+        string sig = "", keys = null;
+        readonly System.Collections.Generic.List<Control> rowControls = new System.Collections.Generic.List<Control>();
+        public int RowH { get { return Theme.S(46); } }
+
+        // the window supplies these: saved name / on-off per device key, and saves changes
+        public Func<VrDevice, string> GetName;
+        public Func<VrDevice, bool> GetShow;
+        public Action<VrDevice, string> NameChanged;
+        public Action<VrDevice, bool> ShowChanged;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, string l);
 
         public DeviceListView()
         {
@@ -293,20 +304,68 @@ namespace OscStats
             BackColor = Theme.Card; Font = Theme.Body; Height = RowH;
         }
 
+        int ToggleX { get { return Width - Theme.S(46); } }
+        int PctW { get { return Theme.S(54); } }
+        int BarW { get { return Theme.S(150); } }
+        int BarX { get { return ToggleX - Theme.S(18) - PctW - Theme.S(10) - BarW; } }
+
         // returns true when the height changed
         public bool SetDevices(System.Collections.Generic.List<VrDevice> list, bool steamVr)
         {
-            System.Text.StringBuilder s = new System.Text.StringBuilder(steamVr ? "1" : "0");
-            foreach (VrDevice d in list) s.Append('|').Append(d.Name).Append(d.Percent).Append(d.Charging);
-            if (s.ToString() == sig) return false;
+            // rebuild the name boxes / switches only when the set of devices changes (not while you type)
+            System.Text.StringBuilder k = new System.Text.StringBuilder(steamVr ? "1" : "0");
+            foreach (VrDevice d in list) k.Append('|').Append(d.Key);
+            bool rebuild = k.ToString() != keys;
+            System.Text.StringBuilder s = new System.Text.StringBuilder(k.ToString());
+            foreach (VrDevice d in list) s.Append('|').Append(d.Percent).Append(d.Charging);
+            if (!rebuild && s.ToString() == sig) return false;
             sig = s.ToString();
             devs = list;
             empty = steamVr ? "No devices with a battery are connected." : "SteamVR isn't running.";
             int h = Math.Max(1, devs.Count) * RowH;
             bool changed = h != Height;
             Height = h;
+            if (rebuild) { keys = k.ToString(); BuildRows(); }
             Invalidate();
             return changed;
+        }
+
+        void BuildRows()
+        {
+            SuspendLayout();
+            foreach (Control c in rowControls) { Controls.Remove(c); c.Dispose(); }
+            rowControls.Clear();
+            for (int i = 0; i < devs.Count; i++)
+            {
+                VrDevice d = devs[i];
+                int y = i * RowH;
+                TextBox name = Ui.TextBox(GetName != null ? GetName(d) : "");
+                name.Width = Math.Max(Theme.S(120), BarX - Theme.S(70));
+                name.Location = new Point(Theme.S(56), y + (RowH - name.Height) / 2);
+                name.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+                Controls.Add(name);
+                name.HandleCreated += delegate { SendMessage(name.Handle, 0x1501, (IntPtr)1, d.DefaultName ?? d.Name); };   // greyed hint: SteamVR's name
+                if (name.IsHandleCreated) SendMessage(name.Handle, 0x1501, (IntPtr)1, d.DefaultName ?? d.Name);
+                name.TextChanged += delegate { if (NameChanged != null) NameChanged(d, name.Text.Trim()); };
+                ToggleSwitch sw = new ToggleSwitch();
+                sw.SetSilently(GetShow != null ? GetShow(d) : d.Show);
+                sw.Location = new Point(ToggleX, y + (RowH - sw.Height) / 2);
+                sw.CheckedChanged += delegate { if (ShowChanged != null) ShowChanged(d, sw.Checked); };
+                Controls.Add(sw);
+                rowControls.Add(name); rowControls.Add(sw);
+            }
+            ResumeLayout();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            // keep the switches on the right edge and the name boxes up to the bar
+            for (int i = 0; i + 1 < rowControls.Count; i += 2)
+            {
+                rowControls[i].Width = Math.Max(Theme.S(120), BarX - Theme.S(70));
+                rowControls[i + 1].Left = ToggleX;
+            }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -327,18 +386,17 @@ namespace OscStats
                     using (Pen pen = new Pen(Theme.Border)) g.DrawPath(pen, p);
                 }
                 TextRenderer.DrawText(g, kind, Theme.SmallBold, tag, Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-                TextRenderer.DrawText(g, d.Name + (d.Charging ? "   ⚡ charging" : ""), Font,
-                    new Rectangle(tag.Right + Theme.S(12), y, Width / 2, RowH), Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-                // bar + percent on the right
-                int pw = Theme.S(54), bw = Theme.S(180);
-                RectangleF bar = new RectangleF(Width - pw - bw - Theme.S(10), y + RowH / 2f - Theme.S(5), bw, Theme.S(10));
+                // (the name box sits between the tag and the bar)
+                // bar + percent, then the overlay switch on the right
+                RectangleF bar = new RectangleF(BarX, y + RowH / 2f - Theme.S(5), BarW, Theme.S(10));
                 using (GraphicsPath p = Theme.Round(bar, bar.Height / 2)) using (SolidBrush b = new SolidBrush(Theme.Off)) g.FillPath(b, p);
                 if (d.HasBattery && d.Battery > 0.01f)
                 {
                     RectangleF f = new RectangleF(bar.X, bar.Y, Math.Max(bar.Height, bar.Width * d.Battery), bar.Height);
                     using (GraphicsPath p = Theme.Round(f, bar.Height / 2)) using (SolidBrush b = new SolidBrush(Devices.LevelColor(d))) g.FillPath(b, p);
                 }
-                TextRenderer.DrawText(g, d.HasBattery ? d.Percent + "%" : "—", Theme.Body, new Rectangle(Width - pw, y, pw, RowH),
+                if (d.Charging) TextRenderer.DrawText(g, "⚡", Theme.SmallBold, new Rectangle((int)bar.X, y + Theme.S(2), (int)bar.Width, Theme.S(14)), Devices.LevelColor(d), TextFormatFlags.HorizontalCenter);
+                TextRenderer.DrawText(g, d.HasBattery ? d.Percent + "%" : "—", Theme.Body, new Rectangle((int)bar.Right + Theme.S(4), y, PctW, RowH),
                     d.HasBattery ? Devices.LevelColor(d) : Theme.Muted, TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
             }
         }

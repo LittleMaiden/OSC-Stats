@@ -17,6 +17,10 @@ namespace OscStats
         public string Kind;      // "headset", "left", "right", "controller", "tracker", "other"
         public string Name;      // "Left controller", "Waist tracker", "Headset"...
         public string Serial;
+        public string DefaultName;       // the name SteamVR gives it (Name may be your own name for it)
+        public bool Show = true;         // on the battery overlay
+        // settings key: the serial number, made safe for config.json paths
+        public string Key { get { string s = string.IsNullOrEmpty(Serial) ? Kind + "_" + Index : Serial; return Regex.Replace(s, @"[^A-Za-z0-9_\-]", "_"); } }
         public float Battery = -1;   // 0..1, -1 = doesn't report a battery
         public bool Charging;
         public bool HasBattery { get { return Battery >= 0; } }

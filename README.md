@@ -67,11 +67,13 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
 - **Overlay**: visibility, default position (head, left hand, right hand), live position and size editing with sliders (negative and positive, 0 in the middle; double-click a slider for 0), font, colors, opacity, and keybind help.
 - **Devices**: the battery of every SteamVR device (headset, controllers, trackers), plus a separate **battery overlay** in your headset.
   - The overlay shows each device's name, a colored bar (green, yellow under 50%, red under 20%, blue while charging) and its %.
+  - **Each device** in the list has a **name box** and a **switch**. Type a name to rename it on the overlay and in low-battery popups, or leave it empty for SteamVR's name. The switch shows or hides that device on the overlay. Settings are remembered per device by serial number.
+  - **Invisible from the back** (on by default): the overlay is fully see-through while you look at its back.
   - It's a wrist watch on the **left hand** or **right hand**, placed with the same sliders. By default it's on the left wrist, and **Reset** puts it back there.
   - **Left hand → right hand** mirrors it over to the right wrist, and the same button mirrors it back.
   - Show or hide it with the switch or the **Show / hide battery overlay** SteamVR keybind.
   - **Low battery popup**: a popup in your headset when a device drops to the % you pick with the **Warn at** slider (5–25%, 20% by default). It shows once per device until that device is charged. Turn it off with its switch.
-  - The headset can be left out. Wireless headsets (Quest via Virtual Desktop, Pico) report their battery, and wired ones don't.
+  - Wireless headsets (Quest via Virtual Desktop, Pico) report their battery, and wired ones don't. Switch the headset off in the list to leave it out.
 - **Discord**: mute / deafen / push-to-talk and their Discord keybinds, VR popups (Vesktop add-on, popup position and test popup), custom emotes and Rich Presence.
 - **Options**: OSC address and port, chatbox update rate, FPS settings, LibreHardwareMonitor sensors, tray behavior, **Updates** (version, check at startup, Check now), and a log.
 - **Right panel**: a live chatbox preview with the x/144 character count, an overlay preview, the overlay on/off switch, and status for VRChat, SteamVR, LibreHardwareMonitor and desktop FPS.

@@ -44,8 +44,16 @@ namespace OscStats
             nextBattery = DateTime.Now.AddSeconds(c.BatterySeconds);   // the overlay only redraws when something changed
             List<VrDevice> all;
             try { all = Devices.Read(); } catch { return; }
+            // your own names and per-device on/off (Devices tab); the headset's default follows "Include the headset"
+            foreach (VrDevice d in all)
+            {
+                d.DefaultName = d.Name;
+                string nm; bool on;
+                if (c.BatteryDeviceName.TryGetValue(d.Key, out nm)) d.Name = nm;
+                d.Show = c.BatteryDeviceShow.TryGetValue(d.Key, out on) ? on : (c.BatteryShowHeadset || d.Kind != "headset");
+            }
             DeviceList = all;
-            List<VrDevice> shown = all.FindAll(delegate (VrDevice d) { return c.BatteryShowHeadset || d.Kind != "headset"; });
+            List<VrDevice> shown = all.FindAll(delegate (VrDevice d) { return d.Show; });
             try { vr.UpdateBattery(shown); } catch (Exception e) { Log("Battery overlay: " + e.Message); }
             BatteryOverlayShown = vr.BatteryVisible;
             // low battery: one popup per device until it's charged again

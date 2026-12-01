@@ -1409,8 +1409,17 @@ namespace OscStats
 
         void BuildDevicesPage(FlowLayoutPanel page)
         {
-            SettingsSection d = new SettingsSection("SteamVR devices", "Battery of everything connected in SteamVR (headset, controllers, trackers). Updates live.");
+            SettingsSection d = new SettingsSection("SteamVR devices",
+                "Battery of everything connected in SteamVR (headset, controllers, trackers), live. Type a name to rename a device on the battery overlay (leave it empty for SteamVR's name). The switch shows or hides it on the overlay.");
             deviceView = d.Wide(new DeviceListView());
+            deviceView.GetName = delegate (VrDevice v) { return store.GetStr("battery.devices." + v.Key + ".name", ""); };
+            deviceView.GetShow = delegate (VrDevice v)
+            {
+                object sv = store.Get("battery.devices." + v.Key + ".show");
+                return sv is bool ? (bool)sv : (store.GetBool("battery.showHeadset", true) || v.Kind != "headset");
+            };
+            deviceView.NameChanged = delegate (VrDevice v, string n) { store.Set("battery.devices." + v.Key + ".name", n); ScheduleSave(); };
+            deviceView.ShowChanged = delegate (VrDevice v, bool on) { store.Set("battery.devices." + v.Key + ".show", on); ScheduleSave(); };
             deviceCard = d.Finish();
             page.Controls.Add(deviceCard);
 
@@ -1419,7 +1428,7 @@ namespace OscStats
             BoolSetting(o, "Show battery overlay", "Also a SteamVR keybind: “Show / hide battery overlay”", "battery.overlay", true);
             batteryState = Ui.Label("", Theme.Small, Theme.Muted);
             o.Row("Right now", null, batteryState);
-            BoolSetting(o, "Include the headset", "Wireless headsets (Quest, Pico) report their battery", "battery.showHeadset", true);
+            BoolSetting(o, "Invisible from the back", "Fully see-through while you look at its back", "battery.hideBack", true);
             NumSetting(o, "Update every", "seconds", "battery.updateSeconds", 5, 1, 60, 1, 0);
             BoolSetting(o, "Low battery popup", "A popup in your headset, once per device until it's charged", "battery.lowWarning", true);
             ValueSlider low = new ValueSlider(5, 25, 1, 0, Math.Max(5, Math.Min(25, store.GetNum("battery.lowWarningPercent", 20))));

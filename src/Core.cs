@@ -40,6 +40,10 @@ namespace OscStats
         public double BatterySeconds = 5;
         public int BatteryLowWarning = 20;   // % for a "low battery" popup; 0 = off
         public bool BatteryShowHeadset = true;
+        public bool BatteryHideBack = true;   // fully see-through when seen from behind
+        // per device (by serial): shown on the battery overlay, and your own name for it
+        public Dictionary<string, bool> BatteryDeviceShow = new Dictionary<string, bool>();
+        public Dictionary<string, string> BatteryDeviceName = new Dictionary<string, string>();
         public Placement PopupPlacement = DefaultPopupPlacement();
         public static Placement DefaultPopupPlacement() { return new Placement(0f, -0.2f, -0.7f, -15f, 0f, 0f, 0.42f); }
         public bool RpcEnabled = false;
@@ -156,6 +160,18 @@ namespace OscStats
                 c.BatteryLowWarning = Math.Max(5, Math.Min(25, (int)Num(bt, "lowWarningPercent", c.BatteryLowWarning)));
                 if (!Bool(bt, "lowWarning", true)) c.BatteryLowWarning = 0;   // 0 = off
                 c.BatteryShowHeadset = Bool(bt, "showHeadset", c.BatteryShowHeadset);
+                c.BatteryHideBack = Bool(bt, "hideBack", c.BatteryHideBack);
+                object devs;
+                if (bt.TryGetValue("devices", out devs) && devs is Dictionary<string, object>)
+                    foreach (KeyValuePair<string, object> kv in (Dictionary<string, object>)devs)
+                    {
+                        Dictionary<string, object> dv = kv.Value as Dictionary<string, object>;
+                        if (dv == null) continue;
+                        object v;
+                        if (dv.TryGetValue("show", out v) && v is bool) c.BatteryDeviceShow[kv.Key] = (bool)v;
+                        string nm = Str(dv, "name", "").Trim();
+                        if (nm.Length > 0) c.BatteryDeviceName[kv.Key] = nm;
+                    }
                 Placement def = c.BatteryPlacement;
                 float[] pos = Vec(bt, "position", new float[] { def.X, def.Y, def.Z });
                 float[] rot = Vec(bt, "rotation", new float[] { def.Pitch, def.Yaw, def.Roll });

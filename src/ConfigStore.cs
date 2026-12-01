@@ -99,7 +99,7 @@ namespace OscStats
     ""popupPlacement"": { ""attachTo"": ""hmd"", ""position"": [0.0, -0.2, -0.7], ""rotation"": [-15, 0, 0], ""widthMeters"": 0.42 },
     ""richPresence"": false, ""applicationId"": """", ""presenceLine1"": ""{worldName}"", ""presenceLine2"": ""{instanceType} · {players}/{playersMax} · {fps} fps"" },
   ""battery"": { ""overlay"": true, ""attachTo"": ""leftHand"", ""position"": [0.05, 0.0, 0.1], ""rotation"": [-24, 81, 180], ""widthMeters"": 0.2,
-    ""updateSeconds"": 5, ""lowWarning"": true, ""lowWarningPercent"": 20, ""showHeadset"": true },
+    ""updateSeconds"": 5, ""lowWarning"": true, ""lowWarningPercent"": 20, ""showHeadset"": true, ""hideBack"": true },
   ""chatPause"": { ""enabled"": true, ""openKey"": ""Y"", ""keepMessageSeconds"": 15, ""maxPauseSeconds"": 120 },
   ""ui"": { ""closeToTray"": true, ""startMinimized"": false, ""askInstallLhm"": true, ""checkUpdates"": true },
   ""overlay"": {
