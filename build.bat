@@ -35,6 +35,6 @@ echo Built OscStats.exe
 rem Fresh install zip (overwritten every build): the app and its SteamVR files, no personal config.json
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$s = Join-Path $env:TEMP 'oscstats_zip\OSC Stats'; Remove-Item (Split-Path $s) -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory $s -Force | Out-Null;" ^
-  "foreach ($f in 'OscStats.exe','openvr_api.dll','actions.json','oscstats.vrmanifest','README.md','Run as admin (desktop FPS).bat') { Copy-Item -LiteralPath $f $s }; Copy-Item -LiteralPath 'bindings' $s -Recurse;" ^
+  "foreach ($f in 'OscStats.exe','openvr_api.dll','actions.json','oscstats.vrmanifest','README.md','LICENSE','THIRD_PARTY_NOTICES.txt','Run as admin (desktop FPS).bat') { Copy-Item -LiteralPath $f $s }; Copy-Item -LiteralPath 'bindings' $s -Recurse;" ^
   "Compress-Archive -Path $s -DestinationPath 'OSC Stats.zip' -Force; Remove-Item (Split-Path $s) -Recurse -Force"
 if errorlevel 1 ( echo ZIP FAILED ) else ( echo Updated OSC Stats.zip )
