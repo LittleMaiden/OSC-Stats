@@ -1541,6 +1541,15 @@ namespace OscStats
             c.Row("Calibrate", "Hold the two devices tightly together, then slowly move and turn them in every direction", calButton);
             calUse = BoolSetting(c, "Use calibration", "Applies the offset to every device of the target system", "tracking.calibration.enabled", false);
             calCont = BoolSetting(c, "Continuous calibration", "For a tracker fixed to the headset or a controller: keeps re-aligning while you play", "tracking.calibration.continuous", false);
+            calCheck = new ValueSlider(1, 60, 1, 0, store.GetNum("tracking.calibration.checkEverySeconds", 5));
+            calCheck.ValueChanged += delegate { store.Set("tracking.calibration.checkEverySeconds", (int)calCheck.Value); ScheduleSave(); };
+            c.Row("Check every", "Continuous: seconds between alignment checks", calCheck);
+            calMm = new ValueSlider(1, 50, 1, 0, store.GetNum("tracking.calibration.recalibrateAboveMm", 10));
+            calMm.ValueChanged += delegate { store.Set("tracking.calibration.recalibrateAboveMm", (int)calMm.Value); ScheduleSave(); };
+            c.Row("Recalibrate when off by", "Continuous: millimetres of drift before it re-aligns", calMm);
+            calDeg = new ValueSlider(0.1, 5, 0.1, 1, store.GetNum("tracking.calibration.recalibrateAboveDegrees", 1.0));
+            calDeg.ValueChanged += delegate { store.Set("tracking.calibration.recalibrateAboveDegrees", Math.Round(calDeg.Value, 1)); ScheduleSave(); };
+            c.Row("…or turned by", "Continuous: degrees of drift before it re-aligns", calDeg);
             calHide = BoolSetting(c, "Hide that tracker from games", "VRChat and other games can't see it or use it in full-body calibration (T-pose)", "tracking.calibration.hideTargetFromGames", true);
             FlatButton clear = new FlatButton("Clear calibration", false);
             clear.Click += delegate
@@ -1556,6 +1565,7 @@ namespace OscStats
         FlatButton calButton;
         ToggleSwitch calUse, calCont, calHide, smoothSwitch;
         ValueSlider[] smoothSliders;
+        ValueSlider calCheck, calMm, calDeg;
 
         // a Tracking change made in the SteamVR dashboard panel: save it and show it here too
         void DashTracking(string a)
@@ -1584,6 +1594,17 @@ namespace OscStats
             else if (a == "cal:use") flip(calUse, "tracking.calibration.enabled", false);
             else if (a == "cal:cont") flip(calCont, "tracking.calibration.continuous", false);
             else if (a == "cal:hide") flip(calHide, "tracking.calibration.hideTargetFromGames", true);
+            else if (a.StartsWith("cal:check:") || a.StartsWith("cal:mm:"))
+            {
+                bool check = a.StartsWith("cal:check:");
+                int step; if (!int.TryParse(a.Substring(check ? 10 : 7), out step)) return;
+                string path = check ? "tracking.calibration.checkEverySeconds" : "tracking.calibration.recalibrateAboveMm";
+                int v = (int)store.GetNum(path, check ? 5 : 10) + step;
+                v = check ? Math.Max(1, Math.Min(60, v)) : Math.Max(1, Math.Min(50, v));
+                store.Set(path, v);
+                ValueSlider vs = check ? calCheck : calMm; if (vs != null) vs.SetSilently(v);
+                ScheduleSave();
+            }
             else if (a == "cal:ref:next" || a == "cal:target:next")
             {
                 calDevSig = null; FillCalCombos();   // make sure the lists are current

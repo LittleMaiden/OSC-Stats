@@ -83,7 +83,10 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **Space calibration**: lines up devices from a second tracking system, such as Lighthouse / Tundra trackers, with your headset's system, such as a Quest through Virtual Desktop. OSC Stats does the calibration itself and needs only the SteamVR driver that comes with [Space Calibrator](https://store.steampowered.com/app/3368750/) 1.5 (free on Steam). Close Space Calibrator's own app while using this.
     1. Pick a **reference device** (the headset or a controller) and a **target device** (a tracker from the other system). OSC Stats suggests the headset and the first tracker.
     2. Click **Calibrate (15 s)**. Hold the two devices tightly together and slowly move and turn them in every direction until it finishes. It shows the result's average error and turns on **Use calibration**. The offset is applied to every device of the target system and saved in `config.json`.
-    3. **Continuous calibration**: for a tracker fixed to your headset or a controller. It keeps re-aligning from the last ~20 s of movement while you play and blends small corrections in smoothly.
+    3. **Continuous calibration**: for a tracker fixed to your headset or a controller. It keeps checking the alignment from the last ~20 s of movement while you play.
+       - **Check every** (1–60 s, default 5 s): how often it checks.
+       - **Recalibrate when off by** (1–50 mm, default 10 mm) **or turned by** (0.1–5°, default 1°): when the calibration in use has drifted further than that, it recalibrates automatically and blends the correction in smoothly. Smaller drift is left alone, so it doesn't keep nudging things.
+       - The status shows how far off it currently is and when the next check is. The VR panel has **CHECK** and **LIMIT** steppers for the first two.
        - **Hide that tracker from games** (on by default): while continuous calibration is on, the target tracker is moved far out of reach for games. VRChat and other games can't see it or pick it in full-body calibration (T-pose). OSC Stats still reads its real position for the calibration.
     4. **Clear calibration** removes the offset again.
 - **Discord**: mute / deafen / push-to-talk and their Discord keybinds, VR popups (Vesktop add-on, popup position and test popup), custom emotes and Rich Presence.

@@ -21,11 +21,12 @@ namespace OscStats
         public bool SmoothOn; public int SmoothHmd, SmoothCtrl, SmoothTrk; public string SmoothStatus = "";
         public string CalStatus = "", CalRef = "", CalTarget = "";
         public bool CalBusy, CalEnabled, CalContinuous, CalHide;
+        public int CalCheck = 5; public double CalMm = 10;
 
         public string TrackingSig()
         {
             return SmoothOn + "|" + SmoothHmd + "|" + SmoothCtrl + "|" + SmoothTrk + "|" + SmoothStatus + "|" + CalStatus + "|" + CalRef + "|" + CalTarget + "|" +
-                   CalBusy + "|" + CalEnabled + "|" + CalContinuous + "|" + CalHide;
+                   CalBusy + "|" + CalEnabled + "|" + CalContinuous + "|" + CalHide + "|" + CalCheck + "|" + CalMm;
         }
     }
 
@@ -289,43 +290,59 @@ namespace OscStats
             float ry = right.Y + 18;
             g.DrawString("SPACE CALIBRATION", section, Brush(Muted), right.X + 24, ry); ry += 40;
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                g.DrawString(s.CalStatus, small, Brush(s.CalBusy ? Warn : Accent), new RectangleF(right.X + 24, ry, right.Width - 48, 52), wrap);
-            ry += 58;
+                g.DrawString(s.CalStatus, small, Brush(s.CalBusy ? Warn : Accent), new RectangleF(right.X + 24, ry, right.Width - 48, 50), wrap);
+            ry += 54;
             ry = DeviceRow(g, small, body, pill, right, ry, "REFERENCE", s.CalRef, "dash:cal:ref:next");
             ry = DeviceRow(g, small, body, pill, right, ry, "TARGET", s.CalTarget, "dash:cal:target:next");
-            RectangleF cb = new RectangleF(right.X + 24, ry + 4, right.Width - 48, 58);
+            RectangleF cb = new RectangleF(right.X + 24, ry + 2, right.Width - 48, 52);
             Button(g, pill, cb, s.CalBusy ? "CANCEL" : "CALIBRATE (15 S)", !s.CalBusy, "cal:calibrate");
-            ry += 72;
-            ry = SwitchRow(g, body, right, ry, "Use calibration", s.CalEnabled, "dash:cal:use");
-            ry = SwitchRow(g, body, right, ry, "Continuous calibration", s.CalContinuous, "dash:cal:cont");
-            ry = SwitchRow(g, body, right, ry, "Hide that tracker from games", s.CalHide, "dash:cal:hide");
+            ry += 60;
+            ry = SwitchRow(g, body, right, ry, "Use calibration", s.CalEnabled, "dash:cal:use", 56);
+            ry = SwitchRow(g, body, right, ry, "Continuous calibration", s.CalContinuous, "dash:cal:cont", 56);
+            ry = SwitchRow(g, body, right, ry, "Hide that tracker from games", s.CalHide, "dash:cal:hide", 56);
+            // continuous: how often it checks, and how far off before it re-aligns
+            float half = (right.Width - 48 - 12) / 2;
+            Stepper(g, small, pill, new RectangleF(right.X + 24, ry + 2, half, 48), "CHECK", s.CalCheck + " s", "dash:cal:check:-1", "dash:cal:check:1");
+            Stepper(g, small, pill, new RectangleF(right.X + 36 + half, ry + 2, half, 48), "LIMIT", s.CalMm.ToString("0") + " mm", "dash:cal:mm:-1", "dash:cal:mm:1");
+            ry += 58;
             bool armed = DateTime.Now < clearArmedUntil;
-            RectangleF clr = new RectangleF(right.X + 24, ry + 4, right.Width - 48, 50);
+            RectangleF clr = new RectangleF(right.X + 24, ry + 2, right.Width - 48, 48);
             bool ch = Hover(clr);
             FillRound(g, clr, 12, armed ? Danger : (ch ? CardHover : Bg), armed || ch ? Danger : Border);
             Center(g, armed ? "CLICK AGAIN TO CLEAR" : "CLEAR CALIBRATION", pill, armed ? Text : Danger, clr);
             hits.Add(new KeyValuePair<RectangleF, string>(clr, armed ? "cal:clear" : "arm-clear"));
         }
 
+        // "LABEL  [-]  value  [+]"
+        void Stepper(Graphics g, Font small, Font pill, RectangleF r, string label, string value, string minus, string plus)
+        {
+            FillRound(g, r, 12, Bg, Border);
+            g.DrawString(label, small, Brush(Muted), r.X + 12, r.Y + (r.Height - small.Height) / 2);
+            RectangleF p = new RectangleF(r.Right - 44, r.Y + 4, 40, r.Height - 8), m = new RectangleF(p.X - 124, p.Y, 40, p.Height);
+            Button(g, pill, m, "−", false, minus);
+            Button(g, pill, p, "+", false, plus);
+            Center(g, value, pill, Accent, new RectangleF(m.Right, r.Y, p.X - m.Right, r.Height));
+        }
+
         float DeviceRow(Graphics g, Font small, Font body, Font pill, RectangleF card, float y, string label, string device, string action)
         {
             g.DrawString(label, small, Brush(Muted), card.X + 24, y);
-            RectangleF change = new RectangleF(card.Right - 24 - 120, y + 22, 120, 44);
+            RectangleF change = new RectangleF(card.Right - 24 - 120, y + 22, 120, 40);
             using (Font df = new Font("Segoe UI", 19f, GraphicsUnit.Pixel))
             using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center })
                 g.DrawString(device.Length > 0 ? device : "none", df, Brush(device.Length > 0 ? Text : Muted), new RectangleF(card.X + 24, y + 22, change.X - card.X - 34, 44), one);
             Button(g, pill, change, "CHANGE", false, action);
-            return y + 76;
+            return y + 68;
         }
 
-        float SwitchRow(Graphics g, Font body, RectangleF card, float y, string label, bool on, string action)
+        float SwitchRow(Graphics g, Font body, RectangleF card, float y, string label, bool on, string action, float h = 62)
         {
-            RectangleF row = new RectangleF(card.X + 12, y, card.Width - 24, 62);
+            RectangleF row = new RectangleF(card.X + 12, y, card.Width - 24, h);
             if (Hover(row)) FillRound(g, row, 10, CardHover, CardHover);
-            g.DrawString(label, body, Brush(Text), row.X + 12, row.Y + 14);
-            DrawSwitch(g, new RectangleF(row.Right - 86, row.Y + 13, 72, 36), on);
+            g.DrawString(label, body, Brush(Text), row.X + 12, row.Y + (h - body.Height) / 2);
+            DrawSwitch(g, new RectangleF(row.Right - 86, row.Y + (h - 36) / 2, 72, 36), on);
             hits.Add(new KeyValuePair<RectangleF, string>(row, action));
-            return y + 68;
+            return y + h + 6;
         }
 
         void Button(Graphics g, Font f, RectangleF r, string text, bool primary, string action)

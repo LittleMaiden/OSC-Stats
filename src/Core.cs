@@ -47,6 +47,8 @@ namespace OscStats
         public int SmoothHmd = 30, SmoothControllers = 10, SmoothTrackers = 30;
         // Tracking tab: space calibration (target tracking system -> headset's system)
         public bool CalEnabled = false, CalContinuous = false, CalHideTarget = true;
+        public int CalCheckSeconds = 5;                       // continuous: how often it checks
+        public double CalRecalMm = 10, CalRecalDeg = 1.0;     // continuous: recalibrate when it's further off than this
         public string CalRefSerial = "", CalTargetSerial = "", CalTargetSystem = "";
         public double[] CalT, CalQ;   // translation (m), rotation quaternion w,x,y,z; null = not calibrated
         // per device (by serial): shown on the battery overlay, and your own name for it
@@ -200,6 +202,9 @@ namespace OscStats
                     c.CalEnabled = Bool(cal, "enabled", c.CalEnabled);
                     c.CalContinuous = Bool(cal, "continuous", c.CalContinuous);
                     c.CalHideTarget = Bool(cal, "hideTargetFromGames", c.CalHideTarget);
+                    c.CalCheckSeconds = Math.Max(1, Math.Min(120, (int)Num(cal, "checkEverySeconds", c.CalCheckSeconds)));
+                    c.CalRecalMm = Math.Max(1, Math.Min(100, Num(cal, "recalibrateAboveMm", c.CalRecalMm)));
+                    c.CalRecalDeg = Math.Max(0.1, Math.Min(10, Num(cal, "recalibrateAboveDegrees", c.CalRecalDeg)));
                     c.CalRefSerial = Str(cal, "referenceDevice", "");
                     c.CalTargetSerial = Str(cal, "targetDevice", "");
                     c.CalTargetSystem = Str(cal, "targetSystem", "");

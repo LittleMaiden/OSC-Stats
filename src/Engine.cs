@@ -577,6 +577,7 @@ namespace OscStats
             s.SmoothStatus = SmoothingStatus ?? "";
             s.CalStatus = Calibration.Status ?? ""; s.CalBusy = Calibration.Busy;
             s.CalEnabled = cfg.CalEnabled; s.CalContinuous = cfg.CalContinuous; s.CalHide = cfg.CalHideTarget;
+            s.CalCheck = cfg.CalCheckSeconds; s.CalMm = cfg.CalRecalMm;
             foreach (CalDevice d in Calibration.Devices)
             {
                 if (d.Serial == cfg.CalRefSerial) s.CalRef = d.Name;

@@ -328,22 +328,37 @@ namespace OscStats
             }
             if (refIdx == uint.MaxValue) return;
             if (TakeSample()) while (samples.Count > 400) samples.RemoveAt(0);   // ~20 s of movement
-            if (DateTime.Now < nextSolve) return;
-            nextSolve = DateTime.Now.AddSeconds(2);
-            if (samples.Count < 60) { Status = "Continuous calibration: gathering movement (" + samples.Count + "/60)"; return; }
-            double[] t, q; double posErr, rotErr; string why;
-            if (!Solve(samples, out q, out t, out posErr, out rotErr, out why)) { Status = "Continuous calibration: " + why; return; }
-            if (posErr > 0.02) { Status = string.Format("Continuous calibration: waiting for steadier tracking ({0:F1} cm)", posErr * 100); return; }
-            bool first = curT == null || curSystem != curSystemPending;
-            double moved = first ? 1 : M.Len(M.Sub(t, curT)), turned = first ? 1 : M.Angle(q, curQ);
-            if (first || moved > 0.002 || turned > 0.002)
+            int every = Math.Max(1, c.CalCheckSeconds);
+            if (DateTime.Now < nextSolve)
             {
-                curT = t; curQ = q; curSystem = curSystemPending;
-                if (!c.CalEnabled) Status = "Continuous calibration: turn on “Use calibration” to apply it";
+                // countdown between checks
+                if (lastCheck.Length > 0) Status = lastCheck + " · next check in " + Math.Max(1, (int)Math.Ceiling((nextSolve - DateTime.Now).TotalSeconds)) + " s";
+                return;
             }
-            Status = string.Format("Continuous calibration: on ({0:F1} mm / {1:F2}°)", posErr * 1000, rotErr * 180 / Math.PI);
-            if (DateTime.Now >= nextPersist) { nextPersist = DateTime.Now.AddSeconds(60); Persist(c, c.CalEnabled, curT, curQ, curSystem); }
+            nextSolve = DateTime.Now.AddSeconds(every);
+            if (samples.Count < 60) { lastCheck = ""; Status = "Continuous calibration: gathering movement (" + samples.Count + "/60)"; return; }
+            double[] t, q; double posErr, rotErr; string why;
+            if (!Solve(samples, out q, out t, out posErr, out rotErr, out why)) { lastCheck = ""; Status = "Continuous calibration: " + why; return; }
+            if (posErr > 0.02) { lastCheck = ""; Status = string.Format("Continuous calibration: waiting for steadier tracking ({0:F1} cm)", posErr * 100); return; }
+
+            // how far off is the calibration in use: where it puts the tracker now vs where a fresh calibration does
+            bool first = curT == null || curQ == null || curSystem != curSystemPending;
+            Sample last = samples[samples.Count - 1];
+            double offMm = first ? double.MaxValue : M.Len(M.Sub(M.Add(M.Rot(q, last.TP), t), M.Add(M.Rot(curQ, last.TP), curT))) * 1000;
+            double offDeg = first ? double.MaxValue : M.Angle(q, curQ) * 180 / Math.PI;
+            if (first || offMm > c.CalRecalMm || offDeg > c.CalRecalDeg)
+            {
+                curT = t; curQ = q; curSystem = curSystemPending;   // applied smoothly (lerp) by ApplyProfile
+                Persist(c, c.CalEnabled, curT, curQ, curSystem);
+                string what = first ? "Calibrated" : string.Format("Recalibrated: it was {0:F1} mm / {1:F2}° off", offMm, offDeg);
+                if (!first) Engine.Log("Continuous calibration: " + what.Substring(14) + ", recalibrated.");
+                lastCheck = "Continuous calibration: " + what + (c.CalEnabled ? "" : " (turn on “Use calibration” to apply it)");
+            }
+            else
+                lastCheck = string.Format("Continuous calibration: {0:F1} mm / {1:F2}° off (recalibrates above {2:F0} mm / {3:F1}°)", offMm, offDeg, c.CalRecalMm, c.CalRecalDeg);
+            Status = lastCheck + " · next check in " + every + " s";
         }
+        string lastCheck = "";
 
         void Persist(Config c, bool enabled, double[] t, double[] q, string system)
         {

@@ -101,7 +101,8 @@ namespace OscStats
   ""battery"": { ""overlay"": true, ""attachTo"": ""leftHand"", ""position"": [0.05, 0.0, 0.1], ""rotation"": [-24, 81, 180], ""widthMeters"": 0.2,
     ""updateSeconds"": 5, ""lowWarning"": true, ""lowWarningPercent"": 20, ""showHeadset"": true, ""hideBack"": true },
   ""tracking"": { ""smoothing"": true, ""hmd"": 30, ""controllers"": 10, ""trackers"": 30,
-    ""calibration"": { ""enabled"": false, ""continuous"": false, ""hideTargetFromGames"": true, ""referenceDevice"": """", ""targetDevice"": """" } },
+    ""calibration"": { ""enabled"": false, ""continuous"": false, ""hideTargetFromGames"": true,
+      ""checkEverySeconds"": 5, ""recalibrateAboveMm"": 10, ""recalibrateAboveDegrees"": 1.0, ""referenceDevice"": """", ""targetDevice"": """" } },
   ""chatPause"": { ""enabled"": true, ""openKey"": ""Y"", ""keepMessageSeconds"": 15, ""maxPauseSeconds"": 120 },
   ""ui"": { ""closeToTray"": true, ""startMinimized"": false, ""askInstallLhm"": true, ""checkUpdates"": true },
   ""overlay"": {
