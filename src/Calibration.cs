@@ -24,7 +24,7 @@ namespace OscStats
 {
     public class CalDevice
     {
-        public uint Index; public string Serial, Name, System; public bool IsHmd;
+        public uint Index; public string Serial, Name, System; public bool IsHmd, IsTracker;
         public override string ToString() { return Name; }
     }
 
@@ -54,7 +54,8 @@ namespace OscStats
         const int Slots = 65536, SlotSize = 296;
 
         // latest raw pose per device
-        class RawPose { public double[] Q = new double[4]; public double[] P = new double[3]; public DateTime When; }
+        // When = last valid pose; Result = SteamVR tracking result (200 = OK, 201 = out of range, 300 = rotation only)
+        class RawPose { public double[] Q = new double[4]; public double[] P = new double[3]; public DateTime When; public int Result = 200; }
         readonly RawPose[] latest = new RawPose[OpenVR.k_unMaxTrackedDeviceCount];
 
         // what's applied right now
@@ -149,6 +150,7 @@ namespace OscStats
                 if (wantCalibrate) { wantCalibrate = false; StartOneTime(c); }
                 if (Busy) { CollectOneTime(c); return; }
                 if (c.CalContinuous) Continuous(c);
+                PredictLost(c);
                 ApplyProfile(c);
                 if (!Busy && !c.CalContinuous && Status.StartsWith("Continuous")) Status = c.CalEnabled ? "Calibration on" : "Calibration off";
             }
@@ -165,7 +167,7 @@ namespace OscStats
                 if (!sys.IsTrackedDeviceConnected(i)) continue;
                 ETrackedDeviceClass cls = sys.GetTrackedDeviceClass(i);
                 if (cls != ETrackedDeviceClass.HMD && cls != ETrackedDeviceClass.Controller && cls != ETrackedDeviceClass.GenericTracker) continue;
-                CalDevice d = new CalDevice { Index = i, IsHmd = cls == ETrackedDeviceClass.HMD };
+                CalDevice d = new CalDevice { Index = i, IsHmd = cls == ETrackedDeviceClass.HMD, IsTracker = cls == ETrackedDeviceClass.GenericTracker };
                 d.Serial = Prop(sys, i, ETrackedDeviceProperty.Prop_SerialNumber_String);
                 d.System = Prop(sys, i, ETrackedDeviceProperty.Prop_TrackingSystemName_String);
                 string model = Prop(sys, i, ETrackedDeviceProperty.Prop_ModelNumber_String);
@@ -202,7 +204,12 @@ namespace OscStats
                 int id = view.ReadInt32(off + 8);
                 if (id < 0 || id >= latest.Length) continue;
                 long p = off + 16;
-                if (view.ReadByte(p + 276) == 0 || view.ReadByte(p + 279) == 0) continue;   // poseIsValid, deviceIsConnected
+                int result = view.ReadInt32(p + 272);
+                if (view.ReadByte(p + 276) == 0 || view.ReadByte(p + 279) == 0)   // poseIsValid, deviceIsConnected
+                {
+                    if (latest[id] != null) latest[id].Result = result == 200 ? 0 : result;   // not OK, keep the last pose
+                    continue;
+                }
                 double[] qw = { view.ReadDouble(p + 8), view.ReadDouble(p + 16), view.ReadDouble(p + 24), view.ReadDouble(p + 32) };
                 double[] tw = { view.ReadDouble(p + 40), view.ReadDouble(p + 48), view.ReadDouble(p + 56) };
                 double[] qr = { view.ReadDouble(p + 192), view.ReadDouble(p + 200), view.ReadDouble(p + 208), view.ReadDouble(p + 216) };
@@ -212,7 +219,100 @@ namespace OscStats
                 rp.Q = M.Norm(M.QMul(qw, qr));
                 rp.P = M.Add(M.Rot(qw, pos), tw);
                 rp.When = now;
+                rp.Result = result;
             }
+        }
+
+        // ---- tracking loss: keep lost trackers moving with you (headset-relative, body turn only)
+        class LostTrack { public double[] RelP, RelQ; public bool Lost; public DateTime LostSince, GoodSince; }
+        readonly Dictionary<uint, LostTrack> tracks = new Dictionary<uint, LostTrack>();
+        public volatile string LossStatus = "";
+
+        static double[] YawOnly(double[] q)
+        {
+            double[] f = M.Rot(q, new double[] { 0, 0, -1 });   // where it's facing (OpenVR: -Z forward)
+            double yaw = Math.Atan2(-f[0], -f[2]);
+            return new[] { Math.Cos(yaw / 2), 0, Math.Sin(yaw / 2), 0 };
+        }
+
+        void PredictLost(Config c)
+        {
+            DateTime now = DateTime.Now;
+            CalDevice hmd = Devices.Find(x => x.IsHmd);
+            RawPose h = hmd != null && hmd.Index < latest.Length ? latest[hmd.Index] : null;
+            bool hmdOk = h != null && (now - h.When).TotalMilliseconds < 200;
+            List<string> lostNames = new List<string>();
+            foreach (CalDevice d in Devices)
+            {
+                if (!d.IsTracker || d.Index >= latest.Length) continue;
+                if (c.CalContinuous && c.CalHideTarget && d.Serial == c.CalTargetSerial) continue;   // hidden on purpose
+                RawPose r = latest[d.Index];
+                if (r == null) continue;
+                LostTrack tr;
+                if (!tracks.TryGetValue(d.Index, out tr)) tracks[d.Index] = tr = new LostTrack();
+                bool fresh = (now - r.When).TotalMilliseconds < 150;
+                bool good = fresh && r.Result == 200;
+                if (!c.LossPrediction || !hmdOk)
+                {
+                    if (tr.Lost) { tr.Lost = false; state[d.Index] = "recover"; }   // give it back to normal tracking
+                    tr.RelP = null; continue;
+                }
+                if (good)
+                {
+                    if (tr.GoodSince == DateTime.MinValue) tr.GoodSince = now;
+                    if (tr.Lost && (now - tr.GoodSince).TotalMilliseconds >= 300)
+                    {
+                        tr.Lost = false; state[d.Index] = "recover";   // tracking is back: the normal offset is re-applied
+                        Engine.Log("Tracking back: " + TrackerName(c, d) + " (estimated for " + (now - tr.LostSince).TotalSeconds.ToString("F1") + " s).");
+                    }
+                    if (!tr.Lost)
+                    {
+                        // remember where it is relative to the headset (turning with your body, not with head tilt)
+                        double[] wq, wp; ToWorld(d, r, out wq, out wp);
+                        double[] yq = YawOnly(h.Q), inv = M.Conj(yq);
+                        tr.RelQ = M.QMul(inv, wq);
+                        tr.RelP = M.Rot(inv, M.Sub(wp, h.P));
+                        continue;
+                    }
+                }
+                else tr.GoodSince = DateTime.MinValue;
+                if (!tr.Lost)
+                {
+                    if (tr.RelP == null) continue;   // never seen it tracked: nothing to estimate from
+                    tr.Lost = true; tr.LostSince = now;
+                    Engine.Log("Tracking lost: " + TrackerName(c, d) + ", estimating its position.");
+                }
+                // estimate: same spot relative to the headset's body-turn as just before the loss
+                double[] yNow = YawOnly(h.Q);
+                double[] eq = M.Norm(M.QMul(yNow, tr.RelQ)), ep = M.Add(h.P, M.Rot(yNow, tr.RelP));
+                if (fresh && r.Result == 300)   // rotation still tracked: keep the tracker's own rotation
+                {
+                    double[] wq, wp; ToWorld(d, r, out wq, out wp); eq = wq;
+                }
+                // offset that moves the (frozen) raw pose to the estimate: q = e * raw^-1, t = pE - q * pRaw
+                double[] tq = M.Norm(M.QMul(eq, M.Conj(r.Q)));
+                double[] tt = M.Sub(ep, M.Rot(tq, r.P));
+                SetTransform(d.Index, true, tt, tq, false);
+                state[d.Index] = "lost"; applied.Add(d.Index);
+                lostNames.Add(TrackerName(c, d) + " " + (now - tr.LostSince).TotalSeconds.ToString("F0") + " s");
+            }
+            LossStatus = !c.LossPrediction ? "Off" : !hmdOk ? "Waiting for the headset" :
+                         lostNames.Count == 0 ? "All trackers tracking" : "Estimating: " + string.Join(", ", lostNames.ToArray());
+        }
+
+        // where games see it now: raw pose, plus the calibration offset if one is applied to it
+        void ToWorld(CalDevice d, RawPose r, out double[] q, out double[] p)
+        {
+            string st; state.TryGetValue(d.Index, out st);
+            if (!string.IsNullOrEmpty(st) && st != "hide" && st != "lost" && st != "recover" && curQ != null && curT != null)
+            { q = M.Norm(M.QMul(curQ, r.Q)); p = M.Add(M.Rot(curQ, r.P), curT); }
+            else { q = r.Q; p = r.P; }
+        }
+
+        static string TrackerName(Config c, CalDevice d)
+        {
+            string key = System.Text.RegularExpressions.Regex.Replace(d.Serial ?? "", @"[^A-Za-z0-9_\-]", "_"), nm;
+            return c.BatteryDeviceName.TryGetValue(key, out nm) ? nm : d.Name.Split('·')[0].Trim() + " " + (d.Serial.Length > 4 ? d.Serial.Substring(d.Serial.Length - 4) : "");
         }
 
         // ---- apply the saved / current offset to every device of the target system
@@ -226,7 +326,9 @@ namespace OscStats
             bool offsetMoved = sig != appliedSig && appliedSig != null;
             foreach (CalDevice d in Devices)
             {
-                if (d.System == HmdSystem) continue;
+                if (d.System == HmdSystem && !d.IsTracker) continue;
+                LostTrack lt;
+                if (tracks.TryGetValue(d.Index, out lt) && lt.Lost) continue;   // being estimated (tracking loss)
                 // the tracker used for continuous calibration (on the headset): hidden from games
                 bool hide = c.CalContinuous && c.CalHideTarget && d.Serial == c.CalTargetSerial;
                 string want = hide ? "hide" : (on && d.System == curSystem ? sig : "");

@@ -100,7 +100,7 @@ namespace OscStats
     ""richPresence"": false, ""applicationId"": """", ""presenceLine1"": ""{worldName}"", ""presenceLine2"": ""{instanceType} · {players}/{playersMax} · {fps} fps"" },
   ""battery"": { ""overlay"": true, ""attachTo"": ""leftHand"", ""position"": [-0.03, 0.0, 0.08], ""rotation"": [0, -90, 180], ""widthMeters"": 0.2,
     ""updateSeconds"": 5, ""lowWarning"": true, ""lowWarningPercent"": 20, ""showHeadset"": true, ""hideBack"": true },
-  ""tracking"": { ""smoothing"": true, ""hmd"": 30, ""controllers"": 10, ""trackers"": 30,
+  ""tracking"": { ""smoothing"": true, ""hmd"": 30, ""controllers"": 10, ""trackers"": 30, ""estimateLostTrackers"": true,
     ""calibration"": { ""enabled"": false, ""continuous"": false, ""hideTargetFromGames"": true,
       ""checkEverySeconds"": 5, ""recalibrateAboveMm"": 10, ""recalibrateAboveDegrees"": 1.0, ""referenceDevice"": """", ""targetDevice"": """" } },
   ""chatPause"": { ""enabled"": true, ""openKey"": ""Y"", ""keepMessageSeconds"": 15, ""maxPauseSeconds"": 120 },

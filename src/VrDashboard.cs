@@ -22,11 +22,12 @@ namespace OscStats
         public string CalStatus = "", CalRef = "", CalTarget = "";
         public bool CalBusy, CalEnabled, CalContinuous, CalHide;
         public int CalCheck = 5; public double CalMm = 10;
+        public bool LossOn; public string LossStatus = "";
 
         public string TrackingSig()
         {
             return SmoothOn + "|" + SmoothHmd + "|" + SmoothCtrl + "|" + SmoothTrk + "|" + SmoothStatus + "|" + CalStatus + "|" + CalRef + "|" + CalTarget + "|" +
-                   CalBusy + "|" + CalEnabled + "|" + CalContinuous + "|" + CalHide + "|" + CalCheck + "|" + CalMm;
+                   CalBusy + "|" + CalEnabled + "|" + CalContinuous + "|" + CalHide + "|" + CalCheck + "|" + CalMm + "|" + LossOn + "|" + LossStatus;
         }
     }
 
@@ -282,8 +283,11 @@ namespace OscStats
             }
             RectangleF reset = new RectangleF(left.X + 24, y + 4, 300, 52);
             Button(g, pill, reset, "RESET  30 / 10 / 30", false, "dash:smooth:reset");
+            y += 62;
+            // tracking loss
+            y = SwitchRow(g, body, left, y, "Estimate lost trackers", s.LossOn, "dash:loss", 52);
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                g.DrawString(s.SmoothStatus, small, Brush(Muted), new RectangleF(left.X + 24, y + 70, left.Width - 48, left.Bottom - y - 80), wrap);
+                g.DrawString(s.LossStatus, small, Brush(s.LossStatus.StartsWith("Estimating") ? Warn : Muted), new RectangleF(left.X + 24, y, left.Width - 48, left.Bottom - y - 8), wrap);
 
             RectangleF right = new RectangleF(660, 104, 584, 620);
             FillRound(g, right, 18, Card, Border);

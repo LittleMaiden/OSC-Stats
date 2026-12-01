@@ -53,6 +53,7 @@ namespace OscStats
         // Tracking tab: space calibration (target tracking system -> headset's system)
         public bool CalEnabled = false, CalContinuous = false, CalHideTarget = true;
         public int CalCheckSeconds = 5;                       // continuous: how often it checks
+        public bool LossPrediction = true;                    // estimate where trackers are while they've lost tracking
         public double CalRecalMm = 10, CalRecalDeg = 1.0;     // continuous: recalibrate when it's further off than this
         public string CalRefSerial = "", CalTargetSerial = "", CalTargetSystem = "";
         public double[] CalT, CalQ;   // translation (m), rotation quaternion w,x,y,z; null = not calibrated
@@ -205,6 +206,7 @@ namespace OscStats
                 c.SmoothHmd = Math.Max(0, Math.Min(100, (int)Num(tr, "hmd", c.SmoothHmd)));
                 c.SmoothControllers = Math.Max(0, Math.Min(100, (int)Num(tr, "controllers", c.SmoothControllers)));
                 c.SmoothTrackers = Math.Max(0, Math.Min(100, (int)Num(tr, "trackers", c.SmoothTrackers)));
+                c.LossPrediction = Bool(tr, "estimateLostTrackers", c.LossPrediction);
                 object co;
                 if (tr.TryGetValue("calibration", out co) && co is Dictionary<string, object>)
                 {

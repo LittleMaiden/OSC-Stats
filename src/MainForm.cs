@@ -1552,6 +1552,13 @@ namespace OscStats
             s.Row("Reset", "Headset 30, controllers 10, trackers 30", reset);
             page.Controls.Add(s.Finish());
 
+            SettingsSection lo = new SettingsSection("Tracking loss",
+                "When a tracker loses tracking (blocked from the base stations), OSC Stats estimates where it is: it keeps it in the same spot relative to you (it turns with your body) and uses the tracker's own rotation if that still works, instead of letting it freeze or fly off. Needs Space Calibrator's SteamVR driver.");
+            lossSwitch = BoolSetting(lo, "Estimate lost trackers", "Games see the estimate until tracking comes back", "tracking.estimateLostTrackers", true);
+            lossStatus = Ui.Label("", Theme.Small, Theme.Muted);
+            lo.Row("Right now", null, lossStatus);
+            page.Controls.Add(lo.Finish());
+
             SettingsSection c = new SettingsSection("Space calibration",
                 "Lines up devices from a second tracking system (e.g. Lighthouse / Tundra trackers) with your headset's system (e.g. Quest). OSC Stats does the calibration itself; it only needs the SteamVR driver that comes with Space Calibrator (free on Steam).");
             calStatus = Ui.Label("", Theme.Body, Theme.Accent);
@@ -1601,6 +1608,7 @@ namespace OscStats
         ToggleSwitch calUse, calCont, calHide, smoothSwitch;
         ValueSlider[] smoothSliders;
         ValueSlider calCheck, calMm, calDeg;
+        ToggleSwitch lossSwitch; Label lossStatus;
 
         // a Tracking change made in the SteamVR dashboard panel: save it and show it here too
         void DashTracking(string a)
@@ -1626,6 +1634,7 @@ namespace OscStats
                     ScheduleSave();
                 }
             }
+            else if (a == "loss") flip(lossSwitch, "tracking.estimateLostTrackers", true);
             else if (a == "cal:use") flip(calUse, "tracking.calibration.enabled", false);
             else if (a == "cal:cont") flip(calCont, "tracking.calibration.continuous", false);
             else if (a == "cal:hide") flip(calHide, "tracking.calibration.hideTargetFromGames", true);
@@ -1702,6 +1711,8 @@ namespace OscStats
             string s = engine.SmoothingStatus ?? "";
             if (smoothStatus.Text != s) { smoothStatus.Text = s; smoothStatus.Size = smoothStatus.PreferredSize; smoothStatus.Left = smoothStatus.Parent.Width - Theme.S(18) - smoothStatus.Width; }
             Calibrator cal = engine.Calibration;
+            string ls = !engine.VrConnected ? "SteamVR isn't running" : (!cal.DriverFound ? "Needs Space Calibrator's driver" : cal.LossStatus);
+            if (lossStatus.Text != ls) { lossStatus.Text = ls; lossStatus.Size = lossStatus.PreferredSize; lossStatus.Left = lossStatus.Parent.Width - Theme.S(18) - lossStatus.Width; }
             string st = !engine.VrConnected ? "SteamVR isn't running" : (cal.Status.Length > 0 ? cal.Status : "Starting…");
             if (calStatus.Text != st) { calStatus.Text = st; calStatus.Size = calStatus.PreferredSize; }
             string bt = cal.Busy ? "Cancel" : "Calibrate (15 s)";

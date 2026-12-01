@@ -578,6 +578,7 @@ namespace OscStats
             s.CalStatus = Calibration.Status ?? ""; s.CalBusy = Calibration.Busy;
             s.CalEnabled = cfg.CalEnabled; s.CalContinuous = cfg.CalContinuous; s.CalHide = cfg.CalHideTarget;
             s.CalCheck = cfg.CalCheckSeconds; s.CalMm = cfg.CalRecalMm;
+            s.LossOn = cfg.LossPrediction; s.LossStatus = Calibration.DriverFound ? (Calibration.LossStatus ?? "") : "Needs Space Calibrator's driver";
             foreach (CalDevice d in Calibration.Devices)
             {
                 if (d.Serial == cfg.CalRefSerial) s.CalRef = d.Name;
