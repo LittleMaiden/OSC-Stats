@@ -46,7 +46,7 @@ namespace OscStats
         public bool SmoothingOn = true;
         public int SmoothHmd = 30, SmoothControllers = 10, SmoothTrackers = 30;
         // Tracking tab: space calibration (target tracking system -> headset's system)
-        public bool CalEnabled = false, CalContinuous = false;
+        public bool CalEnabled = false, CalContinuous = false, CalHideTarget = true;
         public string CalRefSerial = "", CalTargetSerial = "", CalTargetSystem = "";
         public double[] CalT, CalQ;   // translation (m), rotation quaternion w,x,y,z; null = not calibrated
         // per device (by serial): shown on the battery overlay, and your own name for it
@@ -199,6 +199,7 @@ namespace OscStats
                     Dictionary<string, object> cal = (Dictionary<string, object>)co;
                     c.CalEnabled = Bool(cal, "enabled", c.CalEnabled);
                     c.CalContinuous = Bool(cal, "continuous", c.CalContinuous);
+                    c.CalHideTarget = Bool(cal, "hideTargetFromGames", c.CalHideTarget);
                     c.CalRefSerial = Str(cal, "referenceDevice", "");
                     c.CalTargetSerial = Str(cal, "targetDevice", "");
                     c.CalTargetSystem = Str(cal, "targetSystem", "");

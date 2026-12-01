@@ -80,6 +80,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
     1. Pick a **reference device** (the headset or a controller) and a **target device** (a tracker from the other system). OSC Stats suggests the headset and the first tracker.
     2. Click **Calibrate (15 s)**. Hold the two devices tightly together and slowly move and turn them in every direction until it finishes. It shows the result's average error and turns on **Use calibration**. The offset is applied to every device of the target system and saved in `config.json`.
     3. **Continuous calibration**: for a tracker fixed to your headset or a controller. It keeps re-aligning from the last ~20 s of movement while you play and blends small corrections in smoothly.
+       - **Hide that tracker from games** (on by default): while continuous calibration is on, the target tracker is moved far out of reach for games. VRChat and other games can't see it or pick it in full-body calibration (T-pose). OSC Stats still reads its real position for the calibration.
     4. **Clear calibration** removes the offset again.
 - **Discord**: mute / deafen / push-to-talk and their Discord keybinds, VR popups (Vesktop add-on, popup position and test popup), custom emotes and Rich Presence.
 - **Options**: OSC address and port, chatbox update rate, FPS settings, LibreHardwareMonitor sensors, tray behavior, **Updates** (version, check at startup, Check now), and a log.

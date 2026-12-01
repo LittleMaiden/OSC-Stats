@@ -1540,6 +1540,7 @@ namespace OscStats
             c.Row("Calibrate", "Hold the two devices tightly together, then slowly move and turn them in every direction", calButton);
             calUse = BoolSetting(c, "Use calibration", "Applies the offset to every device of the target system", "tracking.calibration.enabled", false);
             BoolSetting(c, "Continuous calibration", "For a tracker fixed to the headset or a controller: keeps re-aligning while you play", "tracking.calibration.continuous", false);
+            BoolSetting(c, "Hide that tracker from games", "VRChat and other games can't see it or use it in full-body calibration (T-pose)", "tracking.calibration.hideTargetFromGames", true);
             FlatButton clear = new FlatButton("Clear calibration", false);
             clear.Click += delegate
             {

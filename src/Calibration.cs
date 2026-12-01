@@ -71,7 +71,7 @@ namespace OscStats
         public void Reset()
         {
             Close();
-            applied.Clear(); appliedSig = null; samples.Clear(); Busy = false; cursor = -1;
+            applied.Clear(); state.Clear(); appliedSig = null; samples.Clear(); Busy = false; cursor = -1;
             for (int i = 0; i < latest.Length; i++) latest[i] = null;
             Devices = new List<CalDevice>();
         }
@@ -101,7 +101,7 @@ namespace OscStats
                 if (ver != 4) throw new Exception("driver protocol " + ver + " (OSC Stats speaks 4: Space Calibrator 1.5)");
                 shm = MemoryMappedFile.OpenExisting("OpenVRSpaceCalibratorPoseMemoryV1", MemoryMappedFileRights.Read);
                 view = shm.CreateViewAccessor(0, 8 + (long)Slots * SlotSize, MemoryMappedFileAccess.Read);
-                cursor = -1; applied.Clear(); appliedSig = null;
+                cursor = -1; applied.Clear(); state.Clear(); appliedSig = null;
                 DriverFound = true;
                 Status = curT != null ? "Connected: calibration loaded" : "Connected to Space Calibrator's driver: not calibrated yet";
                 return true;
@@ -120,7 +120,8 @@ namespace OscStats
             return n == 8 ? resp : null;
         }
 
-        void SetTransform(uint id, bool enabled, double[] t, double[] q, bool lerp)
+        // quash: the driver moves the device 9 km up, so games can't see or use it (its raw pose still reaches us)
+        void SetTransform(uint id, bool enabled, double[] t, double[] q, bool lerp, bool quash = false)
         {
             byte[] b = new byte[88];
             BitConverter.GetBytes(id).CopyTo(b, 8);
@@ -130,6 +131,7 @@ namespace OscStats
             for (int i = 0; i < 4; i++) BitConverter.GetBytes(qq[i]).CopyTo(b, 40 + i * 8);
             BitConverter.GetBytes(1.0).CopyTo(b, 72);
             b[80] = (byte)(lerp ? 1 : 0);
+            b[81] = (byte)(quash ? 1 : 0);
             byte[] r = Exchange(b, 2);
             if (r == null || BitConverter.ToInt32(r, 0) != 2) throw new IOException("driver didn't accept the offset");
         }
@@ -214,24 +216,27 @@ namespace OscStats
         }
 
         // ---- apply the saved / current offset to every device of the target system
+        // what each device should get: "" = nothing, "hide" = quashed, otherwise the offset's signature
+        readonly Dictionary<uint, string> state = new Dictionary<uint, string>();
+
         void ApplyProfile(Config c)
         {
             bool on = c.CalEnabled && curT != null && curQ != null && !string.IsNullOrEmpty(curSystem);
-            string sig = on ? curSystem + string.Join(",", Array.ConvertAll(curT, x => x.ToString("R"))) + string.Join(",", Array.ConvertAll(curQ, x => x.ToString("R"))) : "off";
-            List<CalDevice> devs = Devices;
-            if (!on)
+            string sig = on ? curSystem + string.Join(",", Array.ConvertAll(curT, x => x.ToString("R"))) + string.Join(",", Array.ConvertAll(curQ, x => x.ToString("R"))) : "";
+            bool offsetMoved = sig != appliedSig && appliedSig != null;
+            foreach (CalDevice d in Devices)
             {
-                if (applied.Count > 0) ClearAll();
-                appliedSig = sig;
-                return;
-            }
-            bool changed = sig != appliedSig;
-            foreach (CalDevice d in devs)
-            {
-                if (d.System != curSystem || d.System == HmdSystem) continue;
-                if (!changed && applied.Contains(d.Index)) continue;
-                SetTransform(d.Index, true, curT, curQ, changed && appliedSig != null && c.CalContinuous);
-                applied.Add(d.Index);
+                if (d.System == HmdSystem) continue;
+                // the tracker used for continuous calibration (on the headset): hidden from games
+                bool hide = c.CalContinuous && c.CalHideTarget && d.Serial == c.CalTargetSerial;
+                string want = hide ? "hide" : (on && d.System == curSystem ? sig : "");
+                string have; state.TryGetValue(d.Index, out have);
+                if ((have ?? "") == want) continue;
+                if (want == "hide") SetTransform(d.Index, true, curT ?? new double[3], curQ ?? new double[] { 1, 0, 0, 0 }, false, true);
+                else if (want.Length > 0) SetTransform(d.Index, true, curT, curQ, offsetMoved && c.CalContinuous && have == appliedSig);
+                else SetTransform(d.Index, false, null, null, false);
+                state[d.Index] = want;
+                if (want.Length > 0) applied.Add(d.Index); else applied.Remove(d.Index);
             }
             appliedSig = sig;
         }
@@ -239,7 +244,7 @@ namespace OscStats
         void ClearAll()
         {
             foreach (uint id in applied) SetTransform(id, false, null, null, false);
-            applied.Clear(); appliedSig = null;
+            applied.Clear(); state.Clear(); appliedSig = null;
         }
 
         // the profile from config.json (unless continuous mode has a newer one)
