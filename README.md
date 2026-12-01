@@ -45,7 +45,11 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
 
 ## In VR
 
-- **Dashboard panel:** open the SteamVR dashboard and click the teal **OSC Stats** icon in the apps bar at the bottom. With your controller laser you can:
+- **Dashboard panel:** open the SteamVR dashboard and click the teal **OSC Stats** icon in the apps bar at the bottom. It has two pages, **MAIN** and **TRACKING**.
+  - **TRACKING** has the same things as the window's Tracking tab:
+    - **Smoothing:** the switch and the headset / controllers / trackers sliders. Drag them with the laser; they apply live.
+    - **Calibration:** **CHANGE** to pick the reference and target devices, **CALIBRATE (15 S)** / **CANCEL**, the **Use calibration**, **Continuous calibration** and **Hide that tracker from games** switches, and **CLEAR CALIBRATION** (click twice).
+  - On **MAIN**, with your controller laser you can:
   - turn chatbox sending and the stats overlay on or off
   - turn Start with SteamVR on or off
   - pick Chatbox / Overlay / Both

@@ -327,7 +327,9 @@ namespace OscStats
                             else if (act == "autolaunch") vr.SetAutoLaunch(!vr.AutoLaunch);
                             else if (act == "quit") QuitRequested = true;
                             else if (act == "bindings") vr.OpenBindingUI(false);
-                            else UiRequests.Enqueue(act); // mode:..., module:N
+                            else if (act == "cal:calibrate") { if (Calibration.Busy) Calibration.RequestCancel(); else Calibration.RequestCalibrate(); }
+                            else if (act == "cal:clear") Calibration.RequestClear();
+                            else UiRequests.Enqueue(act); // mode:..., module:N, dash:... (settings: saved by the window)
                             vr.Dash.Dirty = true;
                         }
                         vr.Dash.Tick();
@@ -570,6 +572,16 @@ namespace OscStats
                 parts.Add("VD " + v + " ms" + (src == "ping" ? " ping" : ""));
             }
             s.StatusLine = string.Join("   ·   ", parts.ToArray());
+            // Tracking page
+            s.SmoothOn = cfg.SmoothingOn; s.SmoothHmd = cfg.SmoothHmd; s.SmoothCtrl = cfg.SmoothControllers; s.SmoothTrk = cfg.SmoothTrackers;
+            s.SmoothStatus = SmoothingStatus ?? "";
+            s.CalStatus = Calibration.Status ?? ""; s.CalBusy = Calibration.Busy;
+            s.CalEnabled = cfg.CalEnabled; s.CalContinuous = cfg.CalContinuous; s.CalHide = cfg.CalHideTarget;
+            foreach (CalDevice d in Calibration.Devices)
+            {
+                if (d.Serial == cfg.CalRefSerial) s.CalRef = d.Name;
+                if (d.Serial == cfg.CalTargetSerial) s.CalTarget = d.Name;
+            }
             return s;
         }
 

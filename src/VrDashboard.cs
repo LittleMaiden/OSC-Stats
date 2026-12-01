@@ -17,6 +17,16 @@ namespace OscStats
         public string ChatboxPreview = "", StatusLine = "";
         public List<string> ModuleTitles = new List<string>();
         public List<bool> ModuleEnabled = new List<bool>();
+        // Tracking page
+        public bool SmoothOn; public int SmoothHmd, SmoothCtrl, SmoothTrk; public string SmoothStatus = "";
+        public string CalStatus = "", CalRef = "", CalTarget = "";
+        public bool CalBusy, CalEnabled, CalContinuous, CalHide;
+
+        public string TrackingSig()
+        {
+            return SmoothOn + "|" + SmoothHmd + "|" + SmoothCtrl + "|" + SmoothTrk + "|" + SmoothStatus + "|" + CalStatus + "|" + CalRef + "|" + CalTarget + "|" +
+                   CalBusy + "|" + CalEnabled + "|" + CalContinuous + "|" + CalHide;
+        }
     }
 
     public class VrDashboard
@@ -31,12 +41,43 @@ namespace OscStats
         bool wasArmed;
 
         // The close button disarms itself after 4 s; tells the engine to redraw when that happens.
-        public void Tick() { bool armed = DateTime.Now < quitArmedUntil; if (armed != wasArmed) { wasArmed = armed; Dirty = true; } }
+        public void Tick()
+        {
+            bool armed = DateTime.Now < quitArmedUntil || DateTime.Now < clearArmedUntil;
+            if (armed != wasArmed) { wasArmed = armed; Dirty = true; }
+        }
 
         static readonly Color Bg = Color.FromArgb(14, 19, 22), Card = Color.FromArgb(25, 36, 44), CardHover = Color.FromArgb(32, 46, 56),
             Border = Color.FromArgb(38, 54, 64), Accent = Color.FromArgb(45, 212, 191), AccentDim = Color.FromArgb(19, 78, 74),
             Text = Color.FromArgb(230, 238, 242), Muted = Color.FromArgb(141, 162, 174), Off = Color.FromArgb(55, 70, 80),
             Warn = Color.FromArgb(251, 191, 36), Danger = Color.FromArgb(248, 113, 113);
+
+        // which page the panel shows: "main" or "tracking"
+        public string Page = "main";
+        DateTime clearArmedUntil = DateTime.MinValue;
+
+        // sliders (Tracking page): drag with the laser; the value shows right away, then follows the saved setting
+        readonly Dictionary<string, RectangleF> sliderRects = new Dictionary<string, RectangleF>();
+        readonly Dictionary<string, KeyValuePair<int, DateTime>> sliderOverride = new Dictionary<string, KeyValuePair<int, DateTime>>();
+        string dragSlider;
+
+        void SliderAt(float x)
+        {
+            RectangleF r;
+            if (dragSlider == null || !sliderRects.TryGetValue(dragSlider, out r)) return;
+            int v = (int)Math.Round(Math.Max(0, Math.Min(1, (x - r.X) / r.Width)) * 100);
+            KeyValuePair<int, DateTime> cur;
+            if (sliderOverride.TryGetValue(dragSlider, out cur) && cur.Key == v) return;
+            sliderOverride[dragSlider] = new KeyValuePair<int, DateTime>(v, DateTime.Now);
+            lock (Actions) Actions.Enqueue("dash:smooth:" + dragSlider + ":" + v);
+            Dirty = true;
+        }
+        int SliderValue(string name, int saved)
+        {
+            KeyValuePair<int, DateTime> o;
+            if (sliderOverride.TryGetValue(name, out o) && (DateTime.Now - o.Value).TotalSeconds < 3 && o.Key != saved) return o.Key;
+            return saved;
+        }
 
         // ---- input (pixel coordinates, origin top-left)
         // Only redraw when the laser moves onto a different control (redrawing on every move made it flicker).
@@ -44,24 +85,33 @@ namespace OscStats
         {
             string before = HitAt(mouse);
             mouse = new PointF(x, y);
+            if (dragSlider != null) { SliderAt(x); return; }
             if (HitAt(mouse) != before) Dirty = true;
         }
-        public void MouseDown(float x, float y) { mouse = new PointF(x, y); pressed = HitAt(mouse); Dirty = true; }
+        public void MouseDown(float x, float y)
+        {
+            mouse = new PointF(x, y); pressed = HitAt(mouse); Dirty = true;
+            if (pressed != null && pressed.StartsWith("slider:")) { dragSlider = pressed.Substring(7); SliderAt(x); }
+        }
         public void MouseUp(float x, float y)
         {
             mouse = new PointF(x, y);
+            if (dragSlider != null) { SliderAt(x); dragSlider = null; pressed = null; Dirty = true; return; }
             string a = HitAt(mouse);
             if (a == "arm-quit" && a == pressed) quitArmedUntil = DateTime.Now.AddSeconds(4); // handled here, no action
-            else if (a != null && a == pressed) lock (Actions) Actions.Enqueue(a);
+            else if (a == "arm-clear" && a == pressed) clearArmedUntil = DateTime.Now.AddSeconds(4);
+            else if (a != null && a == pressed && a.StartsWith("page:")) Page = a.Substring(5);
+            else if (a != null && a == pressed) { if (a == "cal:clear") clearArmedUntil = DateTime.MinValue; lock (Actions) Actions.Enqueue(a); }
             pressed = null; Dirty = true;
         }
-        public void MouseLeave() { if (HitAt(mouse) != null) Dirty = true; mouse = new PointF(-1, -1); pressed = null; }
+        public void MouseLeave() { if (HitAt(mouse) != null) Dirty = true; mouse = new PointF(-1, -1); pressed = null; dragSlider = null; }
 
         // Redraw only if something on the panel changed since the last draw.
         string lastSig;
         public bool Changed(DashState s)
         {
-            string sig = s.ChatboxOn + "|" + s.OverlayVisible + "|" + s.Paused + "|" + s.AutoLaunch + "|" + s.OutputMode + "|" + s.Attach + "|" +
+            string sig = Page + "|" + s.TrackingSig() + "|" +
+                         s.ChatboxOn + "|" + s.OverlayVisible + "|" + s.Paused + "|" + s.AutoLaunch + "|" + s.OutputMode + "|" + s.Attach + "|" +
                          s.ChatboxPreview + "|" + s.StatusLine + "|" + string.Join(",", s.ModuleTitles.ToArray()) + "|" +
                          string.Join(",", s.ModuleEnabled.ConvertAll(delegate (bool b) { return b ? "1" : "0"; }).ToArray());
             if (sig == lastSig) return false;
@@ -106,9 +156,25 @@ namespace OscStats
                 Center(g, qt, pill, armed ? Text : Danger, qr);
                 hits.Add(new KeyValuePair<RectangleF, string>(qr, armed ? "quit" : "arm-quit"));
 
-                SizeF st = g.MeasureString(s.StatusLine, small);
-                g.DrawString(s.StatusLine, small, Brush(Muted), qr.X - 28 - st.Width, 44);
+                // page tabs
+                float tx = 300;
+                foreach (string[] tab in new[] { new[] { "main", "MAIN" }, new[] { "tracking", "TRACKING" } })
+                {
+                    float tw = g.MeasureString(tab[1], pill).Width + 36;
+                    RectangleF tr = new RectangleF(tx, 30, tw, 48);
+                    bool on = Page == tab[0];
+                    FillRound(g, tr, 12, on ? AccentDim : (Hover(tr) ? CardHover : Bg), on ? Accent : Border);
+                    Center(g, tab[1], pill, on ? Accent : Muted, tr);
+                    hits.Add(new KeyValuePair<RectangleF, string>(tr, "page:" + tab[0]));
+                    tx += tw + 10;
+                }
 
+                SizeF st = g.MeasureString(s.StatusLine, small);
+                if (qr.X - 28 - st.Width > tx + 20) g.DrawString(s.StatusLine, small, Brush(Muted), qr.X - 28 - st.Width, 44);
+
+                if (Page == "tracking") RenderTracking(g, s, section, body, small, pill);
+                else
+                {
                 // ---- left: controls
                 RectangleF left = new RectangleF(36, 104, 600, 620);
                 FillRound(g, left, 18, Card, Border);
@@ -177,9 +243,79 @@ namespace OscStats
                         hits.Add(new KeyValuePair<RectangleF, string>(row, "module:" + i));
                     }
                 }
+                }   // end of the main page
             }
             Dirty = false;
             return bmp;
+        }
+
+        // ---- Tracking page: smoothing sliders (left), space calibration (right)
+        void RenderTracking(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
+        {
+            sliderRects.Clear();
+            RectangleF left = new RectangleF(36, 104, 600, 620);
+            FillRound(g, left, 18, Card, Border);
+            float y = left.Y + 18;
+            g.DrawString("SMOOTH TRACKING", section, Brush(Muted), left.X + 24, y); y += 44;
+            y = SwitchRow(g, body, left, y, "Smoothing from OSC Stats", s.SmoothOn, "dash:smooth:on");
+            string[] keys = { "hmd", "controllers", "trackers" }, names = { "Headset", "Controllers", "Trackers" };
+            int[] saved = { s.SmoothHmd, s.SmoothCtrl, s.SmoothTrk };
+            for (int i = 0; i < 3; i++)
+            {
+                int v = SliderValue(keys[i], saved[i]);
+                g.DrawString(names[i], body, Brush(s.SmoothOn ? Text : Muted), left.X + 24, y + 4);
+                string vt = v.ToString();
+                SizeF vs = g.MeasureString(vt, body);
+                g.DrawString(vt, body, Brush(s.SmoothOn ? Accent : Muted), left.Right - 24 - vs.Width, y + 4);
+                // track with a big grab area for the laser
+                RectangleF hit = new RectangleF(left.X + 24, y + 40, left.Width - 48, 48);
+                RectangleF track = new RectangleF(hit.X + 14, hit.Y + hit.Height / 2 - 6, hit.Width - 28, 12);
+                FillRound(g, track, 6, Off, Off);
+                float fx = track.X + track.Width * v / 100f;
+                if (v > 0) FillRound(g, new RectangleF(track.X, track.Y, Math.Max(12, fx - track.X), track.Height), 6, s.SmoothOn ? Accent : Muted, s.SmoothOn ? Accent : Muted);
+                float k = Hover(hit) || dragSlider == keys[i] ? 34 : 30;
+                using (SolidBrush b = new SolidBrush(Text)) g.FillEllipse(b, fx - k / 2, track.Y + track.Height / 2 - k / 2, k, k);
+                sliderRects[keys[i]] = track;
+                hits.Add(new KeyValuePair<RectangleF, string>(hit, "slider:" + keys[i]));
+                y += 98;
+            }
+            RectangleF reset = new RectangleF(left.X + 24, y + 4, 300, 52);
+            Button(g, pill, reset, "RESET  30 / 10 / 30", false, "dash:smooth:reset");
+            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+                g.DrawString(s.SmoothStatus, small, Brush(Muted), new RectangleF(left.X + 24, y + 70, left.Width - 48, left.Bottom - y - 80), wrap);
+
+            RectangleF right = new RectangleF(660, 104, 584, 620);
+            FillRound(g, right, 18, Card, Border);
+            float ry = right.Y + 18;
+            g.DrawString("SPACE CALIBRATION", section, Brush(Muted), right.X + 24, ry); ry += 40;
+            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+                g.DrawString(s.CalStatus, small, Brush(s.CalBusy ? Warn : Accent), new RectangleF(right.X + 24, ry, right.Width - 48, 52), wrap);
+            ry += 58;
+            ry = DeviceRow(g, small, body, pill, right, ry, "REFERENCE", s.CalRef, "dash:cal:ref:next");
+            ry = DeviceRow(g, small, body, pill, right, ry, "TARGET", s.CalTarget, "dash:cal:target:next");
+            RectangleF cb = new RectangleF(right.X + 24, ry + 4, right.Width - 48, 58);
+            Button(g, pill, cb, s.CalBusy ? "CANCEL" : "CALIBRATE (15 S)", !s.CalBusy, "cal:calibrate");
+            ry += 72;
+            ry = SwitchRow(g, body, right, ry, "Use calibration", s.CalEnabled, "dash:cal:use");
+            ry = SwitchRow(g, body, right, ry, "Continuous calibration", s.CalContinuous, "dash:cal:cont");
+            ry = SwitchRow(g, body, right, ry, "Hide that tracker from games", s.CalHide, "dash:cal:hide");
+            bool armed = DateTime.Now < clearArmedUntil;
+            RectangleF clr = new RectangleF(right.X + 24, ry + 4, right.Width - 48, 50);
+            bool ch = Hover(clr);
+            FillRound(g, clr, 12, armed ? Danger : (ch ? CardHover : Bg), armed || ch ? Danger : Border);
+            Center(g, armed ? "CLICK AGAIN TO CLEAR" : "CLEAR CALIBRATION", pill, armed ? Text : Danger, clr);
+            hits.Add(new KeyValuePair<RectangleF, string>(clr, armed ? "cal:clear" : "arm-clear"));
+        }
+
+        float DeviceRow(Graphics g, Font small, Font body, Font pill, RectangleF card, float y, string label, string device, string action)
+        {
+            g.DrawString(label, small, Brush(Muted), card.X + 24, y);
+            RectangleF change = new RectangleF(card.Right - 24 - 120, y + 22, 120, 44);
+            using (Font df = new Font("Segoe UI", 19f, GraphicsUnit.Pixel))
+            using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center })
+                g.DrawString(device.Length > 0 ? device : "none", df, Brush(device.Length > 0 ? Text : Muted), new RectangleF(card.X + 24, y + 22, change.X - card.X - 34, 44), one);
+            Button(g, pill, change, "CHANGE", false, action);
+            return y + 76;
         }
 
         float SwitchRow(Graphics g, Font body, RectangleF card, float y, string label, bool on, string action)

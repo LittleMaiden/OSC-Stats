@@ -1496,7 +1496,7 @@ namespace OscStats
         {
             SettingsSection s = new SettingsSection("Smooth tracking",
                 "Smooths out shaky tracking in SteamVR, using the OpenVR-SmoothTracking driver. Higher = smoother, but movement lags a little more. Changes apply live.");
-            BoolSetting(s, "Smoothing from OSC Stats", "Off = OSC Stats leaves the smoothing alone (e.g. to use the SmoothTracking app instead)", "tracking.smoothing", true);
+            smoothSwitch = BoolSetting(s, "Smoothing from OSC Stats", "Off = OSC Stats leaves the smoothing alone (e.g. to use the SmoothTracking app instead)", "tracking.smoothing", true);
             smoothStatus = Ui.Label("", Theme.Small, Theme.Muted);
             s.Row("Status", null, smoothStatus);
             string[] keys = { "hmd", "controllers", "trackers" };
@@ -1511,6 +1511,7 @@ namespace OscStats
                 v.ValueChanged += delegate { store.Set(path, (int)v.Value); ScheduleSave(); };
                 sl[i] = s.Row(names[i], hints[i], v);
             }
+            smoothSliders = sl;
             FlatButton reset = new FlatButton("Reset to defaults (30 / 10 / 30)", false);
             reset.Click += delegate { for (int i = 0; i < 3; i++) sl[i].Value = defs[i]; };
             s.Row("Reset", "Headset 30, controllers 10, trackers 30", reset);
@@ -1539,8 +1540,8 @@ namespace OscStats
             };
             c.Row("Calibrate", "Hold the two devices tightly together, then slowly move and turn them in every direction", calButton);
             calUse = BoolSetting(c, "Use calibration", "Applies the offset to every device of the target system", "tracking.calibration.enabled", false);
-            BoolSetting(c, "Continuous calibration", "For a tracker fixed to the headset or a controller: keeps re-aligning while you play", "tracking.calibration.continuous", false);
-            BoolSetting(c, "Hide that tracker from games", "VRChat and other games can't see it or use it in full-body calibration (T-pose)", "tracking.calibration.hideTargetFromGames", true);
+            calCont = BoolSetting(c, "Continuous calibration", "For a tracker fixed to the headset or a controller: keeps re-aligning while you play", "tracking.calibration.continuous", false);
+            calHide = BoolSetting(c, "Hide that tracker from games", "VRChat and other games can't see it or use it in full-body calibration (T-pose)", "tracking.calibration.hideTargetFromGames", true);
             FlatButton clear = new FlatButton("Clear calibration", false);
             clear.Click += delegate
             {
@@ -1553,7 +1554,45 @@ namespace OscStats
 
         ComboBox calRef, calTarget;
         FlatButton calButton;
-        ToggleSwitch calUse;
+        ToggleSwitch calUse, calCont, calHide, smoothSwitch;
+        ValueSlider[] smoothSliders;
+
+        // a Tracking change made in the SteamVR dashboard panel: save it and show it here too
+        void DashTracking(string a)
+        {
+            Action<ToggleSwitch, string, bool> flip = delegate (ToggleSwitch sw, string path, bool def)
+            {
+                bool v = !store.GetBool(path, def);
+                store.Set(path, v); if (sw != null) sw.SetSilently(v);
+                ScheduleSave();
+            };
+            string[] keys = { "hmd", "controllers", "trackers" };
+            int[] defs = { 30, 10, 30 };
+            if (a == "smooth:on") flip(smoothSwitch, "tracking.smoothing", true);
+            else if (a == "smooth:reset") { for (int i = 0; i < 3; i++) { store.Set("tracking." + keys[i], defs[i]); if (smoothSliders != null) smoothSliders[i].SetSilently(defs[i]); } ScheduleSave(); }
+            else if (a.StartsWith("smooth:"))
+            {
+                string[] p = a.Split(':');   // smooth:hmd:35
+                int v, i = Array.IndexOf(keys, p.Length == 3 ? p[1] : "");
+                if (i >= 0 && int.TryParse(p[2], out v))
+                {
+                    v = Math.Max(0, Math.Min(100, v));
+                    store.Set("tracking." + keys[i], v); if (smoothSliders != null) smoothSliders[i].SetSilently(v);
+                    ScheduleSave();
+                }
+            }
+            else if (a == "cal:use") flip(calUse, "tracking.calibration.enabled", false);
+            else if (a == "cal:cont") flip(calCont, "tracking.calibration.continuous", false);
+            else if (a == "cal:hide") flip(calHide, "tracking.calibration.hideTargetFromGames", true);
+            else if (a == "cal:ref:next" || a == "cal:target:next")
+            {
+                calDevSig = null; FillCalCombos();   // make sure the lists are current
+                ComboBox cb = a == "cal:ref:next" ? calRef : calTarget;
+                if (cb.Items.Count > 0) cb.SelectedIndex = (cb.SelectedIndex + 1) % cb.Items.Count;   // saves via its handler
+                if (cb.Items.Count == 1)   // same item: still make sure it's saved
+                { store.Set(a == "cal:ref:next" ? "tracking.calibration.referenceDevice" : "tracking.calibration.targetDevice", ((CalDevice)cb.Items[0]).Serial); ScheduleSave(); }
+            }
+        }
         Label calWarn;
         bool calFilling;
         string calDevSig;
@@ -1642,6 +1681,7 @@ namespace OscStats
             {
                 if (req == "presence") TogglePresence();
                 else if (req.StartsWith("calibration:")) SaveCalibration(req.Substring(12));
+                else if (req.StartsWith("dash:")) DashTracking(req.Substring(5));
                 else if (req.StartsWith("mode:")) { store.Set("outputMode", req.Substring(5)); SyncModePills(); ScheduleSave(); }
                 else if (req.StartsWith("custom:"))
                 {
