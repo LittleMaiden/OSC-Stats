@@ -107,6 +107,9 @@ namespace OscStats
             string cfgPath = Path.Combine(baseDir, "config.json");
             ConfigStore store = new ConfigStore(cfgPath);
             try { store.Save(); } catch (Exception e) { Engine.Log("Could not write config.json: " + e.Message); }
+            // your colors (Options → Colors)
+            Theme.Apply(store.GetStr("ui.colors.accent", Theme.DefAccent), store.GetStr("ui.colors.background", Theme.DefBg),
+                        store.GetStr("ui.colors.panels", Theme.DefCard), store.GetStr("ui.colors.text", Theme.DefText));
 
             Engine engine = new Engine(baseDir);
             engine.Start();

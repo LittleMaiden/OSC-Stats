@@ -327,6 +327,10 @@ namespace OscStats
                             else if (act == "autolaunch") vr.SetAutoLaunch(!vr.AutoLaunch);
                             else if (act == "quit") QuitRequested = true;
                             else if (act == "bindings") vr.OpenBindingUI(false);
+                            else if (act.StartsWith("attach:")) { vr.SetAttach(act.Substring(7)); Log("Overlay attached to " + vr.Attach); }
+                            else if (act == "discord:mute") Discord.ToggleMute();
+                            else if (act == "discord:deafen") Discord.ToggleDeafen();
+                            else if (act == "test-popup") Popups.Handle("{\"command\":\"SendNotification\",\"jsonData\":\"{\\\"title\\\":\\\"OSC Stats\\\",\\\"content\\\":\\\"This is how Discord messages will pop up in VR.\\\",\\\"timeout\\\":5}\"}", false);
                             else if (act == "cal:calibrate") { if (Calibration.Busy) Calibration.RequestCancel(); else Calibration.RequestCalibrate(); }
                             else if (act == "cal:clear") Calibration.RequestClear();
                             else UiRequests.Enqueue(act); // mode:..., module:N, dash:... (settings: saved by the window)
@@ -578,6 +582,24 @@ namespace OscStats
             s.CalStatus = Calibration.Status ?? ""; s.CalBusy = Calibration.Busy;
             s.CalEnabled = cfg.CalEnabled; s.CalContinuous = cfg.CalContinuous; s.CalHide = cfg.CalHideTarget;
             s.CalCheck = cfg.CalCheckSeconds; s.CalMm = cfg.CalRecalMm;
+            // colors
+            s.ColAccent = cfg.ColAccent; s.ColBg = cfg.ColBg; s.ColCard = cfg.ColCard; s.ColText = cfg.ColText;
+            // Overlay
+            s.OvFit = cfg.OverlayFitToText; s.OvHideBack = cfg.OverlayHideBack;
+            s.OvOpacity = (int)Math.Round(cfg.OverlayOpacity * 100);
+            Config.Placement pl;
+            s.OvWidth = cfg.Placements.TryGetValue(vr.Attach, out pl) ? pl.Width : 0.17;
+            s.OverlayPreview = OverlayPreview ?? "";
+            // Devices
+            s.Devices = DeviceList;
+            s.BatShow = cfg.BatteryOverlay; s.BatRight = cfg.BatteryAttach == "rightHand"; s.BatHideBack = cfg.BatteryHideBack;
+            s.BatLow = cfg.BatteryLowWarning > 0; s.BatWarn = cfg.BatteryWarnPercent;
+            // Discord
+            s.DcMuted = Discord.Muted; s.DcDeafened = Discord.Deafened; s.DcPttActive = Discord.PttActive; s.DcTalking = Discord.Talking;
+            s.DcPtt = cfg.DiscordManualPtt; s.DcAutoPtt = cfg.DiscordAutoPtt; s.DcPopups = cfg.DiscordPopups; s.DcEmotes = cfg.PopupEmoteLookup; s.DcRpc = cfg.RpcEnabled;
+            s.DcPopupStatus = "Popups: " + (Popups.Status ?? "");
+            // Options
+            s.CheckUpdates = cfg.CheckUpdates; s.Version = Updater.CurrentText;
             s.LossOn = cfg.LossPrediction; s.LossStatus = Calibration.DriverFound ? (Calibration.LossStatus ?? "") : "Needs Space Calibrator's driver";
             foreach (CalDevice d in Calibration.Devices)
             {

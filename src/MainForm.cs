@@ -748,10 +748,13 @@ namespace OscStats
         static readonly string[] AttachKeys = { "hmd", "leftHand", "rightHand" };
         static readonly string[] AttachNames = { "Head", "Left hand", "Right hand" };
 
+        readonly Dictionary<string, ToggleSwitch> boolSwitches = new Dictionary<string, ToggleSwitch>();
+
         ToggleSwitch BoolSetting(SettingsSection s, string label, string hint, string path, bool def)
         {
             ToggleSwitch sw = new ToggleSwitch(); sw.SetSilently(store.GetBool(path, def));
             sw.CheckedChanged += delegate { store.Set(path, sw.Checked); ScheduleSave(); };
+            boolSwitches[path] = sw;   // so a change made in the VR panel shows here too
             return s.Row(label, hint, sw);
         }
 
@@ -1231,6 +1234,45 @@ namespace OscStats
             a.Row("App folder", "config.json, actions.json and the exe live here", folder);
             page.Controls.Add(a.Finish());
 
+            // ---- colors (this window + the SteamVR panel)
+            SettingsSection col = new SettingsSection("Colors",
+                "Your own colors for this window and the OSC Stats panel in SteamVR. The VR panel changes right away; this window after a restart.");
+            ColorSwatch swA = col.Row("Accent", "Switches, buttons, highlights", ColorSetting("ui.colors.accent", Theme.DefAccent, false));
+            ColorSwatch swB = col.Row("Background", null, ColorSetting("ui.colors.background", Theme.DefBg, false));
+            ColorSwatch swP = col.Row("Panels", "The cards and sections", ColorSetting("ui.colors.panels", Theme.DefCard, false));
+            ColorSwatch swT = col.Row("Text", null, ColorSetting("ui.colors.text", Theme.DefText, false));
+            col.Text("Quick accent colors:");
+            FlowLayoutPanel presets = new FlowLayoutPanel(); presets.BackColor = Color.Transparent; presets.Height = Theme.S(34);
+            foreach (string[] pr in AccentPresets)
+            {
+                string hex = pr[1], name = pr[0];
+                Pill pill = new Pill(name); pill.Toggles = false; pill.ForeColor = Theme.FromHex(hex, Theme.Accent);
+                pill.Click += delegate
+                {
+                    store.Set("ui.colors.accent", hex); ScheduleSave();
+                    swA.Value = Theme.FromHex(hex, swA.Value); swA.Invalidate();
+                    Engine.Log("Accent color: " + name + ". Restart to see it in this window.");
+                };
+                presets.Controls.Add(pill);
+            }
+            col.Wide(presets);
+            FlatButton resetCol = new FlatButton("Reset colors", false);
+            resetCol.Click += delegate
+            {
+                store.Set("ui.colors.accent", Theme.DefAccent); store.Set("ui.colors.background", Theme.DefBg);
+                store.Set("ui.colors.panels", Theme.DefCard); store.Set("ui.colors.text", Theme.DefText);
+                ScheduleSave();
+                swA.Value = Theme.FromHex(Theme.DefAccent, swA.Value); swB.Value = Theme.FromHex(Theme.DefBg, swB.Value);
+                swP.Value = Theme.FromHex(Theme.DefCard, swP.Value); swT.Value = Theme.FromHex(Theme.DefText, swT.Value);
+                foreach (ColorSwatch s0 in new[] { swA, swB, swP, swT }) s0.Invalidate();
+                Engine.Log("Colors reset. Restart to see it in this window.");
+            };
+            col.Row("Reset", "Back to the original teal look", resetCol);
+            FlatButton restart = new FlatButton("Restart OSC Stats", true);
+            restart.Click += delegate { RestartApp(); };
+            col.Row("Apply here", "Restarts this window with the new colors", restart);
+            page.Controls.Add(col.Finish());
+
             SettingsSection up = new SettingsSection("Updates",
                 "New versions come from the GitHub Releases of " + Updater.Repo + ". You're always asked first; nothing is downloaded unless you choose Update. Your settings are kept.");
             up.Row("Version", null, Ui.Label(Updater.CurrentText, Theme.Body, Theme.Muted));
@@ -1396,6 +1438,18 @@ namespace OscStats
             t.IsBackground = true; t.Start();
         }
 
+        public static readonly string[][] AccentPresets = {
+            new[] { "Teal", "#2DD4BF" }, new[] { "Blue", "#60A5FA" }, new[] { "Purple", "#A78BFA" }, new[] { "Pink", "#F472B6" },
+            new[] { "Red", "#F87171" }, new[] { "Orange", "#FB923C" }, new[] { "Yellow", "#FACC15" }, new[] { "Green", "#4ADE80" } };
+
+        // closes and starts again (the new copy waits for this one to let go)
+        void RestartApp()
+        {
+            SaveNow();
+            try { Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--wait") { WorkingDirectory = engine.BaseDir }); } catch (Exception e) { Engine.Log("Couldn't restart: " + e.Message); return; }
+            QuitApp();
+        }
+
         void QuitApp()
         {
             if (exiting) return;
@@ -1435,6 +1489,7 @@ namespace OscStats
             ValueSlider low = new ValueSlider(5, 25, 1, 0, Math.Max(5, Math.Min(25, store.GetNum("battery.lowWarningPercent", 20))));
             low.ValueChanged += delegate { store.Set("battery.lowWarningPercent", (int)low.Value); ScheduleSave(); };
             o.Row("Warn at", "% battery (5–25)", low);
+            battWarn = low;
             page.Controls.Add(o.Finish());
 
             SettingsSection pl = new SettingsSection("Battery overlay position",
@@ -1451,6 +1506,7 @@ namespace OscStats
             }
             ComboBox attach = Ui.Combo(handNames, Math.Max(0, Array.IndexOf(handKeys, store.GetStr("battery.attachTo", "leftHand"))));
             pl.Row("Attach to", "The wrist it sits on (the right hand mirrors the left)", attach);
+            battAttach = attach;
             ValueSlider[] pos, rot; ValueSlider width;
             PlacementSliders(pl, 0.2, out pos, out rot, out width);
             Action show = delegate
@@ -1609,6 +1665,7 @@ namespace OscStats
         ValueSlider[] smoothSliders;
         ValueSlider calCheck, calMm, calDeg;
         ToggleSwitch lossSwitch; Label lossStatus;
+        ComboBox battAttach; ValueSlider battWarn;
 
         // a Tracking change made in the SteamVR dashboard panel: save it and show it here too
         void DashTracking(string a)
@@ -1621,6 +1678,53 @@ namespace OscStats
             };
             string[] keys = { "hmd", "controllers", "trackers" };
             int[] defs = { 30, 10, 30 };
+            // on/off settings from the other VR tabs
+            string[][] flips = {
+                new[] { "ov:fit", "overlay.fitToText", "1" }, new[] { "ov:hideback", "overlay.hideBack", "1" },
+                new[] { "bat:show", "battery.overlay", "1" }, new[] { "bat:hideback", "battery.hideBack", "1" }, new[] { "bat:low", "battery.lowWarning", "1" },
+                new[] { "dc:ptt", "discord.pushToTalk", "0" }, new[] { "dc:autoptt", "discord.autoPushToTalk", "1" },
+                new[] { "dc:popups", "discord.popups", "1" }, new[] { "dc:emotes", "discord.customEmotes7tv", "1" },
+                new[] { "opt:updates", "ui.checkUpdates", "1" } };
+            foreach (string[] f in flips)
+                if (a == f[0])
+                {
+                    ToggleSwitch sw0; boolSwitches.TryGetValue(f[1], out sw0);
+                    flip(sw0, f[1], f[2] == "1");
+                    return;
+                }
+            if (a == "dc:rpc") { TogglePresence(); return; }
+            if (a.StartsWith("ov:opacity:"))
+            {
+                int step; if (!int.TryParse(a.Substring(11), out step)) return;
+                double v = Math.Max(0.1, Math.Min(1, Math.Round(store.GetNum("overlay.opacity", 1) + step / 100.0, 2)));
+                store.Set("overlay.opacity", v); ScheduleSave(); return;
+            }
+            if (a.StartsWith("ov:width:"))
+            {
+                string[] p = a.Split(':');   // ov:width:hmd:1  (centimetres)
+                int step; if (p.Length != 4 || Array.IndexOf(AttachKeys, p[2]) < 0 || !int.TryParse(p[3], out step)) return;
+                string path = "overlay." + p[2] + ".widthMeters";
+                store.Set(path, Math.Max(0.03, Math.Min(2, Math.Round(store.GetNum(path, 0.17) + step / 100.0, 2)))); ScheduleSave(); return;
+            }
+            if (a == "bat:hand:left" || a == "bat:hand:right")
+            {
+                if (battAttach != null) battAttach.SelectedIndex = a.EndsWith("right") ? 1 : 0;   // saves + mirrors
+                return;
+            }
+            if (a.StartsWith("bat:warn:"))
+            {
+                int step; if (!int.TryParse(a.Substring(9), out step)) return;
+                int v = Math.Max(5, Math.Min(25, (int)store.GetNum("battery.lowWarningPercent", 20) + step));
+                store.Set("battery.lowWarningPercent", v); if (battWarn != null) battWarn.SetSilently(v);
+                ScheduleSave(); return;
+            }
+            if (a.StartsWith("opt:accent:")) { store.Set("ui.colors.accent", a.Substring(11)); ScheduleSave(); return; }
+            if (a == "opt:colors:reset")
+            {
+                store.Set("ui.colors.accent", Theme.DefAccent); store.Set("ui.colors.background", Theme.DefBg);
+                store.Set("ui.colors.panels", Theme.DefCard); store.Set("ui.colors.text", Theme.DefText);
+                ScheduleSave(); return;
+            }
             if (a == "smooth:on") flip(smoothSwitch, "tracking.smoothing", true);
             else if (a == "smooth:reset") { for (int i = 0; i < 3; i++) { store.Set("tracking." + keys[i], defs[i]); if (smoothSliders != null) smoothSliders[i].SetSilently(defs[i]); } ScheduleSave(); }
             else if (a.StartsWith("smooth:"))

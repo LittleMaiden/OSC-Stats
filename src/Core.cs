@@ -44,6 +44,7 @@ namespace OscStats
         public static float WrapDeg(float d) { while (d > 180) d -= 360; while (d < -180) d += 360; return d == -180 ? 180 : d; }
         public double BatterySeconds = 5;
         public int BatteryLowWarning = 20;   // % for a "low battery" popup; 0 = off
+        public int BatteryWarnPercent = 20;  // the % chosen (also while the popup is off)
         public bool BatteryShowHeadset = true;
         public bool BatteryHideBack = true;   // fully see-through when seen from behind
 
@@ -54,6 +55,9 @@ namespace OscStats
         public bool CalEnabled = false, CalContinuous = false, CalHideTarget = true;
         public int CalCheckSeconds = 5;                       // continuous: how often it checks
         public bool LossPrediction = true;                    // estimate where trackers are while they've lost tracking
+        // colors (window + SteamVR panel)
+        public string ColAccent = Theme.DefAccent, ColBg = Theme.DefBg, ColCard = Theme.DefCard, ColText = Theme.DefText;
+        public bool CheckUpdates = true;
         public double CalRecalMm = 10, CalRecalDeg = 1.0;     // continuous: recalibrate when it's further off than this
         public string CalRefSerial = "", CalTargetSerial = "", CalTargetSystem = "";
         public double[] CalT, CalQ;   // translation (m), rotation quaternion w,x,y,z; null = not calibrated
@@ -174,6 +178,7 @@ namespace OscStats
                 if (c.BatteryAttach != "leftHand" && c.BatteryAttach != "rightHand") c.BatteryAttach = "leftHand";   // hands only
                 c.BatterySeconds = Math.Max(1, Num(bt, "updateSeconds", c.BatterySeconds));
                 c.BatteryLowWarning = Math.Max(5, Math.Min(25, (int)Num(bt, "lowWarningPercent", c.BatteryLowWarning)));
+                c.BatteryWarnPercent = c.BatteryLowWarning;
                 if (!Bool(bt, "lowWarning", true)) c.BatteryLowWarning = 0;   // 0 = off
                 c.BatteryShowHeadset = Bool(bt, "showHeadset", c.BatteryShowHeadset);
                 c.BatteryHideBack = Bool(bt, "hideBack", c.BatteryHideBack);
@@ -197,6 +202,19 @@ namespace OscStats
                 string stored = Str(bt, "placementHand", c.BatteryAttach == "rightHand" ? "right" : "left");
                 if (c.BatteryAttach == "rightHand" && stored == "left") c.BatteryPlacement = Mirror(c.BatteryPlacement);
                 if (c.BatteryAttach == "leftHand" && stored == "right") c.BatteryPlacement = Mirror(c.BatteryPlacement);
+            }
+
+            if (d.TryGetValue("ui", out o) && o is Dictionary<string, object>)
+            {
+                Dictionary<string, object> ui = (Dictionary<string, object>)o;
+                c.CheckUpdates = Bool(ui, "checkUpdates", c.CheckUpdates);
+                object co2;
+                if (ui.TryGetValue("colors", out co2) && co2 is Dictionary<string, object>)
+                {
+                    Dictionary<string, object> col = (Dictionary<string, object>)co2;
+                    c.ColAccent = Str(col, "accent", c.ColAccent); c.ColBg = Str(col, "background", c.ColBg);
+                    c.ColCard = Str(col, "panels", c.ColCard); c.ColText = Str(col, "text", c.ColText);
+                }
             }
 
             if (d.TryGetValue("tracking", out o) && o is Dictionary<string, object>)

@@ -9,20 +9,54 @@ namespace OscStats
 {
     public static class Theme
     {
-        public static readonly Color Bg = Color.FromArgb(14, 19, 22);
-        public static readonly Color Header = Color.FromArgb(17, 25, 30);
-        public static readonly Color Side = Color.FromArgb(18, 27, 33);
-        public static readonly Color Card = Color.FromArgb(25, 36, 44);
-        public static readonly Color CardAlt = Color.FromArgb(20, 30, 37);
-        public static readonly Color Border = Color.FromArgb(38, 54, 64);
-        public static readonly Color Input = Color.FromArgb(13, 20, 25);
-        public static readonly Color Accent = Color.FromArgb(45, 212, 191);
-        public static readonly Color AccentDim = Color.FromArgb(19, 78, 74);
-        public static readonly Color Text = Color.FromArgb(230, 238, 242);
-        public static readonly Color Muted = Color.FromArgb(141, 162, 174);
-        public static readonly Color Off = Color.FromArgb(55, 70, 80);
+        // Colors: four base colors you can customise (Options → Colors); every other shade is mixed from them.
+        public const string DefAccent = "#2DD4BF", DefBg = "#0E1316", DefCard = "#19242C", DefText = "#E6EEF2";
+        public static Color Bg, Header, Side, Card, CardAlt, Border, Input, Accent, AccentDim, AccentHover, Text, Muted, Off,
+                            SwitchHover, ChipHover, ButtonHover, TabSelected, TabHover;
         public static readonly Color Danger = Color.FromArgb(248, 113, 113);
         public static readonly Color Warn = Color.FromArgb(251, 191, 36);
+
+        static Theme() { Apply(DefAccent, DefBg, DefCard, DefText); }
+
+        public static Color Mix(Color a, Color b, double t)
+        {
+            return Color.FromArgb((int)Math.Round(a.R + (b.R - a.R) * t), (int)Math.Round(a.G + (b.G - a.G) * t), (int)Math.Round(a.B + (b.B - a.B) * t));
+        }
+
+        public static Color FromHex(string s, Color def)
+        {
+            try
+            {
+                s = (s ?? "").Trim().TrimStart('#');
+                if (s.Length == 8) s = s.Substring(2);
+                if (s.Length != 6) return def;
+                return Color.FromArgb(Convert.ToInt32(s.Substring(0, 2), 16), Convert.ToInt32(s.Substring(2, 2), 16), Convert.ToInt32(s.Substring(4, 2), 16));
+            }
+            catch { return def; }
+        }
+        public static string ToHex(Color c) { return "#" + c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2"); }
+
+        public static void Apply(string accent, string bg, string card, string text)
+        {
+            Accent = FromHex(accent, FromHex(DefAccent, Color.Teal));
+            Bg = FromHex(bg, FromHex(DefBg, Color.Black));
+            Card = FromHex(card, FromHex(DefCard, Color.DimGray));
+            Text = FromHex(text, FromHex(DefText, Color.White));
+            Header = Mix(Bg, Card, 0.28);
+            Side = Mix(Bg, Card, 0.38);
+            CardAlt = Mix(Bg, Card, 0.55);
+            Border = Mix(Card, Text, 0.07);
+            Input = Mix(Bg, Color.Black, 0.08);
+            AccentDim = Mix(Card, Accent, 0.3);
+            AccentHover = Mix(Accent, Color.White, 0.3);
+            Muted = Mix(Card, Text, 0.55);
+            Off = Mix(Card, Text, 0.15);
+            SwitchHover = Mix(Card, Text, 0.22);
+            ChipHover = Mix(Card, Text, 0.05);
+            ButtonHover = Border;
+            TabSelected = Mix(Bg, Card, 0.62);
+            TabHover = Mix(Bg, Card, 0.33);
+        }
 
         public static float Scale = 1f;
         public static int S(int v) { return (int)Math.Round(v * Scale); }
@@ -112,8 +146,8 @@ namespace OscStats
         {
             Graphics g = e.Graphics; Theme.Smooth(g);
             RectangleF r = new RectangleF(1, 1, Width - 3, Height - 3);
-            Color track = on ? Theme.Accent : (hover ? Color.FromArgb(70, 88, 100) : Theme.Off);
-            if (!Enabled) track = Color.FromArgb(40, 50, 58);
+            Color track = on ? Theme.Accent : (hover ? Theme.SwitchHover : Theme.Off);
+            if (!Enabled) track = Theme.CardAlt;
             using (GraphicsPath p = Theme.Round(r, r.Height / 2)) using (SolidBrush b = new SolidBrush(track)) g.FillPath(b, p);
             float k = r.Height - Theme.S(6);
             float x = on ? r.Right - k - Theme.S(3) : r.X + Theme.S(3);
@@ -144,11 +178,11 @@ namespace OscStats
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             using (GraphicsPath p = Theme.Round(r, Theme.S(6)))
             {
-                Color fill = on ? Theme.AccentDim : (hover ? Color.FromArgb(34, 48, 58) : Theme.CardAlt);
+                Color fill = on ? Theme.AccentDim : (hover ? Theme.ChipHover : Theme.CardAlt);
                 using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, p);
                 using (Pen pen = new Pen(on ? Theme.Accent : Theme.Border)) g.DrawPath(pen, p);
             }
-            TextRenderer.DrawText(g, Text, Font, ClientRectangle, on ? Theme.Accent : Theme.Muted,
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle, on ? Theme.Accent : (ForeColor != Theme.Text ? ForeColor : Theme.Muted),
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
     }
@@ -165,7 +199,7 @@ namespace OscStats
         {
             Graphics g = e.Graphics; Theme.Smooth(g);
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Color fill = Primary ? (hover ? Color.FromArgb(94, 234, 212) : Theme.Accent) : (hover ? Color.FromArgb(38, 54, 64) : Theme.CardAlt);
+            Color fill = Primary ? (hover ? Theme.AccentHover : Theme.Accent) : (hover ? Theme.ButtonHover : Theme.CardAlt);
             using (GraphicsPath p = Theme.Round(r, Theme.S(6)))
             {
                 using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, p);
@@ -415,7 +449,7 @@ namespace OscStats
         {
             Graphics g = e.Graphics; Theme.Smooth(g);
             if (Selected || hover)
-                using (SolidBrush b = new SolidBrush(Selected ? Color.FromArgb(24, 36, 43) : Color.FromArgb(20, 30, 36)))
+                using (SolidBrush b = new SolidBrush(Selected ? Theme.TabSelected : Theme.TabHover))
                     g.FillRectangle(b, ClientRectangle);
             TextRenderer.DrawText(g, Text, Font, ClientRectangle, Selected ? Theme.Text : Theme.Muted,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);

@@ -45,11 +45,15 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
 
 ## In VR
 
-- **Dashboard panel:** open the SteamVR dashboard and click the teal **OSC Stats** icon in the apps bar at the bottom. It has two pages, **MAIN** and **TRACKING**.
-  - **TRACKING** has the same things as the window's Tracking tab:
-    - **Smoothing:** the switch and the headset / controllers / trackers sliders. Drag them with the laser; they apply live.
-    - **Calibration:** **CHANGE** to pick the reference and target devices, **CALIBRATE (15 S)** / **CANCEL**, the **Use calibration**, **Continuous calibration** and **Hide that tracker from games** switches, and **CLEAR CALIBRATION** (click twice).
-  - On **MAIN**, with your controller laser you can:
+- **Dashboard panel:** open the SteamVR dashboard and click the **OSC Stats** icon in the apps bar at the bottom. It has a tab for each tab of the window, used with your controller laser, in your colors:
+  - **STATS:** send to the chatbox, Chatbox / Overlay / Both, pause stats, the chatbox preview, and each stat on or off
+  - **OVERLAY:** show the stats overlay, Head / L hand / R hand, fit to text, invisible from the back, opacity and size − / +, and what the overlay shows
+  - **DEVICES:** every device's battery, plus the battery overlay switch, the wrist (left / right), invisible from the back, the low battery popup and its % − / +
+  - **TRACKING:** the smoothing sliders (drag them), Estimate lost trackers, and the space calibration controls: **CHANGE** devices, **CALIBRATE (15 S)**, the switches, **CHECK** / **LIMIT**, and **CLEAR CALIBRATION** (click twice)
+  - **DISCORD:** **MUTE** / **DEAFEN**, push-to-talk, auto push-to-talk in VR, Discord popups, custom emotes, Rich Presence, and a test popup
+  - **OPTIONS:** start with SteamVR, check for updates, SteamVR keybinds, the version, and accent colors (8 presets plus reset)
+
+  Changes made in VR are saved and show in the desktop window too. Older notes on the controls:
   - turn chatbox sending and the stats overlay on or off
   - turn Start with SteamVR on or off
   - pick Chatbox / Overlay / Both
@@ -92,6 +96,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
     4. **Clear calibration** removes the offset again.
 - **Discord**: mute / deafen / push-to-talk and their Discord keybinds, VR popups (Vesktop add-on, popup position and test popup), custom emotes and Rich Presence.
 - **Options**: OSC address and port, chatbox update rate, FPS settings, LibreHardwareMonitor sensors, tray behavior, **Updates** (version, check at startup, Check now), and a log.
+  - **Colors**: your own **accent**, **background**, **panel** and **text** colors, set with color pickers or 8 quick accent presets, plus **Reset colors**. All other shades are mixed from these four. The SteamVR panel changes right away; this window after **Restart OSC Stats**.
 - **Right panel**: a live chatbox preview with the x/144 character count, an overlay preview, the overlay on/off switch, and status for VRChat, SteamVR, LibreHardwareMonitor and desktop FPS.
 
 Changes save to `config.json` right away and apply live. You can still edit `config.json` by hand.

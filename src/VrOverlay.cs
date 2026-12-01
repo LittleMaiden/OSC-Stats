@@ -292,6 +292,13 @@ namespace OscStats
             if (v) OpenVR.Overlay.ShowOverlay(handle); else OpenVR.Overlay.HideOverlay(handle);
         }
 
+        public void SetAttach(string a)
+        {
+            if (a != "hmd" && a != "leftHand" && a != "rightHand") return;
+            Attach = a;
+            ApplyPlacement();
+        }
+
         public void CycleAttach()
         {
             Attach = Attach == "hmd" ? "leftHand" : Attach == "leftHand" ? "rightHand" : "hmd";

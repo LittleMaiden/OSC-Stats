@@ -104,7 +104,8 @@ namespace OscStats
     ""calibration"": { ""enabled"": false, ""continuous"": false, ""hideTargetFromGames"": true,
       ""checkEverySeconds"": 5, ""recalibrateAboveMm"": 10, ""recalibrateAboveDegrees"": 1.0, ""referenceDevice"": """", ""targetDevice"": """" } },
   ""chatPause"": { ""enabled"": true, ""openKey"": ""Y"", ""keepMessageSeconds"": 15, ""maxPauseSeconds"": 120 },
-  ""ui"": { ""closeToTray"": true, ""startMinimized"": false, ""askInstallLhm"": true, ""checkUpdates"": true },
+  ""ui"": { ""closeToTray"": true, ""startMinimized"": false, ""askInstallLhm"": true, ""checkUpdates"": true,
+    ""colors"": { ""accent"": ""#2DD4BF"", ""background"": ""#0E1316"", ""panels"": ""#19242C"", ""text"": ""#E6EEF2"" } },
   ""overlay"": {
     ""startVisible"": true, ""updateSeconds"": 1, ""attachTo"": ""hmd"", ""autoLaunchWithSteamVR"": false,
     ""opacity"": 1.0, ""fontName"": ""Segoe UI"", ""fontSize"": 30, ""fontBold"": true,
