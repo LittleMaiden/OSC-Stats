@@ -455,7 +455,7 @@ namespace OscStats
             g.DrawString("SPACE DRAG", section, Brush(Muted), left.X + 24, y); y += 40;
             g.DrawString(s.SpStatus, body, Brush(s.SpStatus.StartsWith("Dragging") || s.SpStatus.StartsWith("Falling") ? Warn : Accent), left.X + 24, y); y += 48;
             y = SwitchRow(g, body, left, y, "Space drag", s.SpDrag, "dash:space:drag");
-            Stepper(g, small, pill, new RectangleF(left.X + 24, y + 6, left.Width - 48, 52), "SENSITIVITY", s.SpSens.ToString("0.0") + "×", "dash:space:sens:-0.1", "dash:space:sens:0.1");
+            Stepper(g, small, pill, new RectangleF(left.X + 24, y + 6, left.Width - 48, 52), "SENSITIVITY", s.SpSens.ToString("0.##") + "×", "dash:space:sens:-0.25", "dash:space:sens:0.25");
             y += 72;
             Button(g, pill, new RectangleF(left.X + 24, y + 4, left.Width - 48, 64), "RESET SPACE", true, "space:reset");
             y += 84;

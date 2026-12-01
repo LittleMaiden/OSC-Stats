@@ -220,7 +220,7 @@ namespace OscStats
             {
                 Dictionary<string, object> ps = (Dictionary<string, object>)o;
                 c.DragEnabled = Bool(ps, "drag", c.DragEnabled);
-                c.DragSensitivity = Math.Max(0.1, Math.Min(5, Num(ps, "dragSensitivity", c.DragSensitivity)));
+                c.DragSensitivity = Math.Max(0.1, Math.Min(12, Num(ps, "dragSensitivity", c.DragSensitivity)));
                 c.GravityOn = Bool(ps, "gravity", c.GravityOn);
                 c.Gravity = Math.Max(0.5, Math.Min(30, Num(ps, "gravityStrength", c.Gravity)));
                 c.HideBoundary = Bool(ps, "hideBoundary", c.HideBoundary);

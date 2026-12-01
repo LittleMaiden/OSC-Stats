@@ -1593,9 +1593,9 @@ namespace OscStats
             spaceStatus = Ui.Label("", Theme.Body, Theme.Accent);
             d.Wide(spaceStatus);
             BoolSetting(d, "Space drag", "Turns the drag buttons on", "playspace.drag", true);
-            dragSens = new ValueSlider(0.1, 3, 0.05, 2, store.GetNum("playspace.dragSensitivity", 1.0));
+            dragSens = new ValueSlider(0.1, 12, 0.05, 2, store.GetNum("playspace.dragSensitivity", 1.0));
             dragSens.ValueChanged += delegate { store.Set("playspace.dragSensitivity", Math.Round(dragSens.Value, 2)); ScheduleSave(); };
-            d.Row("Drag sensitivity", "1 = the world moves exactly with your hand; 2 = twice as far", dragSens);
+            d.Row("Drag sensitivity", "1 = the world moves exactly with your hand; up to 12 = twelve times as far", dragSens);
             FlatButton reset = new FlatButton("Reset space", true);
             reset.Click += delegate { engine.Space.RequestReset(); };
             d.Row("Reset", "Back to your real space (also a SteamVR keybind: “Playspace: reset the space”)", reset);
@@ -1951,7 +1951,7 @@ namespace OscStats
                 double step; if (!double.TryParse(a.Substring(11), NumberStyles.Float, CultureInfo.InvariantCulture, out step)) return;
                 string path = sens ? "playspace.dragSensitivity" : "playspace.gravityStrength";
                 double v = Math.Round(store.GetNum(path, sens ? 1.0 : 9.8) + step, sens ? 2 : 1);
-                v = sens ? Math.Max(0.1, Math.Min(3, v)) : Math.Max(0.5, Math.Min(30, v));
+                v = sens ? Math.Max(0.1, Math.Min(12, v)) : Math.Max(0.5, Math.Min(30, v));
                 store.Set(path, v);
                 ValueSlider vs = sens ? dragSens : gravSlider; if (vs != null) vs.SetSilently(v);
                 ScheduleSave(); return;
