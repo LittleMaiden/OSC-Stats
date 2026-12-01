@@ -1,6 +1,31 @@
 # OSC Stats
 
-Shows your hardware stats and **fps** in the VRChat chatbox, in a SteamVR overlay, or both, with a settings window to customize it all.
+A VRChat companion for Windows. It shows your **fps**, hardware stats and what you're doing in the VRChat chatbox, in a SteamVR overlay, or both. It also brings Discord controls and popups, and your SteamVR devices' battery, into VR. Everything is set up in one settings window.
+
+## Features
+
+- **Chatbox and overlay stats.** Each line can be turned on or off, renamed, reordered and sent to the chatbox, the overlay or both:
+  - **FPS:** VRChat FPS (SteamVR in VR, desktop via ETW), frame time, averages, SteamVR fps and reprojection
+  - **Hardware:** CPU and GPU (load, temperature, power, short model names), RAM and VRAM. Any sensor can come from LibreHardwareMonitor.
+  - **VRChat:** VRChat's own CPU, GPU, RAM and VRAM use, time in VRChat, and the current world with instance type, region and players / max
+  - **Now playing:** Spotify, YouTube, SoundCloud, TIDAL and other music apps, plus the title of the video playing in VRChat's video player
+  - **Virtual Desktop latency** (optional), the clock, and your own custom lines
+  - **Your own messages come first:** stats pause while you type in the chatbox
+- **SteamVR overlay:** on your head or either hand, with sliders for position, rotation and size. It can fit to its text and turn invisible from behind, and the hand positions can be kept mirrored.
+- **In VR:**
+  - an OSC Stats panel in the SteamVR dashboard
+  - SteamVR keybinds for every action
+  - an option to start with SteamVR
+- **Discord:**
+  - mute, deafen and push-to-talk from your controllers (auto push-to-talk in VR)
+  - Discord **message and call popups in VR** through Vesktop's XSOverlay add-on, without needing XSOverlay. Popups show profile pictures, emoji and custom emotes, and their position is adjustable.
+  - **Rich Presence** with your world, instance and fps
+- **Devices and battery:** the battery of your headset, controllers and trackers, on a **wrist-watch overlay** (left or right hand) with **low-battery popups** at a % you choose (5–25%).
+- **Updates:** checks this repo's Releases and asks you before updating. Your settings are always kept.
+
+## Download
+
+Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats/releases), unzip it anywhere and run `OscStats.exe`. Windows 10/11 with .NET Framework 4.7 or newer is needed, and that's built into Windows. SteamVR and LibreHardwareMonitor are optional.
 
 ## Start
 
@@ -14,7 +39,7 @@ Shows your hardware stats and **fps** in the VRChat chatbox, in a SteamVR overla
    On quitting, the chatbox is cleared. The app waits about 1.5 s after the last stats message so VRChat doesn't drop the clear.
 3. For desktop-mode FPS, click **Restart as administrator** in the window.
 
-If you change the code in `src\`, close the app and run `build.bat`. Nothing needs installing; it uses the C# compiler built into Windows. Each build also overwrites **`OSC Stats.zip`** with a fresh install package (no personal `config.json`).
+**Building from source:** close the app and run `build.bat`. Nothing needs installing; it uses the C# compiler built into Windows. Each build also makes **`OSC Stats.zip`**, a fresh install package without a personal `config.json`, for a GitHub release. Bump the version in `src\Program.cs` first.
 
 `OscStats.exe` is all you need to copy. On startup it creates any missing files next to itself: `openvr_api.dll`, `actions.json` and `oscstats.vrmanifest` are built into the exe, and `config.json` gets default settings. It also offers to install LibreHardwareMonitor if it isn't there.
 
@@ -47,7 +72,8 @@ If you change the code in `src\`, close the app and run `build.bat`. Nothing nee
   - Show or hide it with the switch or the **Show / hide battery overlay** SteamVR keybind.
   - **Low battery popup**: a popup in your headset when a device drops to the % you pick with the **Warn at** slider (5–25%, 20% by default). It shows once per device until that device is charged. Turn it off with its switch.
   - The headset can be left out. Wireless headsets (Quest via Virtual Desktop, Pico) report their battery, and wired ones don't.
-- **Options**: OSC address and port, chatbox update rate, FPS settings, LibreHardwareMonitor sensors, tray behavior, and a log.
+- **Discord**: mute / deafen / push-to-talk and their Discord keybinds, VR popups (Vesktop add-on, popup position and test popup), custom emotes and Rich Presence.
+- **Options**: OSC address and port, chatbox update rate, FPS settings, LibreHardwareMonitor sensors, tray behavior, **Updates** (version, check at startup, Check now), and a log.
 - **Right panel**: a live chatbox preview with the x/144 character count, an overlay preview, the overlay on/off switch, and status for VRChat, SteamVR, LibreHardwareMonitor and desktop FPS.
 
 Changes save to `config.json` right away and apply live. You can still edit `config.json` by hand.
