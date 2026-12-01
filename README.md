@@ -36,7 +36,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
    - right-click the tray icon → **Quit OSC Stats**
    - **✕ Close OSC Stats** in the SteamVR dashboard panel (click it twice)
 
-   On quitting, the chatbox is cleared. The app waits about 1.5 s after the last stats message so VRChat doesn't drop the clear.
+   On quitting, the chatbox is cleared. The app waits about 1.5 s after the last stats message so VRChat doesn't drop the clear. That's the only time OSC Stats empties it, besides turning **Send to VRChat** off. Pausing for chatting or switching to overlay-only leaves whatever is in the chatbox alone, and VRChat hides it on its own.
 3. For desktop-mode FPS, click **Restart as administrator** in the window.
 
 **Building from source:** close the app and run `build.bat`. Nothing needs installing; it uses the C# compiler built into Windows. Each build also makes **`OSC Stats.zip`**, a fresh install package without a personal `config.json`, for a GitHub release. Bump the version in `src\Program.cs` first.

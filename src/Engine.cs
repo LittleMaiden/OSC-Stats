@@ -506,7 +506,7 @@ namespace OscStats
                         chatboxShowing = true;
                         lastChatSend = DateTime.Now;
                     }
-                    else if (!cfg.ChatboxEnabled && chatboxShowing && now >= nextChat) { osc.Chatbox(""); chatboxShowing = false; }   // (after a speech message's time)
+                    // switching to overlay-only (or pausing) leaves the chatbox as it is: no empty message, VRChat hides it on its own
 
                     Thread.Sleep(50);
                 }
