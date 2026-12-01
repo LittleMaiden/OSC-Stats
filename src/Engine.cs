@@ -72,6 +72,42 @@ namespace OscStats
             }
         }
 
+        // ---- OpenVR-SmoothTracking: send the 3 smoothing values to its driver whenever they (or the controllers) change
+        string lastSmoothing;
+        DateTime nextSmoothCheck = DateTime.MinValue;
+        public volatile string SmoothingStatus = "";
+
+        void UpdateSmoothing(VrOverlay vr, Config c)
+        {
+            if (!vr.Connected) { lastSmoothing = null; SmoothingStatus = "SteamVR isn't running"; return; }
+            if (!c.SmoothingOn) { lastSmoothing = null; SmoothingStatus = "Off (OSC Stats leaves the smoothing as it is)"; return; }
+            if (DateTime.Now < nextSmoothCheck) return;
+            nextSmoothCheck = DateTime.Now.AddSeconds(1);
+            if (!SmoothTracking.DriverInstalled) { SmoothingStatus = "OpenVR-SmoothTracking driver not installed"; return; }
+            int left = -1, right = -1;
+            try
+            {
+                uint l = Valve.VR.OpenVR.System.GetTrackedDeviceIndexForControllerRole(Valve.VR.ETrackedControllerRole.LeftHand);
+                uint r = Valve.VR.OpenVR.System.GetTrackedDeviceIndexForControllerRole(Valve.VR.ETrackedControllerRole.RightHand);
+                if (l != Valve.VR.OpenVR.k_unTrackedDeviceIndexInvalid) left = (int)l;
+                if (r != Valve.VR.OpenVR.k_unTrackedDeviceIndexInvalid) right = (int)r;
+            }
+            catch { }
+            // like SmoothTracking's own app: only send once both controllers are known (the driver needs their indexes)
+            if (left < 0 || right < 0) { if (lastSmoothing == null) SmoothingStatus = "Waiting for both controllers to turn on"; return; }
+            string sig = c.SmoothHmd + "," + c.SmoothControllers + "," + c.SmoothTrackers + "," + left + "," + right;
+            if (sig == lastSmoothing) return;
+            try
+            {
+                SmoothTracking.Send(c.SmoothHmd, c.SmoothControllers, c.SmoothTrackers, left, right);
+                SmoothTracking.WriteIni(c.SmoothHmd, c.SmoothControllers, c.SmoothTrackers);
+                lastSmoothing = sig;
+                SmoothingStatus = "Applied: HMD " + c.SmoothHmd + ", controllers " + c.SmoothControllers + ", trackers " + c.SmoothTrackers;
+                Log("Smooth tracking set: HMD " + c.SmoothHmd + ", controllers " + c.SmoothControllers + ", trackers " + c.SmoothTrackers + ".");
+            }
+            catch (Exception e) { SmoothingStatus = "Couldn't reach the SmoothTracking driver (" + e.Message + ")"; }
+        }
+
         DateTime nextPopupRetry = DateTime.MinValue;
         void ApplyPopups(Config c)
         {
@@ -215,6 +251,7 @@ namespace OscStats
                         Log("Battery overlay " + (vr.BatteryVisible ? "shown" : "hidden"));
                     }
                     UpdateDevices(vr, cfg);
+                    UpdateSmoothing(vr, cfg);
                     // Discord: window buttons, SteamVR buttons, push-to-talk, auto push-to-talk in VR
                     string er;
                     while (EngineRequests.TryDequeue(out er))

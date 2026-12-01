@@ -41,6 +41,10 @@ namespace OscStats
         public int BatteryLowWarning = 20;   // % for a "low battery" popup; 0 = off
         public bool BatteryShowHeadset = true;
         public bool BatteryHideBack = true;   // fully see-through when seen from behind
+
+        // Tracking tab: OpenVR-SmoothTracking strength per device type (0-100)
+        public bool SmoothingOn = true;
+        public int SmoothHmd = 30, SmoothControllers = 10, SmoothTrackers = 30;
         // per device (by serial): shown on the battery overlay, and your own name for it
         public Dictionary<string, bool> BatteryDeviceShow = new Dictionary<string, bool>();
         public Dictionary<string, string> BatteryDeviceName = new Dictionary<string, string>();
@@ -176,6 +180,15 @@ namespace OscStats
                 float[] pos = Vec(bt, "position", new float[] { def.X, def.Y, def.Z });
                 float[] rot = Vec(bt, "rotation", new float[] { def.Pitch, def.Yaw, def.Roll });
                 c.BatteryPlacement = new Placement(pos[0], pos[1], pos[2], rot[0], rot[1], rot[2], (float)Num(bt, "widthMeters", def.Width));
+            }
+
+            if (d.TryGetValue("tracking", out o) && o is Dictionary<string, object>)
+            {
+                Dictionary<string, object> tr = (Dictionary<string, object>)o;
+                c.SmoothingOn = Bool(tr, "smoothing", c.SmoothingOn);
+                c.SmoothHmd = Math.Max(0, Math.Min(100, (int)Num(tr, "hmd", c.SmoothHmd)));
+                c.SmoothControllers = Math.Max(0, Math.Min(100, (int)Num(tr, "controllers", c.SmoothControllers)));
+                c.SmoothTrackers = Math.Max(0, Math.Min(100, (int)Num(tr, "trackers", c.SmoothTrackers)));
             }
 
             if (d.TryGetValue("chatPause", out o) && o is Dictionary<string, object>)

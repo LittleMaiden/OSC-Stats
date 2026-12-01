@@ -271,8 +271,8 @@ namespace OscStats
         void ShowKeybinds()
         {
             ShowFromTray();
-            SelectTab(4);
-            if (keybindsSection != null) pages[4].ScrollControlIntoView(keybindsSection);
+            SelectTab(5);
+            if (keybindsSection != null) pages[5].ScrollControlIntoView(keybindsSection);
         }
         int autoLaunchGrace = 4;
         Label chatPreview, chatCount, overlayPreview, adminLabel;
@@ -304,15 +304,16 @@ namespace OscStats
             Controls.Add(BuildSidebar());
             Controls.Add(BuildHeader());
 
-            pages = new FlowLayoutPanel[] { NewPage(), NewPage(), NewPage(), NewPage(), NewPage() };
+            pages = new FlowLayoutPanel[] { NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage() };
             foreach (FlowLayoutPanel p in pages) content.Controls.Add(p);
             statsPage = pages[0];
             loading = true;
             BuildStatsPage();
             BuildOverlayPage(pages[1]);
             BuildDevicesPage(pages[2]);
-            BuildDiscordPage(pages[3]);
-            BuildOptionsPage(pages[4]);
+            BuildTrackingPage(pages[3]);
+            BuildDiscordPage(pages[4]);
+            BuildOptionsPage(pages[5]);
             loading = false;
             SelectTab(0);
 
@@ -366,7 +367,7 @@ namespace OscStats
             brand.Location = new Point(Theme.S(17), Theme.S(26));
             h.Controls.Add(small); h.Controls.Add(brand);
 
-            string[] names = { "Stats", "Overlay", "Devices", "Discord", "Options" };
+            string[] names = { "Stats", "Overlay", "Devices", "Tracking", "Discord", "Options" };
             tabs = new TabButton[names.Length];
             int x = Theme.S(170);
             for (int i = 0; i < names.Length; i++)
@@ -1488,6 +1489,60 @@ namespace OscStats
 
         bool mirroringBattery;
 
+        // ------------------------------------------------------------ Tracking page
+        Label smoothStatus, calStatus;
+
+        void BuildTrackingPage(FlowLayoutPanel page)
+        {
+            SettingsSection s = new SettingsSection("Smooth tracking",
+                "Smooths out shaky tracking in SteamVR, using the OpenVR-SmoothTracking driver. Higher = smoother, but movement lags a little more. Changes apply live.");
+            BoolSetting(s, "Smoothing from OSC Stats", "Off = OSC Stats leaves the smoothing alone (e.g. to use the SmoothTracking app instead)", "tracking.smoothing", true);
+            smoothStatus = Ui.Label("", Theme.Small, Theme.Muted);
+            s.Row("Status", null, smoothStatus);
+            string[] keys = { "hmd", "controllers", "trackers" };
+            string[] names = { "Headset (HMD)", "Controllers", "Trackers" };
+            string[] hints = { "High values can cause VR sickness. Keep it low", "Hands", "Full-body trackers" };
+            int[] defs = { 30, 10, 30 };
+            ValueSlider[] sl = new ValueSlider[3];
+            for (int i = 0; i < 3; i++)
+            {
+                string path = "tracking." + keys[i];
+                ValueSlider v = new ValueSlider(0, 100, 1, 0, store.GetNum(path, defs[i]));
+                v.ValueChanged += delegate { store.Set(path, (int)v.Value); ScheduleSave(); };
+                sl[i] = s.Row(names[i], hints[i], v);
+            }
+            FlatButton reset = new FlatButton("Reset to defaults (30 / 10 / 30)", false);
+            reset.Click += delegate { for (int i = 0; i < 3; i++) sl[i].Value = defs[i]; };
+            s.Row("Reset", "Headset 30, controllers 10, trackers 30", reset);
+            page.Controls.Add(s.Finish());
+
+            SettingsSection c = new SettingsSection("Space Calibrator",
+                "Lines up devices from a different tracking system (e.g. Lighthouse / Tundra trackers with a Quest headset). The calibration runs in Space Calibrator's own window in the SteamVR dashboard.");
+            calStatus = Ui.Label("", Theme.Small, Theme.Muted);
+            c.Row("Status", null, calStatus);
+            FlatButton open = new FlatButton("Open Space Calibrator", true);
+            open.Click += delegate
+            {
+                string err = SpaceCalibrator.Open();
+                if (err != null) PromptDialog.Ask(this, "Space Calibrator", err, "OK");
+                else Engine.Log("Space Calibrator opened: it's in the SteamVR dashboard.");
+            };
+            c.Row("Calibrate", "Opens it; then find it in the SteamVR dashboard", open);
+            page.Controls.Add(c.Finish());
+        }
+
+        void RefreshTracking()
+        {
+            if (smoothStatus == null) return;
+            string s = engine.SmoothingStatus ?? "";
+            if (smoothStatus.Text != s) { smoothStatus.Text = s; smoothStatus.Size = smoothStatus.PreferredSize; smoothStatus.Left = smoothStatus.Parent.Width - Theme.S(18) - smoothStatus.Width; }
+            if (DateTime.Now < nextCalCheck) return;
+            nextCalCheck = DateTime.Now.AddSeconds(2);
+            string c = !SpaceCalibrator.Installed ? "Not installed (free on Steam)" : SpaceCalibrator.Running ? "Running" : "Installed, not running";
+            if (calStatus.Text != c) { calStatus.Text = c; calStatus.Size = calStatus.PreferredSize; calStatus.Left = calStatus.Parent.Width - Theme.S(18) - calStatus.Width; }
+        }
+        DateTime nextCalCheck = DateTime.MinValue;
+
         void RefreshDevices()
         {
             if (deviceView == null) return;
@@ -1502,6 +1557,7 @@ namespace OscStats
             if (engine.QuitRequested) { QuitApp(); return; }
             RefreshDiscord();
             RefreshDevices();
+            RefreshTracking();
             // settings changed from the SteamVR dashboard panel
             string req;
             bool rebuild = false;

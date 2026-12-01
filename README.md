@@ -74,6 +74,9 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - Show or hide it with the switch or the **Show / hide battery overlay** SteamVR keybind.
   - **Low battery popup**: a popup in your headset when a device drops to the % you pick with the **Warn at** slider (5–25%, 20% by default). It shows once per device until that device is charged. Turn it off with its switch.
   - Wireless headsets (Quest via Virtual Desktop, Pico) report their battery, and wired ones don't. Switch the headset off in the list to leave it out.
+- **Tracking**:
+  - **Smooth tracking**: three sliders (0–100) for the headset, controllers and trackers. They're sent live to the OpenVR-SmoothTracking SteamVR driver, which must be installed. Higher = smoother, with a little more lag. Defaults are 30 / 10 / 30, and **Reset** goes back to them. OSC Stats keeps the SmoothTracking app's own settings in step. Turn **Smoothing from OSC Stats** off to manage it with that app instead.
+  - **Space Calibrator**: status and an **Open Space Calibrator** button for [Space Calibrator](https://store.steampowered.com/app/3368750/) (free on Steam). It lines up trackers from another tracking system, such as Lighthouse trackers with a Quest. The calibration runs in its own SteamVR dashboard window.
 - **Discord**: mute / deafen / push-to-talk and their Discord keybinds, VR popups (Vesktop add-on, popup position and test popup), custom emotes and Rich Presence.
 - **Options**: OSC address and port, chatbox update rate, FPS settings, LibreHardwareMonitor sensors, tray behavior, **Updates** (version, check at startup, Check now), and a log.
 - **Right panel**: a live chatbox preview with the x/144 character count, an overlay preview, the overlay on/off switch, and status for VRChat, SteamVR, LibreHardwareMonitor and desktop FPS.
