@@ -36,7 +36,12 @@ namespace OscStats
         public bool BatteryOverlay = true;
         public string BatteryAttach = "leftHand";   // a wrist watch on the left hand
         public Placement BatteryPlacement = DefaultBatteryPlacement();
-        public static Placement DefaultBatteryPlacement() { return new Placement(0.05f, 0f, 0.10f, -24f, 81f, 180f, 0.20f); }
+        // stored as the LEFT-hand position; the right hand always uses its mirror image
+        public static Placement DefaultBatteryPlacement() { return new Placement(-0.03f, 0f, 0.08f, 0f, -90f, 180f, 0.20f); }
+
+        // the same spot on the other hand: side-to-side flips, and so do yaw and roll (text stays readable)
+        public static Placement Mirror(Placement p) { return new Placement(-p.X, p.Y, p.Z, p.Pitch, -p.Yaw, WrapDeg(-p.Roll), p.Width); }
+        public static float WrapDeg(float d) { while (d > 180) d -= 360; while (d < -180) d += 360; return d == -180 ? 180 : d; }
         public double BatterySeconds = 5;
         public int BatteryLowWarning = 20;   // % for a "low battery" popup; 0 = off
         public bool BatteryShowHeadset = true;
@@ -186,6 +191,11 @@ namespace OscStats
                 float[] pos = Vec(bt, "position", new float[] { def.X, def.Y, def.Z });
                 float[] rot = Vec(bt, "rotation", new float[] { def.Pitch, def.Yaw, def.Roll });
                 c.BatteryPlacement = new Placement(pos[0], pos[1], pos[2], rot[0], rot[1], rot[2], (float)Num(bt, "widthMeters", def.Width));
+                // stored as the left hand's position ("placementHand": "left"); the right hand gets the mirror image.
+                // (older configs stored the position for whichever hand it was on)
+                string stored = Str(bt, "placementHand", c.BatteryAttach == "rightHand" ? "right" : "left");
+                if (c.BatteryAttach == "rightHand" && stored == "left") c.BatteryPlacement = Mirror(c.BatteryPlacement);
+                if (c.BatteryAttach == "leftHand" && stored == "right") c.BatteryPlacement = Mirror(c.BatteryPlacement);
             }
 
             if (d.TryGetValue("tracking", out o) && o is Dictionary<string, object>)

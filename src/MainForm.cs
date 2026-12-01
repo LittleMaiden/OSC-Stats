@@ -1441,31 +1441,63 @@ namespace OscStats
                 "Changes apply live in your headset. Meters are relative to the head or controller. Double-click a slider to put it back to 0.");
             // hands only: a wrist watch on the left or right controller
             string[] handKeys = { "leftHand", "rightHand" }, handNames = { "Left hand", "Right hand" };
-            ComboBox attach = Ui.Combo(handNames, Math.Max(0, Array.IndexOf(handKeys, store.GetStr("battery.attachTo", "leftHand"))));
             if (Array.IndexOf(handKeys, store.GetStr("battery.attachTo", "leftHand")) < 0) store.Set("battery.attachTo", "leftHand");
-            attach.SelectedIndexChanged += delegate { store.Set("battery.attachTo", handKeys[attach.SelectedIndex]); ScheduleSave(); };
-            pl.Row("Attach to", "The wrist it sits on", attach);
+            // One position is stored, for the LEFT hand; on the right hand it's always used mirrored, so switching
+            // hands (either way) gives the same spot on the other wrist. Older configs stored the right hand's numbers.
+            if (store.GetStr("battery.placementHand", "") == "")
+            {
+                if (store.GetStr("battery.attachTo", "leftHand") == "rightHand") MirrorStoredBattery();
+                store.Set("battery.placementHand", "left");
+            }
+            ComboBox attach = Ui.Combo(handNames, Math.Max(0, Array.IndexOf(handKeys, store.GetStr("battery.attachTo", "leftHand"))));
+            pl.Row("Attach to", "The wrist it sits on (the right hand mirrors the left)", attach);
             ValueSlider[] pos, rot; ValueSlider width;
             PlacementSliders(pl, 0.2, out pos, out rot, out width);
-            LoadPlacement("battery", 0.2, pos, rot, width);
-            EventHandler save = delegate { if (!mirroringBattery) SavePlacement("battery", pos, rot, width); };
+            Action show = delegate
+            {
+                // the sliders show the numbers for the hand it's on
+                mirroringBattery = true;
+                try
+                {
+                    LoadPlacement("battery", 0.2, pos, rot, width);
+                    if (attach.SelectedIndex == 1)
+                    {
+                        pos[0].SetSilently(-pos[0].Value);
+                        rot[1].SetSilently(-rot[1].Value);
+                        rot[2].SetSilently(Config.WrapDeg((float)-rot[2].Value));
+                    }
+                }
+                finally { mirroringBattery = false; }
+            };
+            show();
+            EventHandler save = delegate
+            {
+                if (mirroringBattery) return;
+                bool right = attach.SelectedIndex == 1;
+                store.Set("battery.position", new ArrayList { right ? -pos[0].Value : pos[0].Value, pos[1].Value, pos[2].Value });
+                store.Set("battery.rotation", new ArrayList { rot[0].Value, right ? -rot[1].Value : rot[1].Value, right ? (double)Config.WrapDeg((float)-rot[2].Value) : rot[2].Value });
+                store.Set("battery.widthMeters", width.Value);
+                store.Set("battery.placementHand", "left");
+                ScheduleSave();
+            };
             for (int i = 0; i < 3; i++) { pos[i].ValueChanged += save; rot[i].ValueChanged += save; }
             width.ValueChanged += save;
+            attach.SelectedIndexChanged += delegate { store.Set("battery.attachTo", handKeys[attach.SelectedIndex]); ScheduleSave(); show(); };
             FlatButton reset = new FlatButton("Reset battery overlay position", false);
             reset.Click += delegate
             {
                 Dictionary<string, object> defs = new System.Web.Script.Serialization.JavaScriptSerializer()
                     .Deserialize<Dictionary<string, object>>(ConfigStore.DefaultJson);
                 Dictionary<string, object> def = (Dictionary<string, object>)defs["battery"];
-                foreach (string k in new[] { "attachTo", "position", "rotation", "widthMeters" }) store.Set("battery." + k, def[k]);
+                foreach (string k in new[] { "position", "rotation", "widthMeters" }) store.Set("battery." + k, def[k]);
+                store.Set("battery.placementHand", "left");
                 ScheduleSave();
-                LoadPlacement("battery", 0.2, pos, rot, width);
-                attach.SelectedIndex = 0;
+                if (attach.SelectedIndex == 0) show(); else attach.SelectedIndex = 0;
                 Engine.Log("Battery overlay position reset to default (left wrist).");
             };
-            pl.Row("Reset", "Back to the left wrist", reset);
+            pl.Row("Reset", "Back to the default spot on the left wrist", reset);
 
-            // move it to the other hand, mirrored (left wrist <-> right wrist)
+            // move it to the other wrist: the same spot, mirrored
             FlatButton flip = new FlatButton("Left hand → right hand", false);
             flip.Width = Theme.S(230);
             Action flipLabel = delegate { flip.Text = attach.SelectedIndex == 1 ? "Right hand → left hand" : "Left hand → right hand"; };
@@ -1473,18 +1505,21 @@ namespace OscStats
             flipLabel();
             flip.Click += delegate
             {
-                int to = attach.SelectedIndex == 0 ? 1 : 0;
-                store.Set("battery.attachTo", handKeys[to]);
-                store.Set("battery.position", new ArrayList { -pos[0].Value, pos[1].Value, pos[2].Value });
-                store.Set("battery.rotation", new ArrayList { rot[0].Value, -rot[1].Value, -rot[2].Value });
-                ScheduleSave();
-                mirroringBattery = true;
-                try { LoadPlacement("battery", 0.2, pos, rot, width); attach.SelectedIndex = to; }
-                finally { mirroringBattery = false; }
-                Engine.Log("Battery overlay mirrored to the " + handNames[to].ToLowerInvariant() + ".");
+                attach.SelectedIndex = attach.SelectedIndex == 0 ? 1 : 0;   // saves + shows the mirrored numbers
+                Engine.Log("Battery overlay moved to the " + handNames[attach.SelectedIndex].ToLowerInvariant() + " (mirrored).");
             };
-            pl.Row("Other hand", "Mirrors it over to the other hand", flip);
+            pl.Row("Other hand", "Same spot on the other wrist, mirrored", flip);
             page.Controls.Add(pl.Finish());
+        }
+
+        // stored right-hand numbers -> the left hand's (mirror)
+        void MirrorStoredBattery()
+        {
+            ArrayList p = store.Get("battery.position") as ArrayList, r = store.Get("battery.rotation") as ArrayList;
+            if (p == null || r == null || p.Count != 3 || r.Count != 3) return;
+            Func<object, double> n = delegate (object o) { return Convert.ToDouble(o, CultureInfo.InvariantCulture); };
+            store.Set("battery.position", new ArrayList { -n(p[0]), n(p[1]), n(p[2]) });
+            store.Set("battery.rotation", new ArrayList { n(r[0]), -n(r[1]), (double)Config.WrapDeg((float)-n(r[2])) });
         }
 
         bool mirroringBattery;

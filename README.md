@@ -74,7 +74,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **Each device** in the list has a **name box** and a **switch**. Type a name to rename it on the overlay and in low-battery popups, or leave it empty for SteamVR's name. The switch shows or hides that device on the overlay. Settings are remembered per device by serial number.
   - **Invisible from the back** (on by default): the overlay is fully see-through while you look at its back.
   - It's a wrist watch on the **left hand** or **right hand**, placed with the same sliders. By default it's on the left wrist, and **Reset** puts it back there.
-  - **Left hand → right hand** mirrors it over to the right wrist, and the same button mirrors it back.
+  - One position is kept, for the left hand. The right hand always uses its exact mirror image, whether you switch with **Attach to** or with the **Left hand → right hand** button, which also mirrors back. On the right hand the sliders show the mirrored numbers, and changing them changes both hands.
   - Show or hide it with the switch or the **Show / hide battery overlay** SteamVR keybind.
   - **Low battery popup**: a popup in your headset when a device drops to the % you pick with the **Warn at** slider (5–25%, 20% by default). It shows once per device until that device is charged. Turn it off with its switch.
   - Wireless headsets (Quest via Virtual Desktop, Pico) report their battery, and wired ones don't. Switch the headset off in the list to leave it out.
