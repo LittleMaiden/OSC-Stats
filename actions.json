@@ -1,0 +1,51 @@
+{
+  "default_bindings": [
+    { "controller_type": "oculus_touch", "binding_url": "bindings/oculus_touch.json" },
+    { "controller_type": "knuckles", "binding_url": "bindings/knuckles.json" },
+    { "controller_type": "vive_controller", "binding_url": "bindings/vive_controller.json" },
+    { "controller_type": "holographic_controller", "binding_url": "bindings/holographic_controller.json" },
+    { "controller_type": "hpmotioncontroller", "binding_url": "bindings/hpmotioncontroller.json" },
+    { "controller_type": "vd_hand_controller", "binding_url": "bindings/vd_hand_controller.json" }
+  ],
+  "action_sets": [
+    { "name": "/actions/oscstats", "usage": "single" }
+  ],
+  "actions": [
+    { "name": "/actions/oscstats/in/ToggleOverlay", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/ToggleChatbox", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/CycleOverlayPosition", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/PauseForChat", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/Custom1", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/Custom2", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/Custom3", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/Custom4", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/Custom5", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/Custom6", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/DiscordMute", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/DiscordDeafen", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/DiscordPushToTalk", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/DiscordPresence", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/ToggleBattery", "type": "boolean", "requirement": "optional" }
+  ],
+  "localization": [
+    {
+      "language_tag": "en_US",
+      "/actions/oscstats": "OSC Stats",
+      "/actions/oscstats/in/ToggleOverlay": "Show / hide stats overlay",
+      "/actions/oscstats/in/ToggleChatbox": "Turn chatbox stats on / off",
+      "/actions/oscstats/in/CycleOverlayPosition": "Move overlay (head > left hand > right hand)",
+      "/actions/oscstats/in/PauseForChat": "Pause stats (I'm chatting) / resume",
+      "/actions/oscstats/in/Custom1": "Custom toggle 1 (cards set in OSC Stats)",
+      "/actions/oscstats/in/Custom2": "Custom toggle 2 (cards set in OSC Stats)",
+      "/actions/oscstats/in/Custom3": "Custom toggle 3 (cards set in OSC Stats)",
+      "/actions/oscstats/in/Custom4": "Custom toggle 4 (cards set in OSC Stats)",
+      "/actions/oscstats/in/Custom5": "Custom toggle 5 (cards set in OSC Stats)",
+      "/actions/oscstats/in/Custom6": "Custom toggle 6 (cards set in OSC Stats)",
+      "/actions/oscstats/in/DiscordMute": "Discord: mute / unmute",
+      "/actions/oscstats/in/DiscordDeafen": "Discord: deafen / undeafen",
+      "/actions/oscstats/in/DiscordPushToTalk": "Discord: push to talk (hold)",
+      "/actions/oscstats/in/DiscordPresence": "Discord: Rich Presence on / off",
+      "/actions/oscstats/in/ToggleBattery": "Show / hide battery overlay"
+    }
+  ]
+}

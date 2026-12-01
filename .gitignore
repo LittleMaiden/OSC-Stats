@@ -1,0 +1,13 @@
+# your own settings (made on first run) - never uploaded
+config.json
+
+# build output and install zips (zips go on the Releases page instead)
+OscStats.exe
+/openvr_api.dll
+*.zip
+
+# editor / OS clutter
+.vs/
+*.user
+Thumbs.db
+desktop.ini

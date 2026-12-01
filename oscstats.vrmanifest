@@ -1,0 +1,17 @@
+{
+  "source": "builtin",
+  "applications": [{
+    "app_key": "oscstats.overlay",
+    "launch_type": "binary",
+    "binary_path_windows": "OscStats.exe",
+    "arguments": "--vr",
+    "is_dashboard_overlay": true,
+    "action_manifest_path": "actions.json",
+    "strings": {
+      "en_us": {
+        "name": "OSC Stats",
+        "description": "Hardware and FPS stats for the VRChat chatbox and a SteamVR overlay"
+      }
+    }
+  }]
+}

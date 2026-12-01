@@ -1,0 +1,449 @@
+// Themed, custom-drawn WinForms controls for OSC Stats (C# 5).
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Windows.Forms;
+
+namespace OscStats
+{
+    public static class Theme
+    {
+        public static readonly Color Bg = Color.FromArgb(14, 19, 22);
+        public static readonly Color Header = Color.FromArgb(17, 25, 30);
+        public static readonly Color Side = Color.FromArgb(18, 27, 33);
+        public static readonly Color Card = Color.FromArgb(25, 36, 44);
+        public static readonly Color CardAlt = Color.FromArgb(20, 30, 37);
+        public static readonly Color Border = Color.FromArgb(38, 54, 64);
+        public static readonly Color Input = Color.FromArgb(13, 20, 25);
+        public static readonly Color Accent = Color.FromArgb(45, 212, 191);
+        public static readonly Color AccentDim = Color.FromArgb(19, 78, 74);
+        public static readonly Color Text = Color.FromArgb(230, 238, 242);
+        public static readonly Color Muted = Color.FromArgb(141, 162, 174);
+        public static readonly Color Off = Color.FromArgb(55, 70, 80);
+        public static readonly Color Danger = Color.FromArgb(248, 113, 113);
+        public static readonly Color Warn = Color.FromArgb(251, 191, 36);
+
+        public static float Scale = 1f;
+        public static int S(int v) { return (int)Math.Round(v * Scale); }
+
+        public static Font Body = new Font("Segoe UI", 9.5f);
+        public static Font Small = new Font("Segoe UI", 8.5f);
+        public static Font SmallBold = new Font("Segoe UI Semibold", 8f);
+        public static Font Title = new Font("Segoe UI Semibold", 14f);
+        public static Font Section = new Font("Segoe UI Semibold", 11.5f);
+        public static Font Tab = new Font("Segoe UI Semibold", 13f);
+        public static Font Brand = new Font("Segoe UI Semibold", 15f);
+        public static Font Mono = new Font("Consolas", 9.5f);
+
+        public static GraphicsPath Round(RectangleF r, float radius)
+        {
+            float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+            GraphicsPath p = new GraphicsPath();
+            if (d <= 0) { p.AddRectangle(r); return p; }
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        public static void Smooth(Graphics g)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+        }
+    }
+
+    // Rounded card; children should use BackColor = Fill.
+    public class Card : Panel
+    {
+        public Color Fill = Theme.Card;
+        public bool Outline = true;
+        public Card()
+        {
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.ResizeRedraw | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            BackColor = Theme.Bg;
+            ForeColor = Theme.Text;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Theme.Smooth(e.Graphics);
+            using (GraphicsPath p = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Theme.S(10)))
+            {
+                using (SolidBrush b = new SolidBrush(Fill)) e.Graphics.FillPath(b, p);
+                if (Outline) using (Pen pen = new Pen(Theme.Border)) e.Graphics.DrawPath(pen, p);
+            }
+        }
+    }
+
+    public abstract class ThemedControl : Control
+    {
+        protected bool hover;
+        protected ThemedControl()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            Cursor = Cursors.Hand;
+            BackColor = Color.Transparent;
+            ForeColor = Theme.Text;
+            Font = Theme.Body;
+        }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+    }
+
+    public class ToggleSwitch : ThemedControl
+    {
+        bool on;
+        public event EventHandler CheckedChanged;
+        public ToggleSwitch() { Size = new Size(Theme.S(46), Theme.S(24)); }
+        public bool Checked
+        {
+            get { return on; }
+            set { if (on == value) return; on = value; Invalidate(); if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty); }
+        }
+        public void SetSilently(bool v) { on = v; Invalidate(); }
+        protected override void OnClick(EventArgs e) { Checked = !Checked; base.OnClick(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics; Theme.Smooth(g);
+            RectangleF r = new RectangleF(1, 1, Width - 3, Height - 3);
+            Color track = on ? Theme.Accent : (hover ? Color.FromArgb(70, 88, 100) : Theme.Off);
+            if (!Enabled) track = Color.FromArgb(40, 50, 58);
+            using (GraphicsPath p = Theme.Round(r, r.Height / 2)) using (SolidBrush b = new SolidBrush(track)) g.FillPath(b, p);
+            float k = r.Height - Theme.S(6);
+            float x = on ? r.Right - k - Theme.S(3) : r.X + Theme.S(3);
+            using (SolidBrush b = new SolidBrush(on ? Theme.Bg : Theme.Text)) g.FillEllipse(b, x, r.Y + Theme.S(3), k, k);
+        }
+    }
+
+    // Small toggleable chip ("CHATBOX", "OVERLAY", segmented choices).
+    public class Pill : ThemedControl
+    {
+        bool on;
+        public event EventHandler CheckedChanged;
+        public bool Toggles = true;
+        public Pill(string text)
+        {
+            Text = text; Font = Theme.SmallBold;
+            Size = new Size(TextRenderer.MeasureText(text, Font).Width + Theme.S(20), Theme.S(24));
+        }
+        public bool Checked
+        {
+            get { return on; }
+            set { if (on == value) return; on = value; Invalidate(); if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty); }
+        }
+        protected override void OnClick(EventArgs e) { if (Toggles) Checked = !Checked; base.OnClick(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics; Theme.Smooth(g);
+            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using (GraphicsPath p = Theme.Round(r, Theme.S(6)))
+            {
+                Color fill = on ? Theme.AccentDim : (hover ? Color.FromArgb(34, 48, 58) : Theme.CardAlt);
+                using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, p);
+                using (Pen pen = new Pen(on ? Theme.Accent : Theme.Border)) g.DrawPath(pen, p);
+            }
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle, on ? Theme.Accent : Theme.Muted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+    }
+
+    public class FlatButton : ThemedControl
+    {
+        public bool Primary;
+        public FlatButton(string text, bool primary)
+        {
+            Text = text; Primary = primary; Font = primary ? Theme.SmallBold : Theme.Small;
+            Size = new Size(TextRenderer.MeasureText(text, Font).Width + Theme.S(24), Theme.S(28));
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics; Theme.Smooth(g);
+            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            Color fill = Primary ? (hover ? Color.FromArgb(94, 234, 212) : Theme.Accent) : (hover ? Color.FromArgb(38, 54, 64) : Theme.CardAlt);
+            using (GraphicsPath p = Theme.Round(r, Theme.S(6)))
+            {
+                using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, p);
+                if (!Primary) using (Pen pen = new Pen(Theme.Border)) g.DrawPath(pen, p);
+            }
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle, Primary ? Theme.Bg : (Enabled ? ForeColor : Theme.Muted),
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+    }
+
+    // Slider with a number box for exact values. When the range goes below and above zero, zero sits in
+    // the middle (marked), and the fill runs from zero to the handle. Drag, click, mouse wheel or
+    // arrow keys (one step); double-click puts it back to zero.
+    public class ValueSlider : ThemedControl
+    {
+        readonly NumericUpDown box;
+        double min, max, step, val;
+        bool dragging, syncing;
+        public event EventHandler ValueChanged;
+
+        public ValueSlider(double min, double max, double step, int decimals, double value)
+        {
+            this.min = min; this.max = max; this.step = step;
+            SetStyle(ControlStyles.Selectable, true);
+            TabStop = true;
+            Size = new Size(Theme.S(360), Theme.S(30));
+            box = Ui.Number(value, min, max, step, decimals);
+            box.Width = Theme.S(76);
+            box.Location = new Point(Width - box.Width, (Height - box.Height) / 2);
+            box.Anchor = AnchorStyles.Right;
+            box.Cursor = Cursors.IBeam;
+            box.ValueChanged += delegate { if (!syncing) SetValue((double)box.Value, true); };
+            Controls.Add(box);
+            val = Clip(value);
+        }
+
+        public double Value { get { return val; } set { SetValue(value, true); } }
+        public void SetSilently(double v) { SetValue(v, false); }
+
+        double Clip(double v) { return Math.Max(min, Math.Min(max, v)); }
+
+        void SetValue(double v, bool notify)
+        {
+            v = Clip(v);
+            if (step > 0) v = Math.Round(v / step) * step;
+            v = Clip(Math.Round(v, 6));
+            bool changed = v != val;
+            val = v;
+            syncing = true;
+            try { decimal d = (decimal)v; if (box.Value != d) box.Value = Math.Max(box.Minimum, Math.Min(box.Maximum, d)); } finally { syncing = false; }
+            Invalidate();
+            if (changed && notify && ValueChanged != null) ValueChanged(this, EventArgs.Empty);
+        }
+
+        RectangleF Track
+        {
+            get
+            {
+                float k = Theme.S(9);
+                return new RectangleF(k, Height / 2f - Theme.S(3), Math.Max(10, box.Left - Theme.S(14) - k * 2), Theme.S(6));
+            }
+        }
+        float XFor(double v) { RectangleF t = Track; return t.X + (float)((v - min) / (max - min)) * t.Width; }
+        double ValueAt(int x) { RectangleF t = Track; return min + (max - min) * Math.Max(0, Math.Min(1, (x - t.X) / t.Width)); }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            Focus();
+            if (e.Button == MouseButtons.Left && e.X < box.Left - Theme.S(4)) { dragging = true; Capture = true; SetValue(ValueAt(e.X), true); }
+            base.OnMouseDown(e);
+        }
+        protected override void OnMouseMove(MouseEventArgs e) { if (dragging) SetValue(ValueAt(e.X), true); base.OnMouseMove(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { dragging = false; Capture = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnMouseDoubleClick(MouseEventArgs e)
+        {
+            if (e.X < box.Left - Theme.S(4)) SetValue(min <= 0 && max >= 0 ? 0 : min, true);
+            base.OnMouseDoubleClick(e);
+        }
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            if (!Focused) { base.OnMouseWheel(e); return; }   // only after clicking it; otherwise the page scrolls
+            SetValue(val + (e.Delta > 0 ? step : -step), true);
+            HandledMouseEventArgs h = e as HandledMouseEventArgs; if (h != null) h.Handled = true;   // don't scroll the page too
+        }
+        protected override bool IsInputKey(Keys k) { return k == Keys.Left || k == Keys.Right || k == Keys.Up || k == Keys.Down || base.IsInputKey(k); }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Down) { SetValue(val - step, true); e.Handled = true; }
+            if (e.KeyCode == Keys.Right || e.KeyCode == Keys.Up) { SetValue(val + step, true); e.Handled = true; }
+            base.OnKeyDown(e);
+        }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics; Theme.Smooth(g);
+            RectangleF t = Track;
+            using (GraphicsPath p = Theme.Round(t, t.Height / 2)) using (SolidBrush b = new SolidBrush(Theme.Off)) g.FillPath(b, p);
+            bool centred = min < 0 && max > 0;
+            float from = XFor(centred ? 0 : min), to = XFor(val);
+            RectangleF fill = new RectangleF(Math.Min(from, to), t.Y, Math.Abs(to - from), t.Height);
+            if (fill.Width > 0.5f)
+                using (GraphicsPath p = Theme.Round(fill, t.Height / 2)) using (SolidBrush b = new SolidBrush(Enabled ? Theme.Accent : Theme.Muted)) g.FillPath(b, p);
+            if (centred)
+                using (Pen pen = new Pen(Theme.Muted, Math.Max(1, Theme.S(2))))
+                    g.DrawLine(pen, XFor(0), t.Y - Theme.S(5), XFor(0), t.Bottom + Theme.S(5));
+            float r = Theme.S(dragging || hover || Focused ? 9 : 8);
+            using (SolidBrush b = new SolidBrush(Theme.Text)) g.FillEllipse(b, to - r, t.Y + t.Height / 2 - r, r * 2, r * 2);
+            if (Focused) using (Pen pen = new Pen(Theme.Accent, Math.Max(1, Theme.S(2)))) g.DrawEllipse(pen, to - r, t.Y + t.Height / 2 - r, r * 2, r * 2);
+        }
+    }
+
+    // Live list of SteamVR devices with a battery bar each (Devices tab).
+    public class DeviceListView : Control
+    {
+        System.Collections.Generic.List<VrDevice> devs = new System.Collections.Generic.List<VrDevice>();
+        string empty = "SteamVR isn't running.";
+        string sig = "";
+        public int RowH { get { return Theme.S(42); } }
+
+        public DeviceListView()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Card; Font = Theme.Body; Height = RowH;
+        }
+
+        // returns true when the height changed
+        public bool SetDevices(System.Collections.Generic.List<VrDevice> list, bool steamVr)
+        {
+            System.Text.StringBuilder s = new System.Text.StringBuilder(steamVr ? "1" : "0");
+            foreach (VrDevice d in list) s.Append('|').Append(d.Name).Append(d.Percent).Append(d.Charging);
+            if (s.ToString() == sig) return false;
+            sig = s.ToString();
+            devs = list;
+            empty = steamVr ? "No devices with a battery are connected." : "SteamVR isn't running.";
+            int h = Math.Max(1, devs.Count) * RowH;
+            bool changed = h != Height;
+            Height = h;
+            Invalidate();
+            return changed;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics; Theme.Smooth(g);
+            g.Clear(BackColor);
+            if (devs.Count == 0) { TextRenderer.DrawText(g, empty, Font, new Point(0, Theme.S(10)), Theme.Muted); return; }
+            for (int i = 0; i < devs.Count; i++)
+            {
+                VrDevice d = devs[i];
+                int y = i * RowH;
+                if (i > 0) using (Pen p = new Pen(Theme.Border)) g.DrawLine(p, 0, y, Width, y);
+                string kind = d.Kind == "headset" ? "HMD" : d.Kind == "left" ? "L" : d.Kind == "right" ? "R" : d.Kind == "tracker" ? "TRK" : "DEV";
+                Rectangle tag = new Rectangle(0, y + (RowH - Theme.S(26)) / 2, Theme.S(44), Theme.S(26));
+                using (GraphicsPath p = Theme.Round(new RectangleF(tag.X + 0.5f, tag.Y + 0.5f, tag.Width - 1.5f, tag.Height - 1.5f), Theme.S(6)))
+                {
+                    using (SolidBrush b = new SolidBrush(Theme.CardAlt)) g.FillPath(b, p);
+                    using (Pen pen = new Pen(Theme.Border)) g.DrawPath(pen, p);
+                }
+                TextRenderer.DrawText(g, kind, Theme.SmallBold, tag, Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(g, d.Name + (d.Charging ? "   ⚡ charging" : ""), Font,
+                    new Rectangle(tag.Right + Theme.S(12), y, Width / 2, RowH), Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                // bar + percent on the right
+                int pw = Theme.S(54), bw = Theme.S(180);
+                RectangleF bar = new RectangleF(Width - pw - bw - Theme.S(10), y + RowH / 2f - Theme.S(5), bw, Theme.S(10));
+                using (GraphicsPath p = Theme.Round(bar, bar.Height / 2)) using (SolidBrush b = new SolidBrush(Theme.Off)) g.FillPath(b, p);
+                if (d.HasBattery && d.Battery > 0.01f)
+                {
+                    RectangleF f = new RectangleF(bar.X, bar.Y, Math.Max(bar.Height, bar.Width * d.Battery), bar.Height);
+                    using (GraphicsPath p = Theme.Round(f, bar.Height / 2)) using (SolidBrush b = new SolidBrush(Devices.LevelColor(d))) g.FillPath(b, p);
+                }
+                TextRenderer.DrawText(g, d.HasBattery ? d.Percent + "%" : "—", Theme.Body, new Rectangle(Width - pw, y, pw, RowH),
+                    d.HasBattery ? Devices.LevelColor(d) : Theme.Muted, TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+            }
+        }
+    }
+
+    // Header tab with an accent underline when selected.
+    public class TabButton : ThemedControl
+    {
+        public bool Selected;
+        public TabButton(string text)
+        {
+            Text = text; Font = Theme.Tab;
+            Size = new Size(TextRenderer.MeasureText(text, Font).Width + Theme.S(32), Theme.S(64));
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics; Theme.Smooth(g);
+            if (Selected || hover)
+                using (SolidBrush b = new SolidBrush(Selected ? Color.FromArgb(24, 36, 43) : Color.FromArgb(20, 30, 36)))
+                    g.FillRectangle(b, ClientRectangle);
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle, Selected ? Theme.Text : Theme.Muted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            if (Selected)
+                using (SolidBrush b = new SolidBrush(Theme.Accent))
+                    g.FillRectangle(b, Theme.S(14), Height - Theme.S(3), Width - Theme.S(28), Theme.S(3));
+        }
+    }
+
+    // Rounded colored tile with a short glyph (e.g. "CPU").
+    public class IconTile : Control
+    {
+        public Color Tint;
+        public IconTile(string text, Color tint)
+        {
+            Text = text; Tint = tint;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            Size = new Size(Theme.S(46), Theme.S(46));
+            Font = new Font("Segoe UI Semibold", 9f);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics; Theme.Smooth(g);
+            g.Clear(Parent != null ? ((Parent is Card) ? ((Card)Parent).Fill : Parent.BackColor) : Theme.Card);
+            using (GraphicsPath p = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Theme.S(10)))
+            {
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(40, Tint))) g.FillPath(b, p);
+                using (Pen pen = new Pen(Color.FromArgb(120, Tint))) g.DrawPath(pen, p);
+            }
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle, Tint, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+    }
+
+    public static class Ui
+    {
+        public static Label Label(string text, Font font, Color color)
+        {
+            Label l = new Label();
+            l.Text = text; l.Font = font; l.ForeColor = color; l.AutoSize = true; l.BackColor = Color.Transparent;
+            return l;
+        }
+
+        public static TextBox TextBox(string text)
+        {
+            TextBox t = new TextBox();
+            t.Text = text; t.BorderStyle = BorderStyle.FixedSingle; t.BackColor = Theme.Input; t.ForeColor = Theme.Text; t.Font = Theme.Body;
+            return t;
+        }
+
+        public static NumericUpDown Number(double value, double min, double max, double step, int decimals)
+        {
+            NumericUpDown n = new NumericUpDown();
+            n.DecimalPlaces = decimals; n.Increment = (decimal)step;
+            n.Minimum = (decimal)min; n.Maximum = (decimal)max;
+            n.Value = (decimal)Math.Max(min, Math.Min(max, value));
+            n.BorderStyle = BorderStyle.FixedSingle; n.BackColor = Theme.Input; n.ForeColor = Theme.Text; n.Font = Theme.Body;
+            n.Width = Theme.S(90); n.TextAlign = HorizontalAlignment.Right;
+            return n;
+        }
+
+        public static ComboBox Combo(string[] items, int selected)
+        {
+            ComboBox c = new ComboBox();
+            c.DropDownStyle = ComboBoxStyle.DropDownList; c.FlatStyle = FlatStyle.Flat;
+            c.BackColor = Theme.Input; c.ForeColor = Theme.Text; c.Font = Theme.Body;
+            c.Items.AddRange(items);
+            c.SelectedIndex = Math.Max(0, Math.Min(items.Length - 1, selected));
+            c.Width = Theme.S(160);
+            return c;
+        }
+
+        public static Icon MakeIcon(int size)
+        {
+            Bitmap bmp = new Bitmap(size, size);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                Theme.Smooth(g);
+                g.Clear(Color.Transparent);
+                using (GraphicsPath p = Theme.Round(new RectangleF(0, 0, size - 1, size - 1), size * 0.22f))
+                using (SolidBrush b = new SolidBrush(Theme.Accent)) g.FillPath(b, p);
+                float w = size * 0.14f, gap = size * 0.07f, x = size * 0.2f, bottom = size * 0.8f;
+                float[] h = { 0.3f, 0.5f, 0.42f };
+                using (SolidBrush b = new SolidBrush(Theme.Bg))
+                    for (int i = 0; i < 3; i++) g.FillRectangle(b, x + i * (w + gap), bottom - size * h[i], w, size * h[i]);
+            }
+            return Icon.FromHandle(bmp.GetHicon());
+        }
+    }
+}

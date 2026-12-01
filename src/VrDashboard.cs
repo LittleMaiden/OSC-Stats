@@ -1,0 +1,262 @@
+// The OSC Stats panel inside the SteamVR dashboard (icon in the apps bar). Drawn with GDI+,
+// clicked with the controller laser (SteamVR sends mouse events). (C# 5)
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+
+namespace OscStats
+{
+    // Everything the panel shows; built by the engine.
+    public class DashState
+    {
+        public bool ChatboxOn, OverlayVisible, Paused, AutoLaunch, AutoLaunchKnown;
+        public string OutputMode = "both", Attach = "hmd";
+        public string ChatboxPreview = "", StatusLine = "";
+        public List<string> ModuleTitles = new List<string>();
+        public List<bool> ModuleEnabled = new List<bool>();
+    }
+
+    public class VrDashboard
+    {
+        public const int W = 1280, H = 760;
+        readonly List<KeyValuePair<RectangleF, string>> hits = new List<KeyValuePair<RectangleF, string>>();
+        PointF mouse = new PointF(-1, -1);
+        string pressed;
+        public readonly Queue<string> Actions = new Queue<string>();
+        public bool Dirty = true;
+        DateTime quitArmedUntil = DateTime.MinValue;
+        bool wasArmed;
+
+        // The close button disarms itself after 4 s; tells the engine to redraw when that happens.
+        public void Tick() { bool armed = DateTime.Now < quitArmedUntil; if (armed != wasArmed) { wasArmed = armed; Dirty = true; } }
+
+        static readonly Color Bg = Color.FromArgb(14, 19, 22), Card = Color.FromArgb(25, 36, 44), CardHover = Color.FromArgb(32, 46, 56),
+            Border = Color.FromArgb(38, 54, 64), Accent = Color.FromArgb(45, 212, 191), AccentDim = Color.FromArgb(19, 78, 74),
+            Text = Color.FromArgb(230, 238, 242), Muted = Color.FromArgb(141, 162, 174), Off = Color.FromArgb(55, 70, 80),
+            Warn = Color.FromArgb(251, 191, 36), Danger = Color.FromArgb(248, 113, 113);
+
+        // ---- input (pixel coordinates, origin top-left)
+        // Only redraw when the laser moves onto a different control (redrawing on every move made it flicker).
+        public void MouseMove(float x, float y)
+        {
+            string before = HitAt(mouse);
+            mouse = new PointF(x, y);
+            if (HitAt(mouse) != before) Dirty = true;
+        }
+        public void MouseDown(float x, float y) { mouse = new PointF(x, y); pressed = HitAt(mouse); Dirty = true; }
+        public void MouseUp(float x, float y)
+        {
+            mouse = new PointF(x, y);
+            string a = HitAt(mouse);
+            if (a == "arm-quit" && a == pressed) quitArmedUntil = DateTime.Now.AddSeconds(4); // handled here, no action
+            else if (a != null && a == pressed) lock (Actions) Actions.Enqueue(a);
+            pressed = null; Dirty = true;
+        }
+        public void MouseLeave() { if (HitAt(mouse) != null) Dirty = true; mouse = new PointF(-1, -1); pressed = null; }
+
+        // Redraw only if something on the panel changed since the last draw.
+        string lastSig;
+        public bool Changed(DashState s)
+        {
+            string sig = s.ChatboxOn + "|" + s.OverlayVisible + "|" + s.Paused + "|" + s.AutoLaunch + "|" + s.OutputMode + "|" + s.Attach + "|" +
+                         s.ChatboxPreview + "|" + s.StatusLine + "|" + string.Join(",", s.ModuleTitles.ToArray()) + "|" +
+                         string.Join(",", s.ModuleEnabled.ConvertAll(delegate (bool b) { return b ? "1" : "0"; }).ToArray());
+            if (sig == lastSig) return false;
+            lastSig = sig;
+            return true;
+        }
+
+        string HitAt(PointF p)
+        {
+            foreach (KeyValuePair<RectangleF, string> h in hits) if (h.Key.Contains(p)) return h.Value;
+            return null;
+        }
+        bool Hover(RectangleF r) { return r.Contains(mouse); }
+
+        // ---- drawing
+        public Bitmap Render(DashState s)
+        {
+            hits.Clear();
+            Bitmap bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(bmp))
+            using (Font title = new Font("Segoe UI Semibold", 30f, GraphicsUnit.Pixel))
+            using (Font section = new Font("Segoe UI Semibold", 22f, GraphicsUnit.Pixel))
+            using (Font body = new Font("Segoe UI", 24f, GraphicsUnit.Pixel))
+            using (Font small = new Font("Segoe UI", 19f, GraphicsUnit.Pixel))
+            using (Font pill = new Font("Segoe UI Semibold", 19f, GraphicsUnit.Pixel))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                g.Clear(Bg);
+
+                // header
+                DrawIcon(g, new RectangleF(36, 26, 52, 52));
+                g.DrawString("OSC Stats", title, Brush(Text), 102, 30);
+
+                // close button: first click arms it, second click (within 4 s) closes OSC Stats
+                bool armed = DateTime.Now < quitArmedUntil;
+                string qt = armed ? "CLICK AGAIN TO CLOSE" : "✕  CLOSE OSC STATS";
+                float qw = g.MeasureString(qt, pill).Width + 36;
+                RectangleF qr = new RectangleF(W - 40 - qw, 30, qw, 48);
+                bool qh = Hover(qr);
+                FillRound(g, qr, 12, armed ? Danger : (qh ? CardHover : Bg), armed || qh ? Danger : Border);
+                Center(g, qt, pill, armed ? Text : Danger, qr);
+                hits.Add(new KeyValuePair<RectangleF, string>(qr, armed ? "quit" : "arm-quit"));
+
+                SizeF st = g.MeasureString(s.StatusLine, small);
+                g.DrawString(s.StatusLine, small, Brush(Muted), qr.X - 28 - st.Width, 44);
+
+                // ---- left: controls
+                RectangleF left = new RectangleF(36, 104, 600, 620);
+                FillRound(g, left, 18, Card, Border);
+                float y = left.Y + 18;
+                g.DrawString("CONTROLS", section, Brush(Muted), left.X + 24, y); y += 44;
+                y = SwitchRow(g, body, left, y, "Send to VRChat chatbox", s.ChatboxOn, "chatbox");
+                y = SwitchRow(g, body, left, y, "Show stats overlay", s.OverlayVisible, "overlay");
+                y = SwitchRow(g, body, left, y, "Start with SteamVR", s.AutoLaunch, "autolaunch");
+
+                g.DrawString("Show stats in", body, Brush(Text), left.X + 24, y + 14);
+                string[] modes = { "chatbox", "overlay", "both" }, labels = { "CHATBOX", "OVERLAY", "BOTH" };
+                float px = left.Right - 24;
+                for (int i = 2; i >= 0; i--)
+                {
+                    float w = g.MeasureString(labels[i], pill).Width + 28;
+                    px -= w;
+                    RectangleF r = new RectangleF(px, y + 8, w, 44);
+                    bool on = s.OutputMode == modes[i];
+                    FillRound(g, r, 10, on ? AccentDim : (Hover(r) ? CardHover : Bg), on ? Accent : Border);
+                    Center(g, labels[i], pill, on ? Accent : Muted, r);
+                    hits.Add(new KeyValuePair<RectangleF, string>(r, "mode:" + modes[i]));
+                    px -= 8;
+                }
+                y += 72;
+
+                float bw = (left.Width - 48 - 16) / 3;
+                RectangleF b1 = new RectangleF(left.X + 24, y + 8, bw, 58), b2 = new RectangleF(b1.Right + 8, y + 8, bw, 58),
+                           b3 = new RectangleF(b2.Right + 8, y + 8, bw, 58);
+                Button(g, pill, b1, s.Paused ? "RESUME" : "PAUSE CHAT", s.Paused, "pause");
+                string where = s.Attach == "leftHand" ? "L HAND" : s.Attach == "rightHand" ? "R HAND" : "HEAD";
+                Button(g, pill, b2, "MOVE: " + where, false, "move");
+                Button(g, pill, b3, "KEYBINDS", false, "bindings");
+                y += 84;
+
+                g.DrawString("CHATBOX PREVIEW", section, Brush(Muted), left.X + 24, y); y += 34;
+                RectangleF pv = new RectangleF(left.X + 24, y, left.Width - 48, left.Bottom - y - 20);
+                FillRound(g, pv, 12, Bg, Border);
+                string preview = s.Paused ? "Paused: your own message stays in the chatbox." : (s.ChatboxPreview.Length == 0 ? "Nothing to send yet" : s.ChatboxPreview);
+                using (Font pf = new Font("Segoe UI", 16f, GraphicsUnit.Pixel))
+                using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisWord })
+                    g.DrawString(preview, pf, Brush(s.Paused ? Warn : Text), pv, sf);
+
+                // ---- right: stats on/off
+                RectangleF right = new RectangleF(660, 104, 584, 620);
+                FillRound(g, right, 18, Card, Border);
+                g.DrawString("STATS", section, Brush(Muted), right.X + 24, right.Y + 18);
+                // every card gets a row: one column up to 8 cards, two columns after that
+                float top = right.Y + 62, avail = right.Bottom - top - 12;
+                int n = s.ModuleTitles.Count;
+                int cols = n > 8 ? 2 : 1;
+                int perCol = Math.Max(1, (n + cols - 1) / cols);
+                float rowH = Math.Min(64, avail / perCol);
+                float colW = (right.Width - 24) / cols;
+                float sh = Math.Max(18, Math.Min(36, rowH - 16)), sw = sh * 2;   // switch size follows the row height
+                using (Font rowFont = new Font("Segoe UI", cols == 2 ? Math.Min(21f, rowH * 0.42f) : Math.Min(24f, rowH * 0.42f), GraphicsUnit.Pixel))
+                using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center })
+                {
+                    for (int i = 0; i < n; i++)
+                    {
+                        int col = i / perCol, r = i % perCol;
+                        RectangleF row = new RectangleF(right.X + 12 + col * colW, top + r * rowH, colW - (cols == 2 ? 6 : 0), rowH - 6);
+                        if (Hover(row)) FillRound(g, row, 10, CardHover, CardHover);
+                        RectangleF label = new RectangleF(row.X + 12, row.Y, row.Width - sw - 30, row.Height);
+                        g.DrawString(s.ModuleTitles[i], rowFont, Brush(s.ModuleEnabled[i] ? Text : Muted), label, one);
+                        DrawSwitch(g, new RectangleF(row.Right - sw - 12, row.Y + (row.Height - sh) / 2, sw, sh), s.ModuleEnabled[i]);
+                        hits.Add(new KeyValuePair<RectangleF, string>(row, "module:" + i));
+                    }
+                }
+            }
+            Dirty = false;
+            return bmp;
+        }
+
+        float SwitchRow(Graphics g, Font body, RectangleF card, float y, string label, bool on, string action)
+        {
+            RectangleF row = new RectangleF(card.X + 12, y, card.Width - 24, 62);
+            if (Hover(row)) FillRound(g, row, 10, CardHover, CardHover);
+            g.DrawString(label, body, Brush(Text), row.X + 12, row.Y + 14);
+            DrawSwitch(g, new RectangleF(row.Right - 86, row.Y + 13, 72, 36), on);
+            hits.Add(new KeyValuePair<RectangleF, string>(row, action));
+            return y + 68;
+        }
+
+        void Button(Graphics g, Font f, RectangleF r, string text, bool primary, string action)
+        {
+            bool hov = Hover(r);
+            FillRound(g, r, 12, primary ? Accent : (hov ? CardHover : Bg), primary ? Accent : (hov ? Accent : Border));
+            Center(g, text, f, primary ? Bg : Text, r);
+            hits.Add(new KeyValuePair<RectangleF, string>(r, action));
+        }
+
+        void DrawSwitch(Graphics g, RectangleF r, bool on)
+        {
+            FillRound(g, r, r.Height / 2, on ? Accent : Off, on ? Accent : Off);
+            float k = r.Height - 10;
+            using (SolidBrush b = new SolidBrush(on ? Bg : Text))
+                g.FillEllipse(b, on ? r.Right - k - 5 : r.X + 5, r.Y + 5, k, k);
+        }
+
+        static void DrawIcon(Graphics g, RectangleF r)
+        {
+            FillRound(g, r, r.Width * 0.22f, Accent, Accent);
+            float w = r.Width * 0.14f, gap = r.Width * 0.07f, x = r.X + r.Width * 0.2f, bottom = r.Y + r.Height * 0.8f;
+            float[] h = { 0.3f, 0.5f, 0.42f };
+            using (SolidBrush b = new SolidBrush(Bg))
+                for (int i = 0; i < 3; i++) g.FillRectangle(b, x + i * (w + gap), bottom - r.Height * h[i], w, r.Height * h[i]);
+        }
+
+        // 256x256 icon for the dashboard's apps bar
+        public static Bitmap Thumbnail()
+        {
+            Bitmap bmp = new Bitmap(256, 256, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.Transparent);
+                DrawIcon(g, new RectangleF(16, 16, 224, 224));
+            }
+            return bmp;
+        }
+
+        static void Center(Graphics g, string s, Font f, Color c, RectangleF r)
+        {
+            using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                g.DrawString(s, f, Brush(c), r, sf);
+        }
+
+        static Dictionary<int, SolidBrush> brushes = new Dictionary<int, SolidBrush>();
+        static SolidBrush Brush(Color c)
+        {
+            SolidBrush b;
+            if (!brushes.TryGetValue(c.ToArgb(), out b)) { b = new SolidBrush(c); brushes[c.ToArgb()] = b; }
+            return b;
+        }
+
+        static void FillRound(Graphics g, RectangleF r, float radius, Color fill, Color border)
+        {
+            float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+            using (GraphicsPath p = new GraphicsPath())
+            {
+                p.AddArc(r.X, r.Y, d, d, 180, 90);
+                p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+                p.CloseFigure();
+                using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, p);
+                if (border != fill) using (Pen pen = new Pen(border, 2)) g.DrawPath(pen, p);
+            }
+        }
+    }
+}

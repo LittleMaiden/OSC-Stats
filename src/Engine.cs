@@ -1,0 +1,598 @@
+// Background stats engine: samples hardware/FPS and drives the chatbox + SteamVR overlay (C# 5).
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Security.Principal;
+using System.Threading;
+
+namespace OscStats
+{
+    public class Engine
+    {
+        public readonly string BaseDir, CfgPath;
+
+        // ---- state for the UI (read from the UI thread)
+        public volatile string ChatboxPreview = "";
+        public volatile string OverlayPreview = "";
+        public volatile bool VrConnected, LhmConnected, DesktopFpsOn, OverlayVisible;
+        public volatile string VrchatStatus = "Not running";
+        public volatile string CpuName = "", GpuName = "";
+        public volatile string ConfigError = null;
+        public volatile string SteamVrFps = null;
+        public volatile string ChatPauseStatus = null;   // null = not paused
+        public volatile string VdStatus = null;          // null = Virtual Desktop support off
+        public volatile int SteamVrAutoLaunch = -1;
+        // Discord (keybind-based): the window sends "discord:mute", "discord:deafen", "discord:reset", "discord:ptt:1" / ":0"
+        public readonly DiscordControl Discord = new DiscordControl();
+        public readonly DiscordPopups Popups = new DiscordPopups();
+        public readonly RichPresence Presence = new RichPresence();
+
+        // ---- SteamVR devices' battery: the Devices tab list, the battery overlay and low-battery popups
+        public volatile List<VrDevice> DeviceList = new List<VrDevice>();
+        public volatile bool BatteryOverlayShown;
+        volatile bool batteryToggleRequest;
+        public void ToggleBatteryOverlay() { batteryToggleRequest = true; }
+        DateTime nextBattery = DateTime.MinValue;
+        readonly HashSet<string> lowWarned = new HashSet<string>();
+
+        void UpdateDevices(VrOverlay vr, Config c)
+        {
+            if (!vr.Connected) { if (DeviceList.Count > 0) DeviceList = new List<VrDevice>(); BatteryOverlayShown = false; return; }
+            if (DateTime.Now < nextBattery) return;
+            nextBattery = DateTime.Now.AddSeconds(c.BatterySeconds);   // the overlay only redraws when something changed
+            List<VrDevice> all;
+            try { all = Devices.Read(); } catch { return; }
+            DeviceList = all;
+            List<VrDevice> shown = all.FindAll(delegate (VrDevice d) { return c.BatteryShowHeadset || d.Kind != "headset"; });
+            try { vr.UpdateBattery(shown); } catch (Exception e) { Log("Battery overlay: " + e.Message); }
+            BatteryOverlayShown = vr.BatteryVisible;
+            // low battery: one popup per device until it's charged again
+            if (c.BatteryLowWarning <= 0) return;
+            foreach (VrDevice d in all)
+            {
+                string key = d.Serial + "|" + d.Name;
+                if (!d.HasBattery) continue;
+                if (d.Charging || d.Percent > c.BatteryLowWarning + 5) { lowWarned.Remove(key); continue; }
+                if (d.Percent <= c.BatteryLowWarning && lowWarned.Add(key))
+                {
+                    Log("Low battery: " + d.Name + " " + d.Percent + "%.");
+                    Popup p = new Popup { Title = "Low battery", Content = d.Name + " is at " + d.Percent + "%", Seconds = 6 };
+                    lock (Popups.Incoming) Popups.Incoming.Enqueue(p);
+                }
+            }
+        }
+
+        DateTime nextPopupRetry = DateTime.MinValue;
+        void ApplyPopups(Config c)
+        {
+            Popups.ForwardToXsOverlay = c.DiscordForwardXs;
+            PopupMedia.LookupCustom = c.PopupEmoteLookup;
+            if (c.DiscordPopups) Popups.Start(c.DiscordPopupPort); else Popups.Stop();
+            nextPopupRetry = DateTime.Now.AddSeconds(10);
+        }
+        public readonly System.Collections.Concurrent.ConcurrentQueue<string> EngineRequests = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        bool uiPtt;      // SteamVR's "start with SteamVR" for OSC Stats: -1 unknown, 0 off, 1 on
+        // settings changes clicked in the SteamVR dashboard panel, applied by the window (it owns config.json)
+        public readonly System.Collections.Concurrent.ConcurrentQueue<string> UiRequests = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        VdSampler vd = new VdSampler();
+        volatile bool pauseToggleRequest;
+        public void TogglePauseForChat() { pauseToggleRequest = true; }
+        volatile int bindingsRequest;   // 0 none, 1 open on desktop, 2 open in VR
+        public void OpenBindings(bool onDesktop) { bindingsRequest = onDesktop ? 1 : 2; }
+
+        // ---- commands from the UI
+        public volatile bool ChatboxOn = true;
+        volatile int overlayRequest = -1;  // -1 none, 0 hide, 1 show
+        volatile bool cycleRequest;
+
+        volatile bool quit;
+        Thread thread;
+
+        public Engine(string baseDir)
+        {
+            BaseDir = baseDir;
+            CfgPath = Path.Combine(baseDir, "config.json");
+        }
+
+        public void SetOverlayVisible(bool v) { overlayRequest = v ? 1 : 0; }
+        public void CycleOverlayPosition() { cycleRequest = true; }
+
+        public void Start()
+        {
+            thread = new Thread(Run);
+            thread.IsBackground = true;
+            thread.Name = "OscStatsEngine";
+            thread.Start();
+        }
+
+        public void Stop()
+        {
+            quit = true;
+            if (thread != null) thread.Join(4000);
+        }
+
+        public static void Log(string s) { Console.WriteLine("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + s); }
+
+        public static bool IsAdmin()
+        {
+            return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+
+        void Run()
+        {
+            Config cfg;
+            try { cfg = Config.Load(CfgPath); }
+            catch (Exception e) { ConfigError = e.Message; Log("Could not read config.json: " + e.Message); cfg = Config.Defaults(); }
+            DateTime cfgTime = File.Exists(CfgPath) ? File.GetLastWriteTimeUtc(CfgPath) : DateTime.MinValue;
+
+            CpuRamSampler cpuRam = new CpuRamSampler();
+            GpuSampler gpu = new GpuSampler(cfg.GpuIndex);
+            OscSender osc = new OscSender(cfg.OscIp, cfg.OscPort);
+            LhmSampler lhm = new LhmSampler(cfg.LhmUrl);
+            VrOverlay vr = new VrOverlay(BaseDir);
+            vr.Visible = cfg.OverlayStartVisible && cfg.OverlayEnabled;
+            vr.Attach = cfg.OverlayAttach;
+            vr.BatteryVisible = cfg.BatteryOverlay;
+            vr.ApplyConfig(cfg);
+            vd.Enabled = cfg.VdEnabled;
+            vd.Start();
+            if (!nowPlayingStarted) { nowPlayingStarted = true; nowPlaying.Start(); vrcVideo.Start(); Presence.Start(); }
+            ChatGuard guard = new ChatGuard();
+            guard.Apply(cfg);
+            Discord.Apply(cfg);
+            ApplyPopups(cfg);
+            CpuName = cpuRam.CpuName; GpuName = gpu.GpuName;
+
+            if (IsAdmin() && EtwFps.Start()) Log("Desktop FPS tracking on.");
+            else Log("Desktop FPS tracking off (" + (IsAdmin() ? EtwFps.Error : "restart as administrator to enable it") + "). VR FPS still works.");
+            DesktopFpsOn = EtwFps.Running;
+            Log("CPU: " + cpuRam.CpuName + "   GPU: " + gpu.GpuName);
+
+            DateTime nextChat = DateTime.MinValue, nextOverlay = DateTime.MinValue, nextSample = DateTime.MinValue;
+            Dictionary<string, string> values = new Dictionary<string, string>();
+            bool chatboxShowing = false, lastChatboxOn = true;
+
+            try
+            {
+                while (!quit)
+                {
+                    // hot-reload config (the UI saves to config.json)
+                    try
+                    {
+                        DateTime t = File.Exists(CfgPath) ? File.GetLastWriteTimeUtc(CfgPath) : DateTime.MinValue;
+                        if (t != cfgTime)
+                        {
+                            cfgTime = t;
+                            Thread.Sleep(100);
+                            Config n = Config.Load(CfgPath);
+                            if (n.OscIp != cfg.OscIp || n.OscPort != cfg.OscPort) { osc.Dispose(); osc = new OscSender(n.OscIp, n.OscPort); }
+                            if (n.OverlayAttach != cfg.OverlayAttach) vr.Attach = n.OverlayAttach;
+                            if (n.BatteryOverlay != cfg.BatteryOverlay) vr.BatteryVisible = n.BatteryOverlay;
+                            nextBattery = DateTime.MinValue;
+                            if (n.LhmUrl != cfg.LhmUrl) lhm = new LhmSampler(n.LhmUrl);
+                            bool overlayWasOn = cfg.OverlayEnabled;
+                            if (n.SteamVRAutoLaunch != cfg.SteamVRAutoLaunch && vr.Connected && n.SteamVRAutoLaunch != vr.AutoLaunch)
+                                vr.SetAutoLaunch(n.SteamVRAutoLaunch);
+                            vr.Dash.Dirty = true;
+                            cfg = n;
+                            vr.ApplyConfig(cfg);
+                            guard.Apply(cfg);
+                            Discord.Apply(cfg);
+                            ApplyPopups(cfg);
+                            vd.Enabled = cfg.VdEnabled;
+                            if (!cfg.OverlayEnabled) vr.SetVisible(false);
+                            else if (!overlayWasOn) vr.SetVisible(true);
+                            nextSample = nextOverlay = DateTime.MinValue;
+                            ConfigError = null;
+                        }
+                    }
+                    catch (Exception e) { ConfigError = e.Message; }
+
+                    vr.TryConnect(); vr.Poll(); // always: SteamVR FPS works even when the overlay is off
+                    try { vr.UpdateBackface(); } catch { }
+                    VrConnected = vr.Connected;
+
+                    // commands: keybinds + UI
+                    int req = overlayRequest;
+                    if (req >= 0) { overlayRequest = -1; vr.SetVisible(req == 1); }
+                    if (vr.ToggleOverlayPressed) { vr.ToggleOverlayPressed = false; vr.SetVisible(!vr.Visible); Log("Overlay " + (vr.Visible ? "shown" : "hidden")); }
+                    if (cycleRequest || vr.CycleAttachPressed) { cycleRequest = false; vr.CycleAttachPressed = false; vr.CycleAttach(); Log("Overlay attached to " + vr.Attach); }
+                    if (vr.ToggleChatboxPressed) { vr.ToggleChatboxPressed = false; ChatboxOn = !ChatboxOn; }
+                    if (vr.ToggleBatteryPressed || batteryToggleRequest)
+                    {
+                        vr.ToggleBatteryPressed = false; batteryToggleRequest = false;
+                        vr.BatteryVisible = !vr.BatteryVisible; nextBattery = DateTime.MinValue;
+                        Log("Battery overlay " + (vr.BatteryVisible ? "shown" : "hidden"));
+                    }
+                    UpdateDevices(vr, cfg);
+                    // Discord: window buttons, SteamVR buttons, push-to-talk, auto push-to-talk in VR
+                    string er;
+                    while (EngineRequests.TryDequeue(out er))
+                    {
+                        if (er == "discord:mute") Discord.ToggleMute();
+                        else if (er == "discord:deafen") Discord.ToggleDeafen();
+                        else if (er == "discord:reset") Discord.ResetState();
+                        else if (er == "discord:ptt:1") uiPtt = true;
+                        else if (er == "discord:ptt:0") uiPtt = false;
+                    }
+                    if (vr.DiscordMutePressed) { vr.DiscordMutePressed = false; Discord.ToggleMute(); }
+                    if (vr.DiscordDeafenPressed) { vr.DiscordDeafenPressed = false; Discord.ToggleDeafen(); }
+                    if (vr.DiscordPresencePressed) { vr.DiscordPresencePressed = false; UiRequests.Enqueue("presence"); }
+                    // port taken (e.g. by XSOverlay)? try again every 10 s, so OSC Stats takes over once it's free
+                    if (cfg.DiscordPopups && !Popups.Running && DateTime.Now >= nextPopupRetry)
+                    {
+                        nextPopupRetry = DateTime.Now.AddSeconds(10);
+                        Popups.Start(cfg.DiscordPopupPort);
+                    }
+
+                    // Discord popups: one at a time
+                    if (vr.Connected)
+                    {
+                        vr.UpdatePopup();
+                        if (!vr.PopupShowing)
+                        {
+                            Popup next = null;
+                            lock (Popups.Incoming) if (Popups.Incoming.Count > 0) next = Popups.Incoming.Dequeue();
+                            if (next != null) try { vr.ShowPopup(next); } catch (Exception e) { Log("Popup failed: " + e.Message); }
+                        }
+                    }
+                    else lock (Popups.Incoming) Popups.Incoming.Clear();
+
+                    Discord.Update(VrchatStatus == "Running · VR");
+                    Discord.Ptt(uiPtt || vr.DiscordPttDown);
+
+                    int br = bindingsRequest;
+                    if (br != 0) { bindingsRequest = 0; vr.OpenBindingUI(br == 1); }
+                    lock (vr.CustomPressed)
+                        while (vr.CustomPressed.Count > 0) UiRequests.Enqueue("custom:" + vr.CustomPressed.Dequeue());
+                    OverlayVisible = vr.Visible;
+
+                    // "Start with SteamVR": on connect, push the app's setting if the user changed it since the
+                    // last value seen in SteamVR; otherwise SteamVR's own startup list wins (the window copies it)
+                    if (vr.AutoLaunchKnown && !autoLaunchChecked)
+                    {
+                        autoLaunchChecked = true;
+                        int seen = cfg.AutoLaunchSynced, mine = cfg.SteamVRAutoLaunch ? 1 : 0, steam = vr.AutoLaunch ? 1 : 0;
+                        bool userChanged = seen >= 0 ? mine != seen : (mine == 1 && steam == 0);
+                        if (userChanged && mine != steam) vr.SetAutoLaunch(mine == 1);
+                    }
+                    if (!vr.AutoLaunchKnown) autoLaunchChecked = false;
+
+                    // SteamVR dashboard panel: clicks, then redraw while it's open
+                    SteamVrAutoLaunch = vr.AutoLaunchKnown ? (vr.AutoLaunch ? 1 : 0) : -1;
+                    if (vr.Connected)
+                    {
+                        string act;
+                        while ((act = NextDashAction(vr)) != null)
+                        {
+                            if (act == "chatbox") ChatboxOn = !ChatboxOn;
+                            else if (act == "overlay") vr.SetVisible(!vr.Visible);
+                            else if (act == "pause") vr.PauseForChatPressed = true;
+                            else if (act == "move") vr.CycleAttach();
+                            else if (act == "autolaunch") vr.SetAutoLaunch(!vr.AutoLaunch);
+                            else if (act == "quit") QuitRequested = true;
+                            else if (act == "bindings") vr.OpenBindingUI(false);
+                            else UiRequests.Enqueue(act); // mode:..., module:N
+                            vr.Dash.Dirty = true;
+                        }
+                        vr.Dash.Tick();
+                        if (vr.DashboardOpen && (vr.Dash.Dirty || DateTime.Now >= nextDash))
+                        {
+                            nextDash = DateTime.Now.AddSeconds(1);
+                            DashState ds = BuildDash(cfg, vr, guard, values);
+                            if (vr.Dash.Changed(ds) || vr.Dash.Dirty) vr.DrawDashboard(ds);
+                        }
+                    }
+
+                    // don't overwrite the player's own chatbox message
+                    if (vr.PauseForChatPressed || pauseToggleRequest) { vr.PauseForChatPressed = false; pauseToggleRequest = false; guard.TogglePause(); }
+                    bool wasPaused = guard.Paused;
+                    guard.Poll(FindPid(cfg.FpsProcess));
+                    if (guard.Paused)
+                        ChatPauseStatus = guard.Typing ? "Paused: you're typing" : "Paused: showing your message (" + Math.Ceiling(guard.SecondsLeft) + " s)";
+                    else
+                    {
+                        ChatPauseStatus = null;
+                        if (wasPaused) nextChat = DateTime.MinValue;
+                    }
+
+                    bool chatOn = ChatboxOn;
+                    if (chatOn != lastChatboxOn)
+                    {
+                        lastChatboxOn = chatOn;
+                        Log("Chatbox " + (chatOn ? "on" : "off"));
+                        if (!chatOn && chatboxShowing) { osc.Chatbox(""); chatboxShowing = false; }
+                        nextChat = DateTime.MinValue;
+                    }
+
+                    DateTime now = DateTime.Now;
+                    if (now >= nextSample)
+                    {
+                        double interval = Math.Min(cfg.OverlayEnabled ? cfg.OverlaySeconds : 99, cfg.ChatboxEnabled ? cfg.ChatboxSeconds : 99);
+                        nextSample = now.AddSeconds(Math.Min(interval, 1));
+                        string fpsSource;
+                        double? fps = SampleFps(cfg, vr, out fpsSource);
+                        if (cfg.LhmEnabled) lhm.Sample();
+                        LhmConnected = cfg.LhmEnabled && lhm.Available;
+                        BuildValues(values, cfg, cpuRam, gpu, cfg.LhmEnabled ? lhm : null, fps, fpsSource);
+                        // average FPS: since VRChat was opened, and over the last minute
+                        int vpid = FindPid(cfg.FpsProcess);
+                        if (vpid != avgPid) { avgPid = vpid; fpsSum = 0; fpsCount = 0; fpsRecent.Clear(); }
+                        if (fps.HasValue && fps.Value > 0)
+                        {
+                            fpsSum += fps.Value; fpsCount++;
+                            fpsRecent.Enqueue(new KeyValuePair<DateTime, double>(now, fps.Value));
+                        }
+                        while (fpsRecent.Count > 0 && (now - fpsRecent.Peek().Key).TotalSeconds > 60) fpsRecent.Dequeue();
+                        double recentSum = 0; foreach (KeyValuePair<DateTime, double> r in fpsRecent) recentSum += r.Value;
+                        values["fpsAvg"] = vpid != 0 && fpsCount > 0 ? Math.Round(fpsSum / fpsCount).ToString(CultureInfo.InvariantCulture) : null;
+                        values["fpsAvg1m"] = vpid != 0 && fpsRecent.Count > 0 ? Math.Round(recentSum / fpsRecent.Count).ToString(CultureInfo.InvariantCulture) : null;
+                        // what's playing (Spotify / YouTube / SoundCloud); only polled while one of the cards is on
+                        nowPlaying.Enabled = cfg.ModuleIds.Contains("spotify") && cfg.ModuleEnabled[cfg.ModuleIds.IndexOf("spotify")] ||
+                                             cfg.ModuleIds.Contains("youtube") && cfg.ModuleEnabled[cfg.ModuleIds.IndexOf("youtube")] ||
+                                             cfg.ModuleIds.Contains("soundcloud") && cfg.ModuleEnabled[cfg.ModuleIds.IndexOf("soundcloud")] ||
+                                             cfg.ModuleIds.Contains("othermusic") && cfg.ModuleEnabled[cfg.ModuleIds.IndexOf("othermusic")];
+                        PutTrack(values, "spotify", "Artist", nowPlaying.Spotify);
+                        PutTrack(values, "yt", "Channel", nowPlaying.YouTube);
+                        PutTrack(values, "sc", "Artist", nowPlaying.SoundCloud);
+                        Track om = nowPlaying.Other;
+                        PutTrack(values, "music", "Artist", om);
+                        values["musicApp"] = om == null ? null : om.App;
+
+                        // video loaded in an in-game video player (from VRChat's log)
+                        vrcVideo.Enabled = cfg.ModuleIds.Contains("vrcvideo") && cfg.ModuleEnabled[cfg.ModuleIds.IndexOf("vrcvideo")];
+                        // the instance you're in (from VRChat's log + VRChat's world API for the player limit)
+                        vrcVideo.InstanceEnabled = cfg.ModuleIds.Contains("instance") && cfg.ModuleEnabled[cfg.ModuleIds.IndexOf("instance")];
+                        InstanceInfo inst = vrcVideo.Instance;
+                        values["worldName"] = inst == null ? null : NowPlaying.Clip(inst.WorldName ?? "", 40);
+                        values["instanceType"] = inst == null ? null : inst.Type;
+                        values["instanceRegion"] = inst == null ? null : inst.Region;
+                        values["instanceId"] = inst == null ? null : inst.InstanceId;
+                        values["players"] = inst == null ? null : inst.Players.ToString(CultureInfo.InvariantCulture);
+                        values["playersMax"] = inst == null ? null : (inst.Capacity > 0 ? inst.Capacity.ToString(CultureInfo.InvariantCulture) : "?");
+                        values["playersSoft"] = inst == null ? null : (inst.SoftCapacity > 0 ? inst.SoftCapacity.ToString(CultureInfo.InvariantCulture) : "?");
+
+                        VideoInfo vid = vrcVideo.Current;
+                        if (vid != null && string.IsNullOrEmpty(vid.Title)) vid = null;   // nothing with a real name: hide the line
+                        values["videoTitle"] = vid == null ? null : NowPlaying.Clip(vid.Title, 50);
+                        values["videoChannel"] = vid == null ? null : NowPlaying.Clip(vid.Channel ?? "", 30);
+                        values["videoSite"] = vid == null ? null : vid.Site;
+                        values["videoDuration"] = vid == null ? null : (vid.Duration.HasValue ? NowPlaying.Time(vid.Duration.Value) : "");
+                        if (vid == null) values["videoTime"] = null;
+                        else
+                        {
+                            string pos = NowPlaying.Time(vid.Position) ?? "0:00";
+                            values["videoTime"] = (vid.Duration.HasValue ? pos + " / " + NowPlaying.Time(vid.Duration.Value) : pos) + (vid.Paused ? " (paused)" : "");
+                        }
+
+                        // VRChat's own usage
+                        vrcUsage.Sample(FindPid(cfg.FpsProcess));
+                        values["vrcCpu"] = F(vrcUsage.Cpu, "0");
+                        values["vrcGpu"] = F(vrcUsage.Gpu, "0");
+                        values["vrcRam"] = F(vrcUsage.RamGb, "0.0");
+                        values["vrcVram"] = F(vrcUsage.VramGb, "0.0");
+                        TimeSpan? up = vrcUsage.Uptime;
+                        values["vrcUptime"] = up.HasValue ? (up.Value.TotalHours >= 1
+                            ? string.Format("{0}h {1:00}m", (int)up.Value.TotalHours, up.Value.Minutes)
+                            : string.Format("{0}m", Math.Max(0, (int)up.Value.TotalMinutes))) : null;
+                        values["vrcUptimeFull"] = up.HasValue
+                            ? string.Format("{0}:{1:00}:{2:00}", (int)up.Value.TotalHours, up.Value.Minutes, up.Value.Seconds) : null;
+                        double vfps, reproj;
+                        bool haveVr = false;
+                        try { haveVr = vr.SteamVrTiming(out vfps, out reproj); } catch { vfps = reproj = 0; }
+                        values["vrFps"] = haveVr ? Math.Round(vfps).ToString(CultureInfo.InvariantCulture) : null;
+                        values["reproj"] = haveVr ? reproj.ToString("0", CultureInfo.InvariantCulture) : null;
+                        double? hz = null; try { hz = vr.HmdHz(); } catch { }
+                        values["hmdHz"] = F(hz, "0");
+                        SteamVrFps = haveVr ? Math.Round(vfps) + " fps" : null;
+                        bool vdOn = cfg.VdEnabled && vd.HeadsetIp != null;
+                        values["vdPing"] = vdOn ? F(vd.PingMs, "0") : null;
+                        values["vdCodec"] = vdOn ? vd.Codec : null;
+                        values["vdHeadset"] = vdOn ? vd.Device : null;
+                        // {vdLatency}: VD's own number (read from its window), falling back to Wi-Fi ping
+                        int? vdLat = vdOn ? vd.LatencyMs : null;
+                        values["vdLatency"] = vdLat.HasValue ? vdLat.Value.ToString(CultureInfo.InvariantCulture) : values["vdPing"];
+                        values["vdLatencySource"] = !vdOn ? null : (vdLat.HasValue ? "VD" + (vd.LatencyMode != null ? " " + vd.LatencyMode : "") : (values["vdPing"] != null ? "ping" : null));
+                        if (!vdOn || !cfg.VdEnabled) VdStatus = !cfg.VdEnabled ? null : "not streaming";
+                        else if (vdLat.HasValue) VdStatus = "streaming · " + vdLat.Value + " ms latency";
+                        else VdStatus = (values["vdPing"] ?? "?") + " ms ping · " + (vd.OcrProblem ?? "reading…");
+                        HoldMissing(values, cfg.KeepMissingSeconds);
+
+                        // Discord Rich Presence: only while VRChat is running
+                        Presence.AppId = cfg.RpcAppId; Presence.Enabled = cfg.RpcEnabled;
+                        if (vpid != 0)
+                        {
+                            Presence.Details = Formatter.Render(new List<string> { cfg.RpcDetails }, values, false);
+                            Presence.State = Formatter.Render(new List<string> { cfg.RpcState }, values, false);
+                            TimeSpan? upt = vrcUsage.Uptime;
+                            Presence.StartUnix = upt.HasValue ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() - (long)upt.Value.TotalSeconds : 0;
+                        }
+                        else Presence.Details = null;
+                        ChatboxPreview = Clip(Formatter.Render(cfg.ChatboxTemplate, values, cfg.HideUnavailableLines));
+                        OverlayPreview = Formatter.Render(cfg.OverlayTemplate, values, cfg.HideUnavailableLines);
+                    }
+
+                    if (cfg.OverlayEnabled && vr.Connected && now >= nextOverlay)
+                    {
+                        nextOverlay = now.AddSeconds(cfg.OverlaySeconds);
+                        vr.Draw(OverlayPreview);
+                    }
+
+                    if (cfg.ChatboxEnabled && chatOn && !guard.Paused && now >= nextChat)
+                    {
+                        nextChat = now.AddSeconds(cfg.ChatboxSeconds);
+                        osc.Chatbox(ChatboxPreview);
+                        chatboxShowing = true;
+                        lastChatSend = DateTime.Now;
+                    }
+                    else if (!cfg.ChatboxEnabled && chatboxShowing) { osc.Chatbox(""); chatboxShowing = false; }
+
+                    Thread.Sleep(50);
+                }
+            }
+            finally
+            {
+                // Clear the chatbox on the way out. VRChat drops chatbox messages sent too quickly after the
+                // previous one, so wait until ~1.6 s after the last stats message first.
+                if (cfg.ClearChatboxOnExit && (chatboxShowing || lastChatSend != DateTime.MinValue))
+                {
+                    double wait = 1600 - (DateTime.Now - lastChatSend).TotalMilliseconds;
+                    if (wait > 0) Thread.Sleep((int)Math.Min(wait, 1600));
+                    osc.Chatbox("");
+                    Thread.Sleep(100);
+                    Log("Chatbox cleared.");
+                }
+                EtwFps.Stop();
+                vd.Shutdown();
+                vrcUsage.Dispose();
+                try { Discord.Shutdown(); } catch { }   // unmute if push-to-talk had muted you
+                try { Popups.Stop(); } catch { }
+                try { Presence.Shutdown(); } catch { }   // remove the activity from your profile
+                vr.Dispose();
+                gpu.Dispose();
+                cpuRam.Dispose();
+                osc.Dispose();
+                Log("Stopped.");
+            }
+        }
+
+        DateTime nextDash = DateTime.MinValue;
+        DateTime lastChatSend = DateTime.MinValue;
+        readonly ProcessUsage vrcUsage = new ProcessUsage();
+        readonly NowPlaying nowPlaying = new NowPlaying();
+        readonly VrcVideo vrcVideo = new VrcVideo();
+        int avgPid; double fpsSum; long fpsCount;
+        readonly Queue<KeyValuePair<DateTime, double>> fpsRecent = new Queue<KeyValuePair<DateTime, double>>();
+
+        // When a value briefly can't be read (one missed FPS sample, a song change...), keep showing the
+        // last good value for a few seconds instead of hiding its line and making the chatbox/overlay jump.
+        readonly Dictionary<string, KeyValuePair<string, DateTime>> lastGood = new Dictionary<string, KeyValuePair<string, DateTime>>();
+        void HoldMissing(Dictionary<string, string> d, double seconds)
+        {
+            DateTime now = DateTime.Now;
+            List<string> keys = new List<string>(d.Keys);
+            foreach (string k in keys)
+            {
+                string v = d[k];
+                KeyValuePair<string, DateTime> last;
+                if (v != null) lastGood[k] = new KeyValuePair<string, DateTime>(v, now);
+                else if (seconds > 0 && lastGood.TryGetValue(k, out last) && (now - last.Value).TotalSeconds <= seconds) d[k] = last.Key;
+            }
+        }
+        bool nowPlayingStarted;
+
+        // {spotifyTitle} {spotifyArtist} {spotifyTime} etc.; all null (line hidden) when nothing is playing
+        static void PutTrack(Dictionary<string, string> d, string prefix, string artistKey, Track t)
+        {
+            d[prefix + "Title"] = t == null ? null : NowPlaying.Clip(t.Title, 40);
+            d[prefix + artistKey] = t == null ? null : NowPlaying.Clip(t.Artist, 30);
+            string pos = t == null ? null : NowPlaying.Time(t.Position), dur = t == null ? null : NowPlaying.Time(t.Duration);
+            d[prefix + "Time"] = t == null ? null : (dur != null ? (pos ?? "0:00") + " / " + dur : "");
+        }
+        public volatile bool QuitRequested;   // "Close OSC Stats" clicked in the SteamVR dashboard panel
+        bool autoLaunchChecked;
+
+        static string NextDashAction(VrOverlay vr)
+        {
+            lock (vr.Dash.Actions) return vr.Dash.Actions.Count > 0 ? vr.Dash.Actions.Dequeue() : null;
+        }
+
+        DashState BuildDash(Config cfg, VrOverlay vr, ChatGuard guard, Dictionary<string, string> values)
+        {
+            DashState s = new DashState();
+            s.ChatboxOn = ChatboxOn; s.OverlayVisible = vr.Visible; s.Paused = guard.Paused;
+            s.AutoLaunch = vr.AutoLaunch; s.AutoLaunchKnown = vr.AutoLaunchKnown;
+            s.OutputMode = cfg.OutputMode; s.Attach = vr.Attach;
+            s.ChatboxPreview = ChatboxPreview ?? "";
+            s.ModuleTitles = cfg.ModuleTitles; s.ModuleEnabled = cfg.ModuleEnabled;
+            List<string> parts = new List<string>();
+            string v;
+            parts.Add("VRChat " + (VrchatStatus.StartsWith("Running") ? "running" : "not running"));
+            if (values.TryGetValue("fps", out v) && v != null) parts.Add(v + " fps");
+            if (values.TryGetValue("vdLatency", out v) && v != null)
+            {
+                string src; values.TryGetValue("vdLatencySource", out src);
+                parts.Add("VD " + v + " ms" + (src == "ping" ? " ping" : ""));
+            }
+            s.StatusLine = string.Join("   ·   ", parts.ToArray());
+            return s;
+        }
+
+        static string Clip(string s) { return s.Length > 144 ? s.Substring(0, 144) : s; } // VRChat chatbox limit
+
+        int cachedPid; DateTime pidCheck = DateTime.MinValue;
+
+        int FindPid(string name)
+        {
+            if (DateTime.Now < pidCheck) return cachedPid;
+            pidCheck = DateTime.Now.AddSeconds(3);
+            Process[] ps = Process.GetProcessesByName(name);
+            cachedPid = ps.Length > 0 ? ps[0].Id : 0;
+            foreach (Process p in ps) p.Dispose();
+            return cachedPid;
+        }
+
+        double? SampleFps(Config cfg, VrOverlay vr, out string source)
+        {
+            source = "";
+            int pid = FindPid(cfg.FpsProcess);
+            if (pid == 0)
+            {
+                VrchatStatus = "Not running";
+                EtwFps.SetTarget(0); if (EtwFps.Running) EtwFps.SampleFps();
+                return null;
+            }
+            double? vrFps = null;
+            try { vrFps = vr.SceneFps(pid); } catch { }
+            EtwFps.SetTarget(pid);
+            double desk = EtwFps.Running ? EtwFps.SampleFps() : 0;
+            if (vrFps.HasValue) { source = "VR"; VrchatStatus = "Running · VR"; return vrFps; }
+            VrchatStatus = "Running · Desktop";
+            if (EtwFps.Running) { source = "Desktop"; return desk; }
+            return null;
+        }
+
+        static string F(double? v, string fmt) { return v.HasValue ? v.Value.ToString(fmt, CultureInfo.InvariantCulture) : null; }
+
+        static void BuildValues(Dictionary<string, string> d, Config cfg, CpuRamSampler cpuRam, GpuSampler gpu, LhmSampler lhm, double? fps, string fpsSource)
+        {
+            d.Clear();
+            d["fps"] = fps.HasValue ? Math.Round(fps.Value).ToString(CultureInfo.InvariantCulture) : null;
+            d["frametime"] = fps.HasValue && fps.Value > 0 ? (1000.0 / fps.Value).ToString("0.0", CultureInfo.InvariantCulture) : null;
+            d["fpsSource"] = fps.HasValue ? fpsSource : null;
+            d["cpu"] = F(cpuRam.CpuPercent(), "0");
+
+            double used, total, pct;
+            if (cpuRam.Ram(out used, out total, out pct))
+            {
+                d["ramUsed"] = used.ToString("0.0", CultureInfo.InvariantCulture);
+                d["ramTotal"] = total.ToString("0", CultureInfo.InvariantCulture);
+                d["ramPct"] = pct.ToString("0", CultureInfo.InvariantCulture);
+                d["ramFree"] = (total - used).ToString("0.0", CultureInfo.InvariantCulture);
+            }
+            else { d["ramUsed"] = d["ramTotal"] = d["ramPct"] = d["ramFree"] = null; }
+            d["ramInstalled"] = F(cpuRam.InstalledGb(), "0");
+
+            GpuSample g = gpu.Sample();
+            d["gpu"] = F(g.Usage, "0");
+            d["gpuTemp"] = F(g.Temp, "0");
+            d["gpuPower"] = F(g.PowerW, "0");
+            d["vramUsed"] = F(g.VramUsedGb, "0.0");
+            d["vramTotal"] = F(g.VramTotalGb, "0");
+            try { d["time"] = DateTime.Now.ToString(cfg.TimeFormat, CultureInfo.CurrentCulture); } catch { d["time"] = DateTime.Now.ToString("HH:mm"); }
+
+            foreach (KeyValuePair<string, string> kv in cfg.LhmSensors)
+                d[kv.Key] = lhm == null ? null : LhmSampler.Format(lhm.Find(kv.Key, kv.Value));
+
+            d["cpuName"] = Formatter.ShortCpuName(cpuRam.CpuName);
+            d["gpuName"] = Formatter.ShortGpuName(gpu.GpuName);
+            foreach (KeyValuePair<string, string> kv in cfg.Names)
+            {
+                if (string.Equals(kv.Value, "auto", StringComparison.OrdinalIgnoreCase)) continue;
+                d[kv.Key] = kv.Value;
+            }
+        }
+    }
+}

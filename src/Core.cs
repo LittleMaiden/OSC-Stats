@@ -1,0 +1,368 @@
+// Config, OSC chatbox sender and template formatter for OSC Stats (C# 5).
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+
+namespace OscStats
+{
+    public class Config
+    {
+        public string OutputMode = "both";        // chatbox | overlay | both
+        public string OscIp = "127.0.0.1";
+        public int OscPort = 9000;
+        public double ChatboxSeconds = 2.0;
+        public string FpsProcess = "VRChat";
+        public bool HideUnavailableLines = true;
+        public double KeepMissingSeconds = 10;   // hold a value this long before hiding its line
+        public bool ClearChatboxOnExit = true;
+        public string TimeFormat = "HH:mm";
+        public int GpuIndex = 0;
+        public Dictionary<string, string> Names = new Dictionary<string, string>();
+        public bool VdEnabled = true;
+        public string DiscordMuteKey = "Ctrl+Alt+Shift+M", DiscordDeafenKey = "Ctrl+Alt+Shift+D";
+        public bool DiscordAutoPtt = true, DiscordManualPtt = false;
+        public bool DiscordPopups = true, DiscordForwardXs = false;
+        public int DiscordPopupPort = 42070;   // the Vesktop add-on's default port: works without XSOverlay
+        public string PopupAttach = "hmd";     // hmd | leftHand | rightHand
+        public bool PopupEmoteLookup = true;   // find custom emote pictures by name on 7TV
+
+        // battery overlay (Devices tab)
+        public bool BatteryOverlay = true;
+        public string BatteryAttach = "leftHand";   // a wrist watch on the left hand
+        public Placement BatteryPlacement = DefaultBatteryPlacement();
+        public static Placement DefaultBatteryPlacement() { return new Placement(0.05f, 0f, 0.10f, -24f, 81f, 180f, 0.20f); }
+        public double BatterySeconds = 5;
+        public int BatteryLowWarning = 20;   // % for a "low battery" popup; 0 = off
+        public bool BatteryShowHeadset = true;
+        public Placement PopupPlacement = DefaultPopupPlacement();
+        public static Placement DefaultPopupPlacement() { return new Placement(0f, -0.2f, -0.7f, -15f, 0f, 0f, 0.42f); }
+        public bool RpcEnabled = false;
+        public string RpcAppId = "", RpcDetails = "{worldName}", RpcState = "{instanceType} · {players}/{playersMax} · {fps} fps";
+        public bool ChatPauseEnabled = true;
+        public int ChatOpenKey = (int)System.Windows.Forms.Keys.Y;
+        public double ChatHoldSeconds = 15, ChatMaxSeconds = 120;
+        public bool LhmEnabled = true;
+        public string LhmUrl = "http://127.0.0.1:8085/data.json";
+        public Dictionary<string, string> LhmSensors = new Dictionary<string, string>();
+        public List<string> ChatboxTemplate = new List<string>();
+        public List<string> OverlayTemplate = new List<string>();
+        public List<string> ModuleTitles = new List<string>();   // for the SteamVR dashboard panel
+        public List<string> ModuleIds = new List<string>();
+        public List<bool> ModuleEnabled = new List<bool>();
+
+        // overlay
+        public bool OverlayStartVisible = true;
+        public double OverlaySeconds = 1.0;
+        public string OverlayAttach = "hmd";       // hmd | leftHand | rightHand
+        public Dictionary<string, Placement> Placements = new Dictionary<string, Placement>();
+        public float OverlayOpacity = 1f;
+        public string FontName = "Segoe UI";
+        public float FontSize = 30f;
+        public bool FontBold = true;
+        public string TextColor = "#FFFFFF";
+        public string BackgroundColor = "#B4101018";
+        public int PixelWidth = 640;
+        public bool OverlayFitToText = true;
+        public bool OverlayHideBack = true;   // invisible when seen from behind
+        public int OverlayPadding = -1;   // -1 = automatic (60% of the font size)
+        public bool SteamVRAutoLaunch = false;
+        public int AutoLaunchSynced = -1; // last "start with SteamVR" value seen in SteamVR: -1 never, 0 off, 1 on
+
+        public bool ChatboxEnabled { get { return OutputMode == "chatbox" || OutputMode == "both"; } }
+        public bool OverlayEnabled { get { return OutputMode == "overlay" || OutputMode == "both"; } }
+
+        public class Placement
+        {
+            public float X, Y, Z, Pitch, Yaw, Roll, Width;
+            public Placement(float x, float y, float z, float pitch, float yaw, float roll, float width)
+            { X = x; Y = y; Z = z; Pitch = pitch; Yaw = yaw; Roll = roll; Width = width; }
+        }
+
+        public static Config Defaults() { return FromJson(ConfigStore.DefaultJson); }
+
+        public static Config Load(string path)
+        {
+            return FromJson(File.ReadAllText(path, Encoding.UTF8));
+        }
+
+        public static Config FromJson(string json)
+        {
+            Config c = new Config();
+            c.Placements["hmd"] = new Placement(-0.17f, -0.13f, -0.55f, 0, 15, 0, 0.17f);
+            c.Placements["leftHand"] = new Placement(0.04f, -0.02f, 0.07f, 0, 75, -45, 0.20f);
+            c.Placements["rightHand"] = new Placement(-0.04f, -0.02f, 0.07f, 0, -75, 45, 0.20f);
+
+            Dictionary<string, object> d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+
+            c.OutputMode = Str(d, "outputMode", c.OutputMode).ToLowerInvariant();
+            c.OscIp = Str(d, "oscIp", c.OscIp);
+            c.OscPort = (int)Num(d, "oscPort", c.OscPort);
+            c.ChatboxSeconds = Math.Max(1.5, Num(d, "chatboxUpdateSeconds", c.ChatboxSeconds));
+            c.FpsProcess = Str(d, "fpsProcess", c.FpsProcess);
+            c.HideUnavailableLines = Bool(d, "hideUnavailableLines", c.HideUnavailableLines);
+            c.KeepMissingSeconds = Math.Max(0, Num(d, "keepMissingSeconds", c.KeepMissingSeconds));
+            c.ClearChatboxOnExit = Bool(d, "clearChatboxOnExit", c.ClearChatboxOnExit);
+            c.TimeFormat = Str(d, "timeFormat", c.TimeFormat);
+            c.GpuIndex = (int)Num(d, "gpuIndex", c.GpuIndex);
+
+            object o;
+            if (d.TryGetValue("names", out o) && o is Dictionary<string, object>)
+                foreach (KeyValuePair<string, object> kv in (Dictionary<string, object>)o)
+                    c.Names[kv.Key] = kv.Value == null ? "" : Convert.ToString(kv.Value, CultureInfo.InvariantCulture);
+
+            if (d.TryGetValue("virtualDesktop", out o) && o is Dictionary<string, object>)
+                c.VdEnabled = Bool((Dictionary<string, object>)o, "enabled", c.VdEnabled);
+
+            if (d.TryGetValue("discord", out o) && o is Dictionary<string, object>)
+            {
+                Dictionary<string, object> dc = (Dictionary<string, object>)o;
+                c.DiscordMuteKey = Str(dc, "muteKey", c.DiscordMuteKey);
+                c.DiscordDeafenKey = Str(dc, "deafenKey", c.DiscordDeafenKey);
+                c.DiscordAutoPtt = Bool(dc, "autoPushToTalk", c.DiscordAutoPtt);
+                c.DiscordManualPtt = Bool(dc, "pushToTalk", c.DiscordManualPtt);
+                c.DiscordPopups = Bool(dc, "popups", c.DiscordPopups);
+                c.DiscordForwardXs = Bool(dc, "forwardToXsOverlay", c.DiscordForwardXs);
+                c.DiscordPopupPort = (int)Num(dc, "popupPort", c.DiscordPopupPort);
+                c.PopupEmoteLookup = Bool(dc, "customEmotes7tv", c.PopupEmoteLookup);
+                object po;
+                if (dc.TryGetValue("popupPlacement", out po) && po is Dictionary<string, object>)
+                {
+                    Dictionary<string, object> pp = (Dictionary<string, object>)po;
+                    Placement def = c.PopupPlacement;
+                    float[] pos = Vec(pp, "position", new float[] { def.X, def.Y, def.Z });
+                    float[] rot = Vec(pp, "rotation", new float[] { def.Pitch, def.Yaw, def.Roll });
+                    c.PopupPlacement = new Placement(pos[0], pos[1], pos[2], rot[0], rot[1], rot[2], (float)Num(pp, "widthMeters", def.Width));
+                    c.PopupAttach = Str(pp, "attachTo", c.PopupAttach);
+                }
+                c.RpcEnabled = Bool(dc, "richPresence", c.RpcEnabled);
+                c.RpcAppId = Str(dc, "applicationId", c.RpcAppId).Trim();
+                c.RpcDetails = Str(dc, "presenceLine1", c.RpcDetails);
+                c.RpcState = Str(dc, "presenceLine2", c.RpcState);
+            }
+
+            if (d.TryGetValue("battery", out o) && o is Dictionary<string, object>)
+            {
+                Dictionary<string, object> bt = (Dictionary<string, object>)o;
+                c.BatteryOverlay = Bool(bt, "overlay", c.BatteryOverlay);
+                c.BatteryAttach = Str(bt, "attachTo", c.BatteryAttach);
+                if (c.BatteryAttach != "leftHand" && c.BatteryAttach != "rightHand") c.BatteryAttach = "leftHand";   // hands only
+                c.BatterySeconds = Math.Max(1, Num(bt, "updateSeconds", c.BatterySeconds));
+                c.BatteryLowWarning = Math.Max(5, Math.Min(25, (int)Num(bt, "lowWarningPercent", c.BatteryLowWarning)));
+                if (!Bool(bt, "lowWarning", true)) c.BatteryLowWarning = 0;   // 0 = off
+                c.BatteryShowHeadset = Bool(bt, "showHeadset", c.BatteryShowHeadset);
+                Placement def = c.BatteryPlacement;
+                float[] pos = Vec(bt, "position", new float[] { def.X, def.Y, def.Z });
+                float[] rot = Vec(bt, "rotation", new float[] { def.Pitch, def.Yaw, def.Roll });
+                c.BatteryPlacement = new Placement(pos[0], pos[1], pos[2], rot[0], rot[1], rot[2], (float)Num(bt, "widthMeters", def.Width));
+            }
+
+            if (d.TryGetValue("chatPause", out o) && o is Dictionary<string, object>)
+            {
+                Dictionary<string, object> cp = (Dictionary<string, object>)o;
+                c.ChatPauseEnabled = Bool(cp, "enabled", c.ChatPauseEnabled);
+                c.ChatHoldSeconds = Math.Max(0, Num(cp, "keepMessageSeconds", c.ChatHoldSeconds));
+                c.ChatMaxSeconds = Math.Max(5, Num(cp, "maxPauseSeconds", c.ChatMaxSeconds));
+                string key = Str(cp, "openKey", "Y").Trim();
+                try
+                {
+                    System.Windows.Forms.Keys k = (System.Windows.Forms.Keys)Enum.Parse(typeof(System.Windows.Forms.Keys), key, true);
+                    if (key.Length == 1 && char.IsDigit(key[0])) k = (System.Windows.Forms.Keys)('0' + (key[0] - '0'));
+                    c.ChatOpenKey = (int)k;
+                }
+                catch { }
+            }
+
+            if (d.TryGetValue("libreHardwareMonitor", out o) && o is Dictionary<string, object>)
+            {
+                Dictionary<string, object> l = (Dictionary<string, object>)o;
+                c.LhmEnabled = Bool(l, "enabled", c.LhmEnabled);
+                c.LhmUrl = Str(l, "url", c.LhmUrl);
+                object so;
+                if (l.TryGetValue("sensors", out so) && so is Dictionary<string, object>)
+                    foreach (KeyValuePair<string, object> kv in (Dictionary<string, object>)so)
+                        c.LhmSensors[kv.Key] = Convert.ToString(kv.Value, CultureInfo.InvariantCulture);
+            }
+            else { c.LhmSensors["cpuTemp"] = "auto"; c.LhmSensors["cpuPower"] = "auto"; }
+
+            c.ChatboxTemplate = Lines(d, "chatboxTemplate");
+            c.OverlayTemplate = Lines(d, "overlayTemplate");
+            if (c.OverlayTemplate.Count == 0) c.OverlayTemplate = new List<string>(c.ChatboxTemplate);
+
+            // "modules" (what the window edits) win over the plain templates
+            if (d.TryGetValue("modules", out o) && o is IEnumerable && !(o is string))
+            {
+                c.ChatboxTemplate = new List<string>();
+                c.OverlayTemplate = new List<string>();
+                foreach (object mo in (IEnumerable)o)
+                {
+                    Dictionary<string, object> m = mo as Dictionary<string, object>;
+                    if (m == null) continue;
+                    string mid = Str(m, "id", "custom");
+                    ModuleInfo info = ConfigStore.InfoFor(mid);
+                    bool builtIn = Array.Exists(ConfigStore.Known, delegate (ModuleInfo k) { return k.Id == mid; });
+                    c.ModuleTitles.Add(builtIn ? info.Title : Str(m, "title", "Custom line"));
+                    c.ModuleIds.Add(mid);
+                    c.ModuleEnabled.Add(Bool(m, "enabled", true));
+                    if (!Bool(m, "enabled", true)) continue;
+                    string fmt = Str(m, "format", "");
+                    string ofmt = Str(m, "overlayFormat", "");
+                    if (string.IsNullOrEmpty(ofmt)) ofmt = fmt;
+                    if (Bool(m, "chatbox", true) && fmt.Length > 0) c.ChatboxTemplate.Add(fmt);
+                    if (Bool(m, "overlay", true) && ofmt.Length > 0) c.OverlayTemplate.Add(ofmt);
+                }
+            }
+
+            if (d.TryGetValue("overlay", out o) && o is Dictionary<string, object>)
+            {
+                Dictionary<string, object> ov = (Dictionary<string, object>)o;
+                c.OverlayStartVisible = Bool(ov, "startVisible", c.OverlayStartVisible);
+                c.OverlaySeconds = Math.Max(0.25, Num(ov, "updateSeconds", c.OverlaySeconds));
+                c.OverlayAttach = Str(ov, "attachTo", c.OverlayAttach);
+                c.OverlayOpacity = (float)Num(ov, "opacity", c.OverlayOpacity);
+                c.FontName = Str(ov, "fontName", c.FontName);
+                c.FontSize = (float)Num(ov, "fontSize", c.FontSize);
+                c.FontBold = Bool(ov, "fontBold", c.FontBold);
+                c.TextColor = Str(ov, "textColor", c.TextColor);
+                c.BackgroundColor = Str(ov, "backgroundColor", c.BackgroundColor);
+                c.PixelWidth = Math.Max(128, (int)Num(ov, "pixelWidth", c.PixelWidth));
+                c.OverlayFitToText = Bool(ov, "fitToText", c.OverlayFitToText);
+                c.OverlayHideBack = Bool(ov, "hideBack", c.OverlayHideBack);
+                c.OverlayPadding = (int)Num(ov, "padding", c.OverlayPadding);
+                c.SteamVRAutoLaunch = Bool(ov, "autoLaunchWithSteamVR", c.SteamVRAutoLaunch);
+                object syn;
+                if (ov.TryGetValue("autoLaunchSynced", out syn) && syn is bool) c.AutoLaunchSynced = (bool)syn ? 1 : 0;
+                foreach (string key in new string[] { "hmd", "leftHand", "rightHand" })
+                {
+                    if (!ov.TryGetValue(key, out o) || !(o is Dictionary<string, object>)) continue;
+                    Dictionary<string, object> p = (Dictionary<string, object>)o;
+                    Placement def = c.Placements[key];
+                    float[] pos = Vec(p, "position", new float[] { def.X, def.Y, def.Z });
+                    float[] rot = Vec(p, "rotation", new float[] { def.Pitch, def.Yaw, def.Roll });
+                    c.Placements[key] = new Placement(pos[0], pos[1], pos[2], rot[0], rot[1], rot[2],
+                                                      (float)Num(p, "widthMeters", def.Width));
+                }
+            }
+            return c;
+        }
+
+        static string Str(Dictionary<string, object> d, string k, string def)
+        { object o; return d.TryGetValue(k, out o) && o != null ? Convert.ToString(o, CultureInfo.InvariantCulture) : def; }
+        static double Num(Dictionary<string, object> d, string k, double def)
+        { object o; return d.TryGetValue(k, out o) && o != null ? Convert.ToDouble(o, CultureInfo.InvariantCulture) : def; }
+        static bool Bool(Dictionary<string, object> d, string k, bool def)
+        { object o; return d.TryGetValue(k, out o) && o is bool ? (bool)o : def; }
+        static List<string> Lines(Dictionary<string, object> d, string k)
+        {
+            List<string> r = new List<string>();
+            object o;
+            if (!d.TryGetValue(k, out o) || o == null) return r;
+            if (o is string) r.AddRange(((string)o).Split('\n'));
+            else if (o is IEnumerable) foreach (object x in (IEnumerable)o) r.Add(Convert.ToString(x, CultureInfo.InvariantCulture));
+            return r;
+        }
+        static float[] Vec(Dictionary<string, object> d, string k, float[] def)
+        {
+            object o;
+            if (!d.TryGetValue(k, out o) || !(o is IEnumerable) || o is string) return def;
+            List<float> r = new List<float>();
+            foreach (object x in (IEnumerable)o) r.Add((float)Convert.ToDouble(x, CultureInfo.InvariantCulture));
+            return r.Count == 3 ? r.ToArray() : def;
+        }
+    }
+
+    // ---------------------------------------------------------------- OSC
+    public class OscSender : IDisposable
+    {
+        UdpClient udp = new UdpClient();
+        string ip; int port;
+        public OscSender(string ip, int port) { this.ip = ip; this.port = port; }
+
+        static void WriteStr(MemoryStream ms, byte[] b)
+        {
+            ms.Write(b, 0, b.Length);
+            int pad = 4 - (b.Length % 4); // always at least one NUL terminator
+            for (int i = 0; i < pad; i++) ms.WriteByte(0);
+        }
+
+        // /chatbox/input <text> <sendImmediately=True> <notify=False>
+        public void Chatbox(string text)
+        {
+            MemoryStream ms = new MemoryStream();
+            WriteStr(ms, Encoding.ASCII.GetBytes("/chatbox/input"));
+            WriteStr(ms, Encoding.ASCII.GetBytes(",sTF"));
+            WriteStr(ms, Encoding.UTF8.GetBytes(text));
+            byte[] pkt = ms.ToArray();
+            try { udp.Send(pkt, pkt.Length, ip, port); } catch { }
+        }
+
+        public void Dispose() { udp.Close(); }
+    }
+
+    // ---------------------------------------------------------------- Template
+    public static class Formatter
+    {
+        static readonly Regex Placeholder = new Regex(@"\{(\w+)\}");
+
+        // values: placeholder -> string, or null when the value is unavailable
+        public static string Render(List<string> template, Dictionary<string, string> values, bool hideUnavailable)
+        {
+            List<string> outLines = new List<string>();
+            foreach (string line in template)
+            {
+                bool missing = false;
+                string r = Placeholder.Replace(line, delegate (Match m)
+                {
+                    string v;
+                    if (values.TryGetValue(m.Groups[1].Value, out v))
+                    {
+                        if (v == null)
+                        {
+                            string k = m.Groups[1].Value;
+                            // lines for things that aren't running (VRChat, SteamVR, Virtual Desktop) vanish
+                            if (k == "fps" || k == "frametime" || k == "fpsSource" || k == "fpsAvg" || k == "fpsAvg1m" || k == "vrFps" || k == "hmdHz" || k == "reproj" ||
+                                k == "vdPing" || k == "vdCodec" || k == "vdHeadset" || k == "vdLatency" || k == "vdLatencySource" ||
+                                k == "vrcCpu" || k == "vrcGpu" || k == "vrcRam" || k == "vrcVram" || k == "vrcUptime" || k == "vrcUptimeFull" ||
+                                k.StartsWith("spotify") || k.StartsWith("yt") || k.StartsWith("sc") || k.StartsWith("video") || k.StartsWith("music") ||
+                                k == "worldName" || k.StartsWith("instance") || k.StartsWith("players")) missing = true;
+                            return "--";
+                        }
+                        return v;
+                    }
+                    return m.Value; // unknown placeholder: leave as typed
+                });
+                if (missing && hideUnavailable) continue;
+                outLines.Add(r);
+            }
+            return string.Join("\n", outLines.ToArray());
+        }
+
+        public static string ShortCpuName(string n)
+        {
+            n = Regex.Replace(n, @"\((R|TM|tm|r)\)", "");
+            n = Regex.Replace(n, @"\s+\d+-Cores?\b( Processor)?", "", RegexOptions.IgnoreCase);
+            n = Regex.Replace(n, @"\s+(CPU|Processor)\b.*$", "");
+            n = Regex.Replace(n, @"\s+(with|w/)\s+Radeon.*$", "", RegexOptions.IgnoreCase); // "... w/ Radeon Graphics" laptop chips
+            n = n.Replace("AMD ", "").Replace("Intel ", "");
+            // AMD: Ryzen 9 9950X3D -> R9 9950X3D, Ryzen Threadripper 7980X -> TR 7980X
+            n = Regex.Replace(n, @"\bRyzen\s+Threadripper\s+(PRO\s+)?", "TR ", RegexOptions.IgnoreCase);
+            n = Regex.Replace(n, @"\bRyzen\s+(AI\s+)?(\d)\b", "R$2", RegexOptions.IgnoreCase);
+            // Intel: Core i7-13700K -> i7-13700K, Core Ultra 9 285K -> U9 285K, Core 5 120U -> C5 120U
+            n = Regex.Replace(n, @"\bCore\s+Ultra\s+(\d)\b", "U$1", RegexOptions.IgnoreCase);
+            n = Regex.Replace(n, @"\bCore\s+(i\d)\b", "$1", RegexOptions.IgnoreCase);
+            n = Regex.Replace(n, @"\bCore\s+(\d)\b", "C$1", RegexOptions.IgnoreCase);
+            return Regex.Replace(n, @"\s+", " ").Trim();
+        }
+
+        public static string ShortGpuName(string n)
+        {
+            n = n.Replace("NVIDIA ", "").Replace("GeForce ", "").Replace("AMD ", "").Replace("Intel(R) ", "").Replace("(TM)", "");
+            return Regex.Replace(n, @"\s+", " ").Trim();
+        }
+    }
+}
