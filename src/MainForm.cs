@@ -1613,10 +1613,10 @@ namespace OscStats
             page.Controls.Add(g.Finish());
 
             SettingsSection h = new SettingsSection("Height",
-                "Raise or lower yourself in the game world, in meters (e.g. to be taller or shorter, or to reach the floor). Gravity treats this height as your floor.");
-            spaceHeight = new ValueSlider(-2, 2, 0.01, 2, store.GetNum("playspace.height", 0));
+                "Raise yourself in the game world, in meters (e.g. to be taller). It can't go below your real height. Gravity treats this height as your floor.");
+            spaceHeight = new ValueSlider(0, 2, 0.01, 2, Math.Max(0, store.GetNum("playspace.height", 0)));
             spaceHeight.ValueChanged += delegate { store.Set("playspace.height", Math.Round(spaceHeight.Value, 2)); ScheduleSave(); };
-            h.Row("Height adjustment", "meters: + raises you, − lowers you; double-click for 0", spaceHeight);
+            h.Row("Height adjustment", "meters you're raised (0 = your real height); double-click for 0", spaceHeight);
             page.Controls.Add(h.Finish());
 
             SettingsSection f = new SettingsSection("Space fix", null);
@@ -1941,7 +1941,7 @@ namespace OscStats
             if (a.StartsWith("space:height:"))
             {
                 double step; if (!double.TryParse(a.Substring(13), NumberStyles.Float, CultureInfo.InvariantCulture, out step)) return;
-                double v = Math.Max(-2, Math.Min(2, Math.Round(store.GetNum("playspace.height", 0) + step, 2)));
+                double v = Math.Max(0, Math.Min(2, Math.Round(store.GetNum("playspace.height", 0) + step, 2)));
                 store.Set("playspace.height", v); if (spaceHeight != null) spaceHeight.SetSilently(v);
                 ScheduleSave(); return;
             }

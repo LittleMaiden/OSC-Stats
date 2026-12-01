@@ -99,7 +99,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **Space drag**: hold the button you bind in SteamVR ("Playspace: drag the space (hold, left / right hand)", for example the grip) and pull the world, to move up, down or anywhere without walking. **Drag sensitivity** slider (0.1× to 12×): 1 = the world moves exactly with your hand. Your real boundary stays where it really is.
   - **Reset space**: back to your real space. Also a SteamVR keybind, "Playspace: reset the space".
   - **Gravity** (on/off + **strength** slider, m/s², Earth = 9.8): after you drag yourself up, you fall back to the floor, never below it.
-  - **Height adjustment** (−2 to +2 m): raise or lower yourself; gravity treats it as your floor.
+  - **Height adjustment** (0 to 2 m): raise yourself; it can't go below your real height, and gravity treats it as your floor.
   - **Fix floor**: put a controller on the floor and click; after 3 s the floor height is corrected. This is permanent.
   - **Hide the boundary**: turns SteamVR's boundary walls off. Turning it back off restores your previous setting.
   - **Mark the center of the playspace**: a ring on the floor at the real middle of your room, even after you've dragged.

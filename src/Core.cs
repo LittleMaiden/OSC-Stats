@@ -65,7 +65,7 @@ namespace OscStats
         // Playspace tab
         public bool DragEnabled = true, GravityOn = true, HideBoundary = false, MarkCenter = false;
         public double DragSensitivity = 1.0, Gravity = 9.8, BoundaryFadeBefore = 0.7;
-        public double SpaceHeight = 0;   // metres you're raised (+) or lowered (−)
+        public double SpaceHeight = 0;   // metres you're raised (never negative)
         public double SpeechHoldSeconds = 8;
         public string TransProvider = "mymemory", TransKey = "", TransServer = "", TransFrom = "auto", TransTo = "en";
         public int StatusSeconds = 10;
@@ -225,7 +225,7 @@ namespace OscStats
                 c.Gravity = Math.Max(0.5, Math.Min(30, Num(ps, "gravityStrength", c.Gravity)));
                 c.HideBoundary = Bool(ps, "hideBoundary", c.HideBoundary);
                 c.MarkCenter = Bool(ps, "markCenter", c.MarkCenter);
-                c.SpaceHeight = Math.Max(-2, Math.Min(2, Num(ps, "height", c.SpaceHeight)));
+                c.SpaceHeight = Math.Max(0, Math.Min(2, Num(ps, "height", c.SpaceHeight)));
                 c.BoundaryFadeBefore = Num(ps, "boundaryFadeBefore", c.BoundaryFadeBefore);
             }
 
