@@ -69,11 +69,14 @@ namespace OscStats
             w = h = 0;
             if (WindowCapture.Supported)
             {
+                // one quick capture per reading, released right away: a capture left running keeps Windows treating
+                // VD's window as in use, which stopped VD's X (close to tray) from sticking
                 try
                 {
-                    if (capture != null && (capture.Hwnd != hwnd || capture.Closed)) DropCapture();
-                    if (capture == null) capture = new WindowCapture(hwnd);
+                    DropCapture();
+                    capture = new WindowCapture(hwnd);
                     byte[] px = capture.Grab(1500, out w, out h);
+                    DropCapture();
                     if (px != null && w > 100 && h > 100) return px;
                 }
                 catch (Exception e) { DropCapture(); Engine.Log("Window capture failed, using screen grab: " + e.Message); }
