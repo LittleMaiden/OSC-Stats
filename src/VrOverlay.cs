@@ -79,6 +79,9 @@ namespace OscStats
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/DiscordPushToTalk", ref actDiscordPtt);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/DiscordPresence", ref actDiscordPresence);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/ToggleBattery", ref actToggleBattery);
+            OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceDragLeft", ref actDragLeft);
+            OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceDragRight", ref actDragRight);
+            OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceReset", ref actSpaceReset);
 
             EVROverlayError oerr = OpenVR.Overlay.CreateOverlay(AppKey + ".stats", "OSC Stats", ref handle);
             if (oerr != EVROverlayError.None)
@@ -218,7 +221,14 @@ namespace OscStats
             DiscordPttDown = IsDown(actDiscordPtt);
             if (Pressed(actDiscordPresence)) DiscordPresencePressed = true;
             if (Pressed(actToggleBattery)) ToggleBatteryPressed = true;
+            // playspace: held while dragging
+            DragLeftHeld = IsDown(actDragLeft);
+            DragRightHeld = IsDown(actDragRight);
+            if (Pressed(actSpaceReset)) ResetSpacePressed = true;
         }
+
+        ulong actDragLeft, actDragRight, actSpaceReset;
+        public volatile bool DragLeftHeld, DragRightHeld, ResetSpacePressed;
 
         // ---- battery overlay (SteamVR devices' battery %)
         ulong batteryHandle, actToggleBattery;

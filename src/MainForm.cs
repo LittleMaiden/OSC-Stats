@@ -271,8 +271,8 @@ namespace OscStats
         void ShowKeybinds()
         {
             ShowFromTray();
-            SelectTab(6);
-            if (keybindsSection != null) pages[6].ScrollControlIntoView(keybindsSection);
+            SelectTab(7);
+            if (keybindsSection != null) pages[7].ScrollControlIntoView(keybindsSection);
         }
         int autoLaunchGrace = 4;
         Label chatPreview, chatCount, overlayPreview, adminLabel;
@@ -290,7 +290,7 @@ namespace OscStats
             BackColor = Theme.Bg; ForeColor = Theme.Text; Font = Theme.Body;
             Icon = Ui.MakeIcon(64);
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(Theme.S(1140), Theme.S(760));
+            ClientSize = new Size(Theme.S(1260), Theme.S(760));
             MinimumSize = new Size(Theme.S(900), Theme.S(560));
             DoubleBuffered = true;
 
@@ -304,7 +304,7 @@ namespace OscStats
             Controls.Add(BuildSidebar());
             Controls.Add(BuildHeader());
 
-            pages = new FlowLayoutPanel[] { NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage() };
+            pages = new FlowLayoutPanel[] { NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage() };
             foreach (FlowLayoutPanel p in pages) content.Controls.Add(p);
             statsPage = pages[0];
             loading = true;
@@ -312,9 +312,10 @@ namespace OscStats
             BuildOverlayPage(pages[1]);
             BuildDevicesPage(pages[2]);
             BuildTrackingPage(pages[3]);
-            BuildChatPage(pages[4]);
-            BuildDiscordPage(pages[5]);
-            BuildOptionsPage(pages[6]);
+            BuildPlayspacePage(pages[4]);
+            BuildChatPage(pages[5]);
+            BuildDiscordPage(pages[6]);
+            BuildOptionsPage(pages[7]);
             loading = false;
             SelectTab(0);
 
@@ -368,7 +369,7 @@ namespace OscStats
             brand.Location = new Point(Theme.S(17), Theme.S(26));
             h.Controls.Add(small); h.Controls.Add(brand);
 
-            string[] names = { "Stats", "Overlay", "Devices", "Tracking", "Chat", "Discord", "Options" };
+            string[] names = { "Stats", "Overlay", "Devices", "Tracking", "Playspace", "Chat", "Discord", "Options" };
             tabs = new TabButton[names.Length];
             int x = Theme.S(170);
             for (int i = 0; i < names.Length; i++)
@@ -1581,6 +1582,63 @@ namespace OscStats
 
         bool mirroringBattery;
 
+        // ------------------------------------------------------------ Playspace page
+        Label spaceStatus, floorStatus;
+        ValueSlider dragSens, gravSlider, spaceHeight;
+
+        void BuildPlayspacePage(FlowLayoutPanel page)
+        {
+            SettingsSection d = new SettingsSection("Space drag",
+                "Hold a button and pull the world around you: move up, down or anywhere in the room without walking. Your real boundary stays where it really is. Bind the buttons in SteamVR: “Playspace: drag the space (hold, left / right hand)”.");
+            spaceStatus = Ui.Label("", Theme.Body, Theme.Accent);
+            d.Wide(spaceStatus);
+            BoolSetting(d, "Space drag", "Turns the drag buttons on", "playspace.drag", true);
+            dragSens = new ValueSlider(0.1, 3, 0.05, 2, store.GetNum("playspace.dragSensitivity", 1.0));
+            dragSens.ValueChanged += delegate { store.Set("playspace.dragSensitivity", Math.Round(dragSens.Value, 2)); ScheduleSave(); };
+            d.Row("Drag sensitivity", "1 = the world moves exactly with your hand; 2 = twice as far", dragSens);
+            FlatButton reset = new FlatButton("Reset space", true);
+            reset.Click += delegate { engine.Space.RequestReset(); };
+            d.Row("Reset", "Back to your real space (also a SteamVR keybind: “Playspace: reset the space”)", reset);
+            FlatButton binds = new FlatButton("SteamVR keybinds", false);
+            binds.Click += delegate { OpenSteamVrBindings(); };
+            d.Row("Keybinds", "Bind the drag buttons (e.g. the grip on each hand)", binds);
+            page.Controls.Add(d.Finish());
+
+            SettingsSection g = new SettingsSection("Gravity",
+                "After you drag yourself up, gravity pulls you back down to the floor (you never fall below it).");
+            BoolSetting(g, "Gravity", null, "playspace.gravity", true);
+            gravSlider = new ValueSlider(0.5, 30, 0.1, 1, store.GetNum("playspace.gravityStrength", 9.8));
+            gravSlider.ValueChanged += delegate { store.Set("playspace.gravityStrength", Math.Round(gravSlider.Value, 1)); ScheduleSave(); };
+            g.Row("Gravity strength", "m/s² (Earth = 9.8; lower = floatier)", gravSlider);
+            page.Controls.Add(g.Finish());
+
+            SettingsSection h = new SettingsSection("Height",
+                "Raise or lower yourself in the game world, in meters (e.g. to be taller or shorter, or to reach the floor). Gravity treats this height as your floor.");
+            spaceHeight = new ValueSlider(-2, 2, 0.01, 2, store.GetNum("playspace.height", 0));
+            spaceHeight.ValueChanged += delegate { store.Set("playspace.height", Math.Round(spaceHeight.Value, 2)); ScheduleSave(); };
+            h.Row("Height adjustment", "meters: + raises you, − lowers you; double-click for 0", spaceHeight);
+            page.Controls.Add(h.Finish());
+
+            SettingsSection f = new SettingsSection("Space fix", null);
+            FlatButton fix = new FlatButton("Fix floor", false);
+            fix.Click += delegate { engine.Space.RequestFixFloor(); };
+            f.Row("Fix floor", "Put a controller on the floor, click, and keep it there for 3 s: the floor height is corrected", fix);
+            floorStatus = Ui.Label("", Theme.Small, Theme.Muted);
+            f.Wide(floorStatus);
+            BoolSetting(f, "Hide the boundary", "Turns SteamVR's boundary (chaperone) walls off; turning this off brings them back", "playspace.hideBoundary", false);
+            BoolSetting(f, "Mark the center of the playspace", "A ring on the floor at the real middle of your room", "playspace.markCenter", false);
+            page.Controls.Add(f.Finish());
+        }
+
+        void RefreshPlayspace()
+        {
+            if (spaceStatus == null) return;
+            string s = !engine.VrConnected ? "SteamVR isn't running" : engine.Space.Status;
+            if (spaceStatus.Text != s) { spaceStatus.Text = s; spaceStatus.Size = spaceStatus.PreferredSize; }
+            string fs = engine.Space.FixFloorStatus;
+            if (floorStatus.Text != fs) { floorStatus.Text = fs; floorStatus.Size = floorStatus.PreferredSize; }
+        }
+
         // ------------------------------------------------------------ Chat page: speech to text, translator, status messages
         Label speechStatus, speechNow, transStatus, statusNow;
         TextBox transcriptBox;
@@ -1869,7 +1927,9 @@ namespace OscStats
                 new[] { "dc:popups", "discord.popups", "1" }, new[] { "dc:emotes", "discord.customEmotes7tv", "1" },
                 new[] { "opt:updates", "ui.checkUpdates", "1" },
                 new[] { "chat:listen", "chat.listen", "0" }, new[] { "chat:tochat", "chat.toChatbox", "1" },
-                new[] { "chat:translate", "chat.translate", "0" }, new[] { "chat:status", "chat.status.enabled", "1" } };
+                new[] { "chat:translate", "chat.translate", "0" }, new[] { "chat:status", "chat.status.enabled", "1" },
+                new[] { "space:drag", "playspace.drag", "1" }, new[] { "space:gravity", "playspace.gravity", "1" },
+                new[] { "space:hideboundary", "playspace.hideBoundary", "0" }, new[] { "space:center", "playspace.markCenter", "0" } };
             foreach (string[] f in flips)
                 if (a == f[0])
                 {
@@ -1878,6 +1938,24 @@ namespace OscStats
                     return;
                 }
             if (a == "dc:rpc") { TogglePresence(); return; }
+            if (a.StartsWith("space:height:"))
+            {
+                double step; if (!double.TryParse(a.Substring(13), NumberStyles.Float, CultureInfo.InvariantCulture, out step)) return;
+                double v = Math.Max(-2, Math.Min(2, Math.Round(store.GetNum("playspace.height", 0) + step, 2)));
+                store.Set("playspace.height", v); if (spaceHeight != null) spaceHeight.SetSilently(v);
+                ScheduleSave(); return;
+            }
+            if (a.StartsWith("space:sens:") || a.StartsWith("space:grav:"))
+            {
+                bool sens = a.StartsWith("space:sens:");
+                double step; if (!double.TryParse(a.Substring(11), NumberStyles.Float, CultureInfo.InvariantCulture, out step)) return;
+                string path = sens ? "playspace.dragSensitivity" : "playspace.gravityStrength";
+                double v = Math.Round(store.GetNum(path, sens ? 1.0 : 9.8) + step, sens ? 2 : 1);
+                v = sens ? Math.Max(0.1, Math.Min(3, v)) : Math.Max(0.5, Math.Min(30, v));
+                store.Set(path, v);
+                ValueSlider vs = sens ? dragSens : gravSlider; if (vs != null) vs.SetSilently(v);
+                ScheduleSave(); return;
+            }
             if (a == "chat:mic:next")
             {
                 if (chatMicCombo == null) return;
@@ -2054,6 +2132,7 @@ namespace OscStats
             RefreshDevices();
             RefreshTracking();
             RefreshChat();
+            RefreshPlayspace();
             // settings changed from the SteamVR dashboard panel
             string req;
             bool rebuild = false;
@@ -2062,6 +2141,10 @@ namespace OscStats
                 if (req == "presence") TogglePresence();
                 else if (req.StartsWith("calibration:")) SaveCalibration(req.Substring(12));
                 else if (req.StartsWith("dash:")) DashTracking(req.Substring(5));
+                else if (req.StartsWith("boundaryFadeBefore:"))
+                {
+                    double v; if (double.TryParse(req.Substring(19), NumberStyles.Float, CultureInfo.InvariantCulture, out v)) { store.Set("playspace.boundaryFadeBefore", v); ScheduleSave(); }
+                }
                 else if (req.StartsWith("mode:")) { store.Set("outputMode", req.Substring(5)); SyncModePills(); ScheduleSave(); }
                 else if (req.StartsWith("custom:"))
                 {

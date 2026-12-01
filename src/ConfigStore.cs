@@ -103,6 +103,7 @@ namespace OscStats
     ""richPresence"": false, ""applicationId"": """", ""presenceLine1"": ""{worldName}"", ""presenceLine2"": ""{instanceType} · {players}/{playersMax} · {fps} fps"" },
   ""battery"": { ""overlay"": true, ""attachTo"": ""leftHand"", ""position"": [-0.03, 0.0, 0.08], ""rotation"": [0, -90, 180], ""widthMeters"": 0.2,
     ""updateSeconds"": 5, ""lowWarning"": true, ""lowWarningPercent"": 20, ""showHeadset"": true, ""hideBack"": true },
+  ""playspace"": { ""drag"": true, ""dragSensitivity"": 1.0, ""gravity"": true, ""gravityStrength"": 9.8, ""hideBoundary"": false, ""markCenter"": false, ""height"": 0.0 },
   ""chat"": { ""listen"": false, ""engine"": ""auto"", ""language"": ""en-US"", ""microphone"": """", ""toChatbox"": true, ""holdSeconds"": 8, ""output"": ""both"",
     ""translate"": false, ""provider"": ""mymemory"", ""apiKey"": """", ""server"": """", ""from"": ""auto"", ""to"": ""en"",
     ""status"": { ""enabled"": true, ""everySeconds"": 10, ""messages"": [] } },

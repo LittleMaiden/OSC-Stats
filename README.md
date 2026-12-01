@@ -95,6 +95,16 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
        - The status shows how far off it currently is and when the next check is. The VR panel has **CHECK** and **LIMIT** steppers for the first two.
        - **Hide that tracker from games** (on by default): while continuous calibration is on, the target tracker is moved far out of reach for games. VRChat and other games can't see it or pick it in full-body calibration (T-pose). OSC Stats still reads its real position for the calibration.
     4. **Clear calibration** removes the offset again.
+- **Playspace** (made from scratch, like OVR Advanced Settings' playspace tools):
+  - **Space drag**: hold the button you bind in SteamVR ("Playspace: drag the space (hold, left / right hand)", for example the grip) and pull the world, to move up, down or anywhere without walking. **Drag sensitivity** slider: 1 = the world moves exactly with your hand. Your real boundary stays where it really is.
+  - **Reset space**: back to your real space. Also a SteamVR keybind, "Playspace: reset the space".
+  - **Gravity** (on/off + **strength** slider, m/s², Earth = 9.8): after you drag yourself up, you fall back to the floor, never below it.
+  - **Height adjustment** (−2 to +2 m): raise or lower yourself; gravity treats it as your floor.
+  - **Fix floor**: put a controller on the floor and click; after 3 s the floor height is corrected. This is permanent.
+  - **Hide the boundary**: turns SteamVR's boundary walls off. Turning it back off restores your previous setting.
+  - **Mark the center of the playspace**: a ring on the floor at the real middle of your room, even after you've dragged.
+  - **Safety**: the moved space is undone when OSC Stats or SteamVR closes. If SteamVR closes while you're moved, a backup puts your real space back next time.
+  - The VR panel has a **PLAYSPACE** tab with all of these.
 - **Chat**:
   - **Speech to text**: **Listen** turns what you say into text in the VRChat chatbox, with the typing bubble while you talk. Your stats pause for **Keep it in the chatbox for** seconds (default 8).
     - **Speech engine**: **Online** is Windows' online dictation (best quality, many languages; turn on Settings → Privacy & security → Speech → Online speech recognition). **Offline** is Windows' desktop speech engine (no internet; English US/UK by default). **Auto** uses online and falls back to offline, saying why.

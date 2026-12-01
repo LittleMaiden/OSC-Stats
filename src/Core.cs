@@ -62,6 +62,10 @@ namespace OscStats
         public bool ChatListen = false, ChatToChatbox = true, Translate = false, StatusOn = true;
         public string ChatEngine = "auto", ChatLanguage = "en-US", ChatOutput = "both";
         public string ChatMic = "";   // "" = Windows' default microphone
+        // Playspace tab
+        public bool DragEnabled = true, GravityOn = true, HideBoundary = false, MarkCenter = false;
+        public double DragSensitivity = 1.0, Gravity = 9.8, BoundaryFadeBefore = 0.7;
+        public double SpaceHeight = 0;   // metres you're raised (+) or lowered (−)
         public double SpeechHoldSeconds = 8;
         public string TransProvider = "mymemory", TransKey = "", TransServer = "", TransFrom = "auto", TransTo = "en";
         public int StatusSeconds = 10;
@@ -210,6 +214,19 @@ namespace OscStats
                 string stored = Str(bt, "placementHand", c.BatteryAttach == "rightHand" ? "right" : "left");
                 if (c.BatteryAttach == "rightHand" && stored == "left") c.BatteryPlacement = Mirror(c.BatteryPlacement);
                 if (c.BatteryAttach == "leftHand" && stored == "right") c.BatteryPlacement = Mirror(c.BatteryPlacement);
+            }
+
+            if (d.TryGetValue("playspace", out o) && o is Dictionary<string, object>)
+            {
+                Dictionary<string, object> ps = (Dictionary<string, object>)o;
+                c.DragEnabled = Bool(ps, "drag", c.DragEnabled);
+                c.DragSensitivity = Math.Max(0.1, Math.Min(5, Num(ps, "dragSensitivity", c.DragSensitivity)));
+                c.GravityOn = Bool(ps, "gravity", c.GravityOn);
+                c.Gravity = Math.Max(0.5, Math.Min(30, Num(ps, "gravityStrength", c.Gravity)));
+                c.HideBoundary = Bool(ps, "hideBoundary", c.HideBoundary);
+                c.MarkCenter = Bool(ps, "markCenter", c.MarkCenter);
+                c.SpaceHeight = Math.Max(-2, Math.Min(2, Num(ps, "height", c.SpaceHeight)));
+                c.BoundaryFadeBefore = Num(ps, "boundaryFadeBefore", c.BoundaryFadeBefore);
             }
 
             if (d.TryGetValue("chat", out o) && o is Dictionary<string, object>)

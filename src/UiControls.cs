@@ -66,7 +66,7 @@ namespace OscStats
         public static Font SmallBold = new Font("Segoe UI Semibold", 8f);
         public static Font Title = new Font("Segoe UI Semibold", 14f);
         public static Font Section = new Font("Segoe UI Semibold", 11.5f);
-        public static Font Tab = new Font("Segoe UI Semibold", 13f);
+        public static Font Tab = new Font("Segoe UI Semibold", 12f);
         public static Font Brand = new Font("Segoe UI Semibold", 15f);
         public static Font Mono = new Font("Consolas", 9.5f);
 
@@ -443,7 +443,7 @@ namespace OscStats
         public TabButton(string text)
         {
             Text = text; Font = Theme.Tab;
-            Size = new Size(TextRenderer.MeasureText(text, Font).Width + Theme.S(32), Theme.S(64));
+            Size = new Size(TextRenderer.MeasureText(text, Font).Width + Theme.S(26), Theme.S(64));
         }
         protected override void OnPaint(PaintEventArgs e)
         {

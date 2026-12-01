@@ -40,6 +40,9 @@ namespace OscStats
         public string ChatTo = "", ChatSpeechStatus = "", ChatPartial = "", StatusNow = "", ChatProvider = "", ChatMic = "";
         public List<string> ChatLines = new List<string>();
         public int StatusSeconds = 10, StatusCount;
+        // Playspace
+        public bool SpDrag, SpGravity, SpHideBoundary, SpCenter; public double SpSens = 1, SpGrav = 9.8, SpHeight;
+        public string SpStatus = "", SpFloor = "";
         // Options
         public bool CheckUpdates; public string Version = "";
 
@@ -52,7 +55,7 @@ namespace OscStats
                 SmoothOn, SmoothHmd, SmoothCtrl, SmoothTrk, SmoothStatus, CalStatus, CalRef, CalTarget, CalBusy, CalEnabled, CalContinuous, CalHide,
                 CalCheck, CalMm, LossOn, LossStatus, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPopups, DcEmotes, DcRpc, DcPopupStatus,
                 CheckUpdates, Version, ChatListen, ChatToChatbox, ChatTranslate, StatusOn, ChatTo, ChatSpeechStatus, ChatPartial, StatusNow, ChatProvider, ChatMic,
-                string.Join("¦", ChatLines.ToArray()), StatusSeconds, StatusCount })
+                string.Join("¦", ChatLines.ToArray()), StatusSeconds, StatusCount, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpHeight, SpStatus, SpFloor })
                 b.Append(o).Append('|');
             foreach (VrDevice d in Devices) b.Append(d.Name).Append(d.Percent).Append(d.Charging).Append(d.Show).Append(';');
             return b.ToString();
@@ -74,7 +77,7 @@ namespace OscStats
 
         public static readonly string[][] Pages = {
             new[] { "stats", "STATS" }, new[] { "overlay", "OVERLAY" }, new[] { "devices", "DEVICES" },
-            new[] { "tracking", "TRACKING" }, new[] { "chat", "CHAT" }, new[] { "discord", "DISCORD" }, new[] { "options", "OPTIONS" } };
+            new[] { "tracking", "TRACKING" }, new[] { "playspace", "PLAYSPACE" }, new[] { "chat", "CHAT" }, new[] { "discord", "DISCORD" }, new[] { "options", "OPTIONS" } };
         public string Page = "stats";
 
         // The close / clear buttons disarm themselves after 4 s; tells the engine to redraw when that happens.
@@ -225,6 +228,7 @@ namespace OscStats
                     case "overlay": RenderOverlay(g, s, section, body, small, pill); break;
                     case "devices": RenderDevices(g, s, section, body, small, pill); break;
                     case "tracking": RenderTracking(g, s, section, body, small, pill); break;
+                    case "playspace": RenderPlayspace(g, s, section, body, small, pill); break;
                     case "chat": RenderChat(g, s, section, body, small, pill); break;
                     case "discord": RenderDiscord(g, s, section, body, small, pill); break;
                     case "options": RenderOptions(g, s, section, body, small, pill); break;
@@ -440,6 +444,41 @@ namespace OscStats
             FillRound(g, clr, 12, armed ? Danger : (ch ? CardHover : Bg), armed || ch ? Danger : Border);
             Center(g, armed ? "CLICK AGAIN TO CLEAR" : "CLEAR CALIBRATION", pill, armed ? Text : Danger, clr);
             AddHit(clr, armed ? "cal:clear" : "arm-clear");
+        }
+
+        // ---- PLAYSPACE: space drag (left), gravity + space fix (right)
+        void RenderPlayspace(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
+        {
+            RectangleF left = LeftCard;
+            FillRound(g, left, 18, Card, Border);
+            float y = left.Y + 18;
+            g.DrawString("SPACE DRAG", section, Brush(Muted), left.X + 24, y); y += 40;
+            g.DrawString(s.SpStatus, body, Brush(s.SpStatus.StartsWith("Dragging") || s.SpStatus.StartsWith("Falling") ? Warn : Accent), left.X + 24, y); y += 48;
+            y = SwitchRow(g, body, left, y, "Space drag", s.SpDrag, "dash:space:drag");
+            Stepper(g, small, pill, new RectangleF(left.X + 24, y + 6, left.Width - 48, 52), "SENSITIVITY", s.SpSens.ToString("0.0") + "×", "dash:space:sens:-0.1", "dash:space:sens:0.1");
+            y += 72;
+            Button(g, pill, new RectangleF(left.X + 24, y + 4, left.Width - 48, 64), "RESET SPACE", true, "space:reset");
+            y += 84;
+            Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 52), "STEAMVR KEYBINDS", false, "bindings");
+            y += 64;
+            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+                g.DrawString("Hold the button you bind to “Playspace: drag the space” (e.g. a grip) and pull the world. Your real boundary stays put.", small, Brush(Muted),
+                    new RectangleF(left.X + 24, y, left.Width - 48, left.Bottom - y - 12), wrap);
+
+            RectangleF right = RightCard;
+            FillRound(g, right, 18, Card, Border);
+            float ry = right.Y + 18;
+            g.DrawString("GRAVITY", section, Brush(Muted), right.X + 24, ry); ry += 44;
+            ry = SwitchRow(g, body, right, ry, "Gravity", s.SpGravity, "dash:space:gravity");
+            Stepper(g, small, pill, new RectangleF(right.X + 24, ry + 6, right.Width - 48, 52), "STRENGTH", s.SpGrav.ToString("0.0") + " m/s²", "dash:space:grav:-0.5", "dash:space:grav:0.5");
+            ry += 80;
+            g.DrawString("SPACE FIX", section, Brush(Muted), right.X + 24, ry); ry += 40;
+            Button(g, pill, new RectangleF(right.X + 24, ry, right.Width - 48, 56), "FIX FLOOR (CONTROLLER ON THE FLOOR)", false, "space:fixfloor");
+            ry += 62;
+            g.DrawString(s.SpFloor, small, Brush(s.SpFloor.StartsWith("Put") ? Warn : Muted), right.X + 24, ry); ry += 30;
+            ry = SwitchRow(g, body, right, ry, "Hide the boundary", s.SpHideBoundary, "dash:space:hideboundary", 56);
+            ry = SwitchRow(g, body, right, ry, "Mark the center", s.SpCenter, "dash:space:center", 56);
+            Stepper(g, small, pill, new RectangleF(right.X + 24, ry + 4, right.Width - 48, 52), "HEIGHT", (s.SpHeight >= 0 ? "+" : "") + s.SpHeight.ToString("0.00") + " m", "dash:space:height:-0.05", "dash:space:height:0.05");
         }
 
         // ---- CHAT: speech to text + translator (left), status messages (right)

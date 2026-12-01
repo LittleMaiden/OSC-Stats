@@ -25,7 +25,10 @@
     { "name": "/actions/oscstats/in/DiscordDeafen", "type": "boolean", "requirement": "optional" },
     { "name": "/actions/oscstats/in/DiscordPushToTalk", "type": "boolean", "requirement": "optional" },
     { "name": "/actions/oscstats/in/DiscordPresence", "type": "boolean", "requirement": "optional" },
-    { "name": "/actions/oscstats/in/ToggleBattery", "type": "boolean", "requirement": "optional" }
+    { "name": "/actions/oscstats/in/ToggleBattery", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/SpaceDragLeft", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/SpaceDragRight", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/SpaceReset", "type": "boolean", "requirement": "optional" }
   ],
   "localization": [
     {
@@ -45,7 +48,10 @@
       "/actions/oscstats/in/DiscordDeafen": "Discord: deafen / undeafen",
       "/actions/oscstats/in/DiscordPushToTalk": "Discord: push to talk (hold)",
       "/actions/oscstats/in/DiscordPresence": "Discord: Rich Presence on / off",
-      "/actions/oscstats/in/ToggleBattery": "Show / hide battery overlay"
+      "/actions/oscstats/in/ToggleBattery": "Show / hide battery overlay",
+      "/actions/oscstats/in/SpaceDragLeft": "Playspace: drag the space (hold, left hand)",
+      "/actions/oscstats/in/SpaceDragRight": "Playspace: drag the space (hold, right hand)",
+      "/actions/oscstats/in/SpaceReset": "Playspace: reset the space"
     }
   ]
 }

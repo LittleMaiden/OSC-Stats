@@ -74,6 +74,33 @@ namespace OscStats
 
         public readonly Calibrator Calibration = new Calibrator();
         public readonly ChatFeatures Chat = new ChatFeatures();
+        public readonly Playspace Space = new Playspace();
+        int boundaryApplied = -1;   // last "hide the boundary" value applied (-1 = not yet)
+
+        // the boundary visual: only changed when you flip the switch (restores what you had before)
+        void ApplyBoundary(Config c)
+        {
+            int want = c.HideBoundary ? 1 : 0;
+            if (want == boundaryApplied) return;
+            bool first = boundaryApplied < 0;
+            boundaryApplied = want;
+            try
+            {
+                if (want == 1)
+                {
+                    float cur = Playspace.BoundaryFade();
+                    if (cur > 0.01f) UiRequests.Enqueue("boundaryFadeBefore:" + cur.ToString(CultureInfo.InvariantCulture));
+                    Playspace.SetBoundaryFade(0f);
+                    Log("Boundary visual hidden.");
+                }
+                else if (!first)
+                {
+                    Playspace.SetBoundaryFade((float)Math.Max(0.1, c.BoundaryFadeBefore));
+                    Log("Boundary visual back on.");
+                }
+            }
+            catch (Exception e) { Log("Couldn't change the boundary: " + e.Message); boundaryApplied = -1; }
+        }
         string pendingSay; bool typingSent;
         bool calWasConnected;
 
@@ -262,6 +289,7 @@ namespace OscStats
                     }
                     UpdateDevices(vr, cfg);
                     UpdateSmoothing(vr, cfg);
+                    if (vr.Connected) { Space.Start(vr, () => cfg); ApplyBoundary(cfg); }
                     if (vr.Connected) { calWasConnected = true; try { Calibration.Tick(cfg); } catch (Exception e) { Calibration.Status = "Calibration error: " + e.Message; } }
                     else if (calWasConnected) { calWasConnected = false; Calibration.Reset(); Calibration.Status = "SteamVR isn't running"; }
                     // Discord: window buttons, SteamVR buttons, push-to-talk, auto push-to-talk in VR
@@ -335,6 +363,8 @@ namespace OscStats
                             else if (act == "discord:mute") Discord.ToggleMute();
                             else if (act == "discord:deafen") Discord.ToggleDeafen();
                             else if (act == "chat:status:next") Chat.NextStatus();
+                            else if (act == "space:reset") Space.RequestReset();
+                            else if (act == "space:fixfloor") Space.RequestFixFloor();
                             else if (act == "test-popup") Popups.Handle("{\"command\":\"SendNotification\",\"jsonData\":\"{\\\"title\\\":\\\"OSC Stats\\\",\\\"content\\\":\\\"This is how Discord messages will pop up in VR.\\\",\\\"timeout\\\":5}\"}", false);
                             else if (act == "cal:calibrate") { if (Calibration.Busy) Calibration.RequestCancel(); else Calibration.RequestCalibrate(); }
                             else if (act == "cal:clear") Calibration.RequestClear();
@@ -523,6 +553,7 @@ namespace OscStats
                     Thread.Sleep(100);
                     Log("Chatbox cleared.");
                 }
+                try { Space.Stop(); } catch { }   // puts your real playspace back
                 EtwFps.Stop();
                 vd.Shutdown();
                 vrcUsage.Dispose();
@@ -627,6 +658,9 @@ namespace OscStats
                 s.ChatLines.Add(hist[i].Text + (string.IsNullOrEmpty(hist[i].Translation) ? "" : "  →  " + hist[i].Translation));
             s.StatusOn = cfg.StatusOn; s.StatusNow = Chat.CurrentStatus(cfg) ?? ""; s.StatusSeconds = cfg.StatusSeconds;
             s.StatusCount = cfg.StatusMessages.FindAll(m => m.Trim().Length > 0).Count;
+            // Playspace
+            s.SpDrag = cfg.DragEnabled; s.SpGravity = cfg.GravityOn; s.SpHideBoundary = cfg.HideBoundary; s.SpCenter = cfg.MarkCenter;
+            s.SpSens = cfg.DragSensitivity; s.SpGrav = cfg.Gravity; s.SpHeight = cfg.SpaceHeight; s.SpStatus = Space.Status ?? ""; s.SpFloor = Space.FixFloorStatus ?? "";
             // Options
             s.CheckUpdates = cfg.CheckUpdates; s.Version = Updater.CurrentText;
             s.LossOn = cfg.LossPrediction; s.LossStatus = Calibration.DriverFound ? (Calibration.LossStatus ?? "") : "Needs Space Calibrator's driver";
