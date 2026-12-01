@@ -1,6 +1,6 @@
 # OSC Stats
 
-A VRChat companion for Windows. It shows your **fps**, hardware stats and what you're doing in the VRChat chatbox, in a SteamVR overlay, or both. It also brings Discord controls and popups, and your SteamVR devices' battery, into VR. Everything is set up in one settings window.
+A VRChat companion for Windows. It shows your **fps**, hardware stats and what you're doing in the VRChat chatbox, in a SteamVR overlay, or both. It also brings Discord controls and popups, your SteamVR devices' battery, tracking smoothing and calibration, playspace tools, and speech-to-text with translation into VR. Everything is set up in one settings window.
 
 ## Features
 
@@ -20,8 +20,52 @@ A VRChat companion for Windows. It shows your **fps**, hardware stats and what y
   - mute, deafen and push-to-talk from your controllers (auto push-to-talk in VR)
   - Discord **message and call popups in VR** through Vesktop's XSOverlay add-on, without needing XSOverlay. Popups show profile pictures, emoji and custom emotes, and their position is adjustable.
   - **Rich Presence** with your world, instance and fps
-- **Devices and battery:** the battery of your headset, controllers and trackers, on a **wrist-watch overlay** (left or right hand) with **low-battery popups** at a % you choose (5–25%).
+- **Devices and battery:** the battery of your headset, controllers and trackers, on a **wrist-watch overlay** (left or right hand) with **low-battery popups** at a % you choose (5–25%). Rename or hide each device.
+- **Tracking:**
+  - **Smooth tracking** for the headset, controllers and trackers (three live sliders, using the OpenVR-SmoothTracking driver)
+  - **Space calibration** built in, for mixing tracking systems (like Lighthouse trackers with a Quest). It can run **continuously**, check every few seconds, and **recalibrate on its own** when it drifts too far.
+  - **Hides the calibration tracker** from VRChat and other games, so it can't be picked in full-body calibration
+  - **Estimates lost trackers** while they're out of view, instead of letting them freeze or fly off
+- **Playspace** (like OVR Advanced Settings, made from scratch):
+  - **space drag** with a sensitivity slider (up to 12×), and **reset**
+  - **gravity** with a strength slider, and a **height adjustment** in meters
+  - **fix floor**, **hide the boundary**, and **mark the center** of your playspace
+- **Chat:**
+  - **speech to text** into the chatbox, with a mic picker and a typing bubble
+  - a **translator** (MyMemory for free, DeepL or LibreTranslate) with 32 languages
+  - a **transcript** of the session
+  - **rotating chatbox status messages**
+- **Your colors:** pick the accent, background, panel and text colors for the window and the VR panel.
+- **Every tab in VR:** the SteamVR dashboard panel has the same 8 tabs as the window.
 - **Updates:** checks this repo's Releases and asks you before updating. Your settings are always kept.
+
+## Screenshots
+
+### Desktop window
+
+| | |
+|---|---|
+| ![Stats](screenshots/desktop-1-stats.png) | ![Overlay](screenshots/desktop-2-overlay.png) |
+| **Stats** | **Overlay** |
+| ![Devices](screenshots/desktop-3-devices.png) | ![Tracking](screenshots/desktop-4-tracking.png) |
+| **Devices** | **Tracking** |
+| ![Playspace](screenshots/desktop-5-playspace.png) | ![Chat](screenshots/desktop-6-chat.png) |
+| **Playspace** | **Chat** |
+| ![Discord](screenshots/desktop-7-discord.png) | ![Options](screenshots/desktop-8-options.png) |
+| **Discord** | **Options** |
+
+### SteamVR dashboard panel
+
+| | |
+|---|---|
+| ![Stats](screenshots/vr-1-stats.png) | ![Overlay](screenshots/vr-2-overlay.png) |
+| **STATS** | **OVERLAY** |
+| ![Devices](screenshots/vr-3-devices.png) | ![Tracking](screenshots/vr-4-tracking.png) |
+| **DEVICES** | **TRACKING** |
+| ![Playspace](screenshots/vr-5-playspace.png) | ![Chat](screenshots/vr-6-chat.png) |
+| **PLAYSPACE** | **CHAT** |
+| ![Discord](screenshots/vr-7-discord.png) | ![Options](screenshots/vr-8-options.png) |
+| **DISCORD** | **OPTIONS** |
 
 ## Download
 
@@ -51,6 +95,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **DEVICES:** every device's battery, plus the battery overlay switch, the wrist (left / right), invisible from the back, the low battery popup and its % − / +
   - **CHAT:** speech to text (listen, send to chatbox, translate, target language), what you're saying and the last lines, and the chatbox status messages
   - **TRACKING:** the smoothing sliders (drag them), Estimate lost trackers, and the space calibration controls: **CHANGE** devices, **CALIBRATE (15 S)**, the switches, **CHECK** / **LIMIT**, and **CLEAR CALIBRATION** (click twice)
+  - **PLAYSPACE:** space drag and its sensitivity, gravity and its strength, height, **RESET SPACE**, **FIX FLOOR**, hide the boundary and mark the center
   - **DISCORD:** **MUTE** / **DEAFEN**, push-to-talk, auto push-to-talk in VR, Discord popups, custom emotes, Rich Presence, and a test popup
   - **OPTIONS:** start with SteamVR, check for updates, SteamVR keybinds, the version, and accent colors (8 presets plus reset)
 
