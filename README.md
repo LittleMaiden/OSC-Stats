@@ -49,6 +49,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **STATS:** send to the chatbox, Chatbox / Overlay / Both, pause stats, the chatbox preview, and each stat on or off
   - **OVERLAY:** show the stats overlay, Head / L hand / R hand, fit to text, invisible from the back, opacity and size − / +, and what the overlay shows
   - **DEVICES:** every device's battery, plus the battery overlay switch, the wrist (left / right), invisible from the back, the low battery popup and its % − / +
+  - **CHAT:** speech to text (listen, send to chatbox, translate, target language), what you're saying and the last lines, and the chatbox status messages
   - **TRACKING:** the smoothing sliders (drag them), Estimate lost trackers, and the space calibration controls: **CHANGE** devices, **CALIBRATE (15 S)**, the switches, **CHECK** / **LIMIT**, and **CLEAR CALIBRATION** (click twice)
   - **DISCORD:** **MUTE** / **DEAFEN**, push-to-talk, auto push-to-talk in VR, Discord popups, custom emotes, Rich Presence, and a test popup
   - **OPTIONS:** start with SteamVR, check for updates, SteamVR keybinds, the version, and accent colors (8 presets plus reset)
@@ -94,6 +95,19 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
        - The status shows how far off it currently is and when the next check is. The VR panel has **CHECK** and **LIMIT** steppers for the first two.
        - **Hide that tracker from games** (on by default): while continuous calibration is on, the target tracker is moved far out of reach for games. VRChat and other games can't see it or pick it in full-body calibration (T-pose). OSC Stats still reads its real position for the calibration.
     4. **Clear calibration** removes the offset again.
+- **Chat**:
+  - **Speech to text**: **Listen** turns what you say into text in the VRChat chatbox, with the typing bubble while you talk. Your stats pause for **Keep it in the chatbox for** seconds (default 8).
+    - **Speech engine**: **Online** is Windows' online dictation (best quality, many languages; turn on Settings → Privacy & security → Speech → Online speech recognition). **Offline** is Windows' desktop speech engine (no internet; English US/UK by default). **Auto** uses online and falls back to offline, saying why.
+    - Pick the **language you speak**. It uses Windows' default microphone, so in VR set your headset's mic as the default.
+  - **Translator**: translates what you say (or type) before it goes to the chatbox.
+    - **Services**: **MyMemory** (free, no key, about 5000 characters a day), **DeepL** (your API key; free keys end in `:fx`) or **LibreTranslate** (your own server, or a key).
+    - **From** (or Detect) and **To**, from 32 languages.
+    - **In the chatbox**: original + translation (shown with 🌐), translation only, or original only.
+    - **Type a message** sends typed text the same way (Enter).
+    - Your API key is saved only in your `config.json`, which is never uploaded.
+  - **Transcript**: everything said or typed this session, with translations.
+  - **Chatbox status**: your own status messages, one per line, taking turns every N seconds (default 10). They show as the new **Status message** card on the Stats tab, a `{status}` line you can move, rename or switch like any stat. **Next message** skips ahead.
+  - The VR panel has a **CHAT** tab: Listen, Send to chatbox, Translate, the target language (**CHANGE**), live speech and the last lines with translations, plus the status messages (on/off, now showing, **NEXT MESSAGE**, change every − / +).
 - **Discord**: mute / deafen / push-to-talk and their Discord keybinds, VR popups (Vesktop add-on, popup position and test popup), custom emotes and Rich Presence.
 - **Options**: OSC address and port, chatbox update rate, FPS settings, LibreHardwareMonitor sensors, tray behavior, **Updates** (version, check at startup, Check now), and a log.
   - **Colors**: your own **accent**, **background**, **panel** and **text** colors, set with color pickers or 8 quick accent presets, plus **Reset colors**. All other shades are mixed from these four. The SteamVR panel changes right away; this window after **Restart OSC Stats**.

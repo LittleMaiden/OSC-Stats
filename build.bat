@@ -18,7 +18,7 @@ if not exist src\openvr_api.dll ( echo openvr_api.dll not found - install SteamV
 "%CSC%" /nologo /optimize+ /platform:x64 /target:winexe /out:OscStats.exe /nowarn:1701 ^
   /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Management.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll ^
   "/r:%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\WPF\PresentationCore.dll" "/r:%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\WPF\WindowsBase.dll" /r:System.Xaml.dll ^
-  "/r:%FACADE%" "/r:%FACADE:System.Runtime.dll=System.Runtime.InteropServices.WindowsRuntime.dll%" "/r:%WM%\Windows.Foundation.winmd" "/r:%WM%\Windows.Graphics.winmd" "/r:%WM%\Windows.Media.winmd" ^
+  "/r:%FACADE%" "/r:%FACADE:Facades\System.Runtime.dll=System.Speech.dll%" "/r:%FACADE:System.Runtime.dll=System.Runtime.InteropServices.WindowsRuntime.dll%" "/r:%WM%\Windows.Foundation.winmd" "/r:%WM%\Windows.Graphics.winmd" "/r:%WM%\Windows.Media.winmd" ^
   "/r:%WM%\Windows.Storage.winmd" "/r:%WM%\Windows.Globalization.winmd" "/r:%WM%\Windows.Security.winmd" ^
   /resource:src\openvr_api.dll,OscStats.openvr_api.dll /resource:actions.json,OscStats.actions.json ^
   /resource:oscstats.vrmanifest,OscStats.oscstats.vrmanifest ^
@@ -26,7 +26,7 @@ if not exist src\openvr_api.dll ( echo openvr_api.dll not found - install SteamV
   /resource:bindings\vive_controller.json,OscStats.bindings.vive_controller.json /resource:bindings\holographic_controller.json,OscStats.bindings.holographic_controller.json ^
   /resource:bindings\hpmotioncontroller.json,OscStats.bindings.hpmotioncontroller.json /resource:bindings\vd_hand_controller.json,OscStats.bindings.vd_hand_controller.json ^
   src\Program.cs src\Engine.cs src\Core.cs src\ConfigStore.cs src\Stats.cs src\VrOverlay.cs ^
-  src\UiControls.cs src\MainForm.cs src\LhmSetup.cs src\ChatGuard.cs src\VdOcr.cs src\WindowCapture.cs src\VrDashboard.cs src\OverlayTexture.cs src\NowPlaying.cs src\Hotkeys.cs src\VrcVideo.cs src\Discord.cs src\DiscordPopups.cs src\RichPresence.cs src\PopupMedia.cs src\Devices.cs src\Updater.cs src\Tracking.cs src\Calibration.cs src\openvr_api.cs
+  src\UiControls.cs src\MainForm.cs src\LhmSetup.cs src\ChatGuard.cs src\VdOcr.cs src\WindowCapture.cs src\VrDashboard.cs src\OverlayTexture.cs src\NowPlaying.cs src\Hotkeys.cs src\VrcVideo.cs src\Discord.cs src\DiscordPopups.cs src\RichPresence.cs src\PopupMedia.cs src\Devices.cs src\Updater.cs src\Tracking.cs src\Calibration.cs src\Speech.cs src\openvr_api.cs
 if errorlevel 1 ( echo BUILD FAILED & pause & exit /b 1 )
 
 if not exist openvr_api.dll copy /y src\openvr_api.dll . >nul

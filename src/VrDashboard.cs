@@ -35,6 +35,11 @@ namespace OscStats
         // Discord
         public bool DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPopups, DcEmotes, DcRpc;
         public string DcPopupStatus = "";
+        // Chat
+        public bool ChatListen, ChatToChatbox, ChatTranslate, StatusOn;
+        public string ChatTo = "", ChatSpeechStatus = "", ChatPartial = "", StatusNow = "", ChatProvider = "";
+        public List<string> ChatLines = new List<string>();
+        public int StatusSeconds = 10, StatusCount;
         // Options
         public bool CheckUpdates; public string Version = "";
 
@@ -46,7 +51,8 @@ namespace OscStats
                 OvFit, OvHideBack, OvOpacity, OvWidth, OverlayPreview, BatShow, BatRight, BatHideBack, BatLow, BatWarn,
                 SmoothOn, SmoothHmd, SmoothCtrl, SmoothTrk, SmoothStatus, CalStatus, CalRef, CalTarget, CalBusy, CalEnabled, CalContinuous, CalHide,
                 CalCheck, CalMm, LossOn, LossStatus, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPopups, DcEmotes, DcRpc, DcPopupStatus,
-                CheckUpdates, Version })
+                CheckUpdates, Version, ChatListen, ChatToChatbox, ChatTranslate, StatusOn, ChatTo, ChatSpeechStatus, ChatPartial, StatusNow, ChatProvider,
+                string.Join("¦", ChatLines.ToArray()), StatusSeconds, StatusCount })
                 b.Append(o).Append('|');
             foreach (VrDevice d in Devices) b.Append(d.Name).Append(d.Percent).Append(d.Charging).Append(d.Show).Append(';');
             return b.ToString();
@@ -68,7 +74,7 @@ namespace OscStats
 
         public static readonly string[][] Pages = {
             new[] { "stats", "STATS" }, new[] { "overlay", "OVERLAY" }, new[] { "devices", "DEVICES" },
-            new[] { "tracking", "TRACKING" }, new[] { "discord", "DISCORD" }, new[] { "options", "OPTIONS" } };
+            new[] { "tracking", "TRACKING" }, new[] { "chat", "CHAT" }, new[] { "discord", "DISCORD" }, new[] { "options", "OPTIONS" } };
         public string Page = "stats";
 
         // The close / clear buttons disarm themselves after 4 s; tells the engine to redraw when that happens.
@@ -219,6 +225,7 @@ namespace OscStats
                     case "overlay": RenderOverlay(g, s, section, body, small, pill); break;
                     case "devices": RenderDevices(g, s, section, body, small, pill); break;
                     case "tracking": RenderTracking(g, s, section, body, small, pill); break;
+                    case "chat": RenderChat(g, s, section, body, small, pill); break;
                     case "discord": RenderDiscord(g, s, section, body, small, pill); break;
                     case "options": RenderOptions(g, s, section, body, small, pill); break;
                     default: RenderStats(g, s, section, body, small, pill); break;
@@ -433,6 +440,60 @@ namespace OscStats
             FillRound(g, clr, 12, armed ? Danger : (ch ? CardHover : Bg), armed || ch ? Danger : Border);
             Center(g, armed ? "CLICK AGAIN TO CLEAR" : "CLEAR CALIBRATION", pill, armed ? Text : Danger, clr);
             AddHit(clr, armed ? "cal:clear" : "arm-clear");
+        }
+
+        // ---- CHAT: speech to text + translator (left), status messages (right)
+        void RenderChat(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
+        {
+            RectangleF left = LeftCard;
+            FillRound(g, left, 18, Card, Border);
+            float y = left.Y + 18;
+            g.DrawString("SPEECH TO TEXT", section, Brush(Muted), left.X + 24, y); y += 40;
+            y = SwitchRow(g, body, left, y, "Listen", s.ChatListen, "dash:chat:listen", 54);
+            y = SwitchRow(g, body, left, y, "Send to chatbox", s.ChatToChatbox, "dash:chat:tochat", 54);
+            y = SwitchRow(g, body, left, y, "Translate (" + s.ChatProvider + ")", s.ChatTranslate, "dash:chat:translate", 54);
+            g.DrawString("TO", small, Brush(Muted), left.X + 24, y + 4);
+            RectangleF change = new RectangleF(left.Right - 24 - 120, y + 2, 120, 40);
+            g.DrawString(s.ChatTo, body, Brush(s.ChatTranslate ? Text : Muted), left.X + 64, y + 6);
+            Button(g, pill, change, "CHANGE", false, "dash:chat:to:next");
+            y += 52;
+            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+            {
+                g.DrawString(s.ChatSpeechStatus, small, Brush(Muted), new RectangleF(left.X + 24, y, left.Width - 48, 48), wrap);
+                y += 52;
+                RectangleF box = new RectangleF(left.X + 24, y, left.Width - 48, left.Bottom - y - 20);
+                FillRound(g, box, 12, Bg, Border);
+                float ly = box.Y + 10;
+                // (emoji drawn as pictures, like the Discord popups)
+                if (s.ChatPartial.Length > 0) { ly += VrOverlay.RichText(g, "🎤 " + s.ChatPartial, small, Brush(Accent), new RectangleF(box.X + 14, ly, box.Width - 28, 60), 2, true) + 6; }
+                for (int i = s.ChatLines.Count - 1; i >= 0 && ly < box.Bottom - 30; i--)
+                    ly += VrOverlay.RichText(g, s.ChatLines[i], small, Brush(Text), new RectangleF(box.X + 14, ly, box.Width - 28, box.Bottom - ly - 8), 2, true) + 6;
+                if (s.ChatLines.Count == 0 && s.ChatPartial.Length == 0)
+                    g.DrawString("What you say shows up here.", small, Brush(Muted), box.X + 14, box.Y + 10);
+            }
+
+            RectangleF right = RightCard;
+            FillRound(g, right, 18, Card, Border);
+            float ry = right.Y + 18;
+            g.DrawString("CHATBOX STATUS", section, Brush(Muted), right.X + 24, ry); ry += 44;
+            ry = SwitchRow(g, body, right, ry, "Show status messages", s.StatusOn, "dash:chat:status");
+            g.DrawString("NOW SHOWING", small, Brush(Muted), right.X + 24, ry + 4); ry += 32;
+            RectangleF now = new RectangleF(right.X + 24, ry, right.Width - 48, 150);
+            FillRound(g, now, 12, Bg, Border);
+            if (s.StatusNow.Length == 0) Center(g, "No status messages yet", body, Muted, now);
+            else
+            {
+                // centred vertically; emoji drawn as pictures
+                RectangleF tr = new RectangleF(now.X + 18, now.Y, now.Width - 36, now.Height);
+                float th = VrOverlay.RichText(g, s.StatusNow, body, Brush(Accent), tr, 4, false);
+                VrOverlay.RichText(g, s.StatusNow, body, Brush(Accent), new RectangleF(tr.X, now.Y + Math.Max(8, (now.Height - th) / 2), tr.Width, tr.Height), 4, true);
+            }
+            ry += 166;
+            Button(g, pill, new RectangleF(right.X + 24, ry, right.Width - 48, 56), "NEXT MESSAGE", false, "chat:status:next");
+            ry += 70;
+            Stepper(g, small, pill, new RectangleF(right.X + 24, ry, right.Width - 48, 52), "CHANGE EVERY", s.StatusSeconds + " s", "dash:chat:statussec:-5", "dash:chat:statussec:5");
+            ry += 66;
+            g.DrawString(s.StatusCount + " message" + (s.StatusCount == 1 ? "" : "s") + " · write them on the desktop window's Chat tab", small, Brush(Muted), right.X + 24, ry);
         }
 
         // ---- DISCORD: mute / deafen / push-to-talk (left), popups + presence (right)

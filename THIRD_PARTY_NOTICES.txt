@@ -47,6 +47,11 @@ Online services used at runtime (no code included)
 - 7TV (7tv.io) and api.ivr.fi / Twitch (static-cdn.jtvnw.net): custom emote
   pictures, looked up by emote name only.
 - VRChat public world API: world capacity.
+- Translators (Chat tab, only when you turn Translate on): MyMemory
+  (api.mymemory.translated.net), DeepL API (your key), or LibreTranslate
+  (your server / key). The text you say or type is sent to the one you pick.
+- Speech to text: Windows' own speech recognition (online dictation is
+  Microsoft's service, used only if you allow it in Windows).
 - LibreHardwareMonitor (optional, installed separately, MPL-2.0).
 
 ------------------------------------------------------------------------------

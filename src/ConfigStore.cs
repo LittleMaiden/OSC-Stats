@@ -52,6 +52,8 @@ namespace OscStats
                 null, null, new string[] { "{videoTitle}", "{videoTime}", "{videoChannel}", "{videoSite}", "{videoDuration}" }),
             new ModuleInfo("time", "Clock", "The current time (format in Options).",
                 null, null, new string[] { "{time}" }),
+            new ModuleInfo("status", "Status message", "Your own status messages from the Chat tab; they take turns. Hidden when there are none.",
+                null, null, new string[] { "{status}" }),
         };
 
         public static ModuleInfo InfoFor(string id)
@@ -91,7 +93,8 @@ namespace OscStats
     { ""id"": ""othermusic"", ""enabled"": true, ""chatbox"": true, ""overlay"": true, ""format"": ""♫ {musicTitle} - {musicArtist}"", ""overlayFormat"": ""♫ {musicApp}  {musicTitle} — {musicArtist}  {musicTime}"" },
     { ""id"": ""instance"", ""enabled"": true, ""chatbox"": true, ""overlay"": true, ""format"": ""{worldName} · {instanceType} · {players}/{playersMax}"", ""overlayFormat"": ""{worldName}  ·  {instanceType} ({instanceRegion})  ·  {players}/{playersMax} players"" },
     { ""id"": ""vrcvideo"", ""enabled"": true, ""chatbox"": true, ""overlay"": true, ""format"": ""▶ {videoTitle}"", ""overlayFormat"": ""▶ {videoTitle} — {videoChannel}"" },
-    { ""id"": ""time"", ""enabled"": false, ""chatbox"": true, ""overlay"": true, ""format"": ""{time}"", ""overlayFormat"": """" }
+    { ""id"": ""time"", ""enabled"": false, ""chatbox"": true, ""overlay"": true, ""format"": ""{time}"", ""overlayFormat"": """" },
+    { ""id"": ""status"", ""enabled"": true, ""chatbox"": true, ""overlay"": false, ""format"": ""{status}"", ""overlayFormat"": """" }
   ],
   ""virtualDesktop"": { ""enabled"": true },
   ""discord"": { ""muteKey"": ""Ctrl+Alt+Shift+M"", ""deafenKey"": ""Ctrl+Alt+Shift+D"", ""autoPushToTalk"": true, ""pushToTalk"": false,
@@ -100,6 +103,9 @@ namespace OscStats
     ""richPresence"": false, ""applicationId"": """", ""presenceLine1"": ""{worldName}"", ""presenceLine2"": ""{instanceType} · {players}/{playersMax} · {fps} fps"" },
   ""battery"": { ""overlay"": true, ""attachTo"": ""leftHand"", ""position"": [-0.03, 0.0, 0.08], ""rotation"": [0, -90, 180], ""widthMeters"": 0.2,
     ""updateSeconds"": 5, ""lowWarning"": true, ""lowWarningPercent"": 20, ""showHeadset"": true, ""hideBack"": true },
+  ""chat"": { ""listen"": false, ""engine"": ""auto"", ""language"": ""en-US"", ""toChatbox"": true, ""holdSeconds"": 8, ""output"": ""both"",
+    ""translate"": false, ""provider"": ""mymemory"", ""apiKey"": """", ""server"": """", ""from"": ""auto"", ""to"": ""en"",
+    ""status"": { ""enabled"": true, ""everySeconds"": 10, ""messages"": [] } },
   ""tracking"": { ""smoothing"": true, ""hmd"": 30, ""controllers"": 10, ""trackers"": 30, ""estimateLostTrackers"": true,
     ""calibration"": { ""enabled"": false, ""continuous"": false, ""hideTargetFromGames"": true,
       ""checkEverySeconds"": 5, ""recalibrateAboveMm"": 10, ""recalibrateAboveDegrees"": 1.0, ""referenceDevice"": """", ""targetDevice"": """" } },

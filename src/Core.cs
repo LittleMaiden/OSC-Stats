@@ -58,6 +58,13 @@ namespace OscStats
         // colors (window + SteamVR panel)
         public string ColAccent = Theme.DefAccent, ColBg = Theme.DefBg, ColCard = Theme.DefCard, ColText = Theme.DefText;
         public bool CheckUpdates = true;
+        // Chat tab: speech to text, translator, status messages
+        public bool ChatListen = false, ChatToChatbox = true, Translate = false, StatusOn = true;
+        public string ChatEngine = "auto", ChatLanguage = "en-US", ChatOutput = "both";
+        public double SpeechHoldSeconds = 8;
+        public string TransProvider = "mymemory", TransKey = "", TransServer = "", TransFrom = "auto", TransTo = "en";
+        public int StatusSeconds = 10;
+        public List<string> StatusMessages = new List<string>();
         public double CalRecalMm = 10, CalRecalDeg = 1.0;     // continuous: recalibrate when it's further off than this
         public string CalRefSerial = "", CalTargetSerial = "", CalTargetSystem = "";
         public double[] CalT, CalQ;   // translation (m), rotation quaternion w,x,y,z; null = not calibrated
@@ -202,6 +209,31 @@ namespace OscStats
                 string stored = Str(bt, "placementHand", c.BatteryAttach == "rightHand" ? "right" : "left");
                 if (c.BatteryAttach == "rightHand" && stored == "left") c.BatteryPlacement = Mirror(c.BatteryPlacement);
                 if (c.BatteryAttach == "leftHand" && stored == "right") c.BatteryPlacement = Mirror(c.BatteryPlacement);
+            }
+
+            if (d.TryGetValue("chat", out o) && o is Dictionary<string, object>)
+            {
+                Dictionary<string, object> ch = (Dictionary<string, object>)o;
+                c.ChatListen = Bool(ch, "listen", c.ChatListen);
+                c.ChatEngine = Str(ch, "engine", c.ChatEngine);
+                c.ChatLanguage = Str(ch, "language", c.ChatLanguage);
+                c.ChatToChatbox = Bool(ch, "toChatbox", c.ChatToChatbox);
+                c.SpeechHoldSeconds = Math.Max(2, Math.Min(60, Num(ch, "holdSeconds", c.SpeechHoldSeconds)));
+                c.ChatOutput = Str(ch, "output", c.ChatOutput);
+                c.Translate = Bool(ch, "translate", c.Translate);
+                c.TransProvider = Str(ch, "provider", c.TransProvider);
+                c.TransKey = Str(ch, "apiKey", c.TransKey);
+                c.TransServer = Str(ch, "server", c.TransServer);
+                c.TransFrom = Str(ch, "from", c.TransFrom);
+                c.TransTo = Str(ch, "to", c.TransTo);
+                object so;
+                if (ch.TryGetValue("status", out so) && so is Dictionary<string, object>)
+                {
+                    Dictionary<string, object> st = (Dictionary<string, object>)so;
+                    c.StatusOn = Bool(st, "enabled", c.StatusOn);
+                    c.StatusSeconds = Math.Max(3, Math.Min(600, (int)Num(st, "everySeconds", c.StatusSeconds)));
+                    c.StatusMessages = Lines(st, "messages");
+                }
             }
 
             if (d.TryGetValue("ui", out o) && o is Dictionary<string, object>)
@@ -388,6 +420,16 @@ namespace OscStats
             WriteStr(ms, Encoding.ASCII.GetBytes("/chatbox/input"));
             WriteStr(ms, Encoding.ASCII.GetBytes(",sTF"));
             WriteStr(ms, Encoding.UTF8.GetBytes(text));
+            byte[] pkt = ms.ToArray();
+            try { udp.Send(pkt, pkt.Length, ip, port); } catch { }
+        }
+
+        // /chatbox/typing <bool>: the "..." bubble over your head
+        public void Typing(bool on)
+        {
+            MemoryStream ms = new MemoryStream();
+            WriteStr(ms, Encoding.ASCII.GetBytes("/chatbox/typing"));
+            WriteStr(ms, Encoding.ASCII.GetBytes(on ? ",T" : ",F"));
             byte[] pkt = ms.ToArray();
             try { udp.Send(pkt, pkt.Length, ip, port); } catch { }
         }

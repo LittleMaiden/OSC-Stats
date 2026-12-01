@@ -271,8 +271,8 @@ namespace OscStats
         void ShowKeybinds()
         {
             ShowFromTray();
-            SelectTab(5);
-            if (keybindsSection != null) pages[5].ScrollControlIntoView(keybindsSection);
+            SelectTab(6);
+            if (keybindsSection != null) pages[6].ScrollControlIntoView(keybindsSection);
         }
         int autoLaunchGrace = 4;
         Label chatPreview, chatCount, overlayPreview, adminLabel;
@@ -304,7 +304,7 @@ namespace OscStats
             Controls.Add(BuildSidebar());
             Controls.Add(BuildHeader());
 
-            pages = new FlowLayoutPanel[] { NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage() };
+            pages = new FlowLayoutPanel[] { NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage() };
             foreach (FlowLayoutPanel p in pages) content.Controls.Add(p);
             statsPage = pages[0];
             loading = true;
@@ -312,8 +312,9 @@ namespace OscStats
             BuildOverlayPage(pages[1]);
             BuildDevicesPage(pages[2]);
             BuildTrackingPage(pages[3]);
-            BuildDiscordPage(pages[4]);
-            BuildOptionsPage(pages[5]);
+            BuildChatPage(pages[4]);
+            BuildDiscordPage(pages[5]);
+            BuildOptionsPage(pages[6]);
             loading = false;
             SelectTab(0);
 
@@ -367,7 +368,7 @@ namespace OscStats
             brand.Location = new Point(Theme.S(17), Theme.S(26));
             h.Controls.Add(small); h.Controls.Add(brand);
 
-            string[] names = { "Stats", "Overlay", "Devices", "Tracking", "Discord", "Options" };
+            string[] names = { "Stats", "Overlay", "Devices", "Tracking", "Chat", "Discord", "Options" };
             tabs = new TabButton[names.Length];
             int x = Theme.S(170);
             for (int i = 0; i < names.Length; i++)
@@ -1580,6 +1581,158 @@ namespace OscStats
 
         bool mirroringBattery;
 
+        // ------------------------------------------------------------ Chat page: speech to text, translator, status messages
+        Label speechStatus, speechNow, transStatus, statusNow;
+        TextBox transcriptBox;
+        ComboBox chatToCombo;
+        int transcriptVersion = -1;
+
+        void BuildChatPage(FlowLayoutPanel page)
+        {
+            // ---- speech to text
+            SettingsSection sp = new SettingsSection("Speech to text",
+                "Turns what you say into text for the VRChat chatbox (and the translator). Uses Windows' speech recognition and your default microphone (in VR: set the headset's mic as Windows' default).");
+            BoolSetting(sp, "Listen", "Turn it on while you want your speech shown", "chat.listen", false);
+            speechStatus = Ui.Label("", Theme.Small, Theme.Muted);
+            speechStatus.MaximumSize = new Size(Theme.S(640), 0);
+            sp.Wide(speechStatus);
+            string[] engKeys = { "auto", "online", "offline" }, engNames = { "Auto (online, else offline)", "Online (best quality)", "Offline (no internet)" };
+            ComboBox eng = Ui.Combo(engNames, Math.Max(0, Array.IndexOf(engKeys, store.GetStr("chat.engine", "auto")))); eng.Width = Theme.S(220);
+            eng.SelectedIndexChanged += delegate { store.Set("chat.engine", engKeys[eng.SelectedIndex]); ScheduleSave(); };
+            sp.Row("Speech engine", "Online needs Settings → Privacy & security → Speech → Online speech recognition", eng);
+            List<string> langs = Transcriber.OnlineLanguages();
+            foreach (string l in Transcriber.OfflineLanguages()) if (!langs.Contains(l)) langs.Add(l);
+            if (langs.Count == 0) langs.Add("en-US");
+            langs.Sort(StringComparer.OrdinalIgnoreCase);
+            string[] langNames = langs.ConvertAll(l => { try { return new CultureInfo(l).DisplayName + "  (" + l + ")"; } catch { return l; } }).ToArray();
+            ComboBox lang = Ui.Combo(langNames, Math.Max(0, langs.IndexOf(store.GetStr("chat.language", "en-US")))); lang.Width = Theme.S(260);
+            lang.SelectedIndexChanged += delegate { store.Set("chat.language", langs[lang.SelectedIndex]); ScheduleSave(); };
+            sp.Row("Language you speak", null, lang);
+            BoolSetting(sp, "Send to chatbox", "What you say appears in the chatbox (stats pause meanwhile)", "chat.toChatbox", true);
+            NumSetting(sp, "Keep it in the chatbox for", "seconds before your stats come back", "chat.holdSeconds", 8, 2, 60, 1, 0);
+            speechNow = Ui.Label("", Theme.Body, Theme.Accent);
+            speechNow.MaximumSize = new Size(Theme.S(640), 0);
+            sp.Wide(speechNow);
+            page.Controls.Add(sp.Finish());
+
+            // ---- translator
+            SettingsSection tr = new SettingsSection("Translator",
+                "Translates what you say (or type below) before it goes to the chatbox. MyMemory is free with no key (about 5000 characters a day); DeepL and LibreTranslate use your own key / server.");
+            BoolSetting(tr, "Translate", null, "chat.translate", false);
+            string[] provKeys = Array.ConvertAll(Translator.Providers, p => p[0]), provNames = Array.ConvertAll(Translator.Providers, p => p[1]);
+            ComboBox prov = Ui.Combo(provNames, Math.Max(0, Array.IndexOf(provKeys, store.GetStr("chat.provider", "mymemory")))); prov.Width = Theme.S(260);
+            prov.SelectedIndexChanged += delegate { store.Set("chat.provider", provKeys[prov.SelectedIndex]); ScheduleSave(); };
+            tr.Row("Service", null, prov);
+            TextBox key = TextSetting(tr, "API key", "DeepL (free keys end in :fx) or LibreTranslate", "chat.apiKey", "", 260);
+            key.UseSystemPasswordChar = true;
+            TextSetting(tr, "LibreTranslate server", "e.g. https://libretranslate.com or your own (empty = libretranslate.com)", "chat.server", "", 260);
+            string[] fromKeys = new string[Langs.List.Length + 1], fromNames = new string[Langs.List.Length + 1];
+            fromKeys[0] = "auto"; fromNames[0] = "Detect automatically";
+            for (int i = 0; i < Langs.List.Length; i++) { fromKeys[i + 1] = Langs.List[i][0]; fromNames[i + 1] = Langs.List[i][1]; }
+            ComboBox from = Ui.Combo(fromNames, Math.Max(0, Array.IndexOf(fromKeys, store.GetStr("chat.from", "auto"))));
+            from.SelectedIndexChanged += delegate { store.Set("chat.from", fromKeys[from.SelectedIndex]); ScheduleSave(); };
+            tr.Row("From", null, from);
+            string[] toKeys = Array.ConvertAll(Langs.List, l => l[0]), toNames = Array.ConvertAll(Langs.List, l => l[1]);
+            ComboBox to = Ui.Combo(toNames, Math.Max(0, Array.IndexOf(toKeys, store.GetStr("chat.to", "en"))));
+            to.SelectedIndexChanged += delegate { store.Set("chat.to", toKeys[to.SelectedIndex]); ScheduleSave(); };
+            tr.Row("To", null, to);
+            chatToCombo = to;
+            string[] outKeys = { "both", "translation", "original" }, outNames = { "Original + translation", "Translation only", "Original only" };
+            ComboBox outp = Ui.Combo(outNames, Math.Max(0, Array.IndexOf(outKeys, store.GetStr("chat.output", "both")))); outp.Width = Theme.S(220);
+            outp.SelectedIndexChanged += delegate { store.Set("chat.output", outKeys[outp.SelectedIndex]); ScheduleSave(); };
+            tr.Row("In the chatbox", null, outp);
+            transStatus = Ui.Label("", Theme.Small, Theme.Muted);
+            tr.Row("Status", null, transStatus);
+            // type instead of talking
+            TextBox typed = Ui.TextBox(""); typed.Width = Theme.S(420);
+            FlatButton send = new FlatButton("Send", true);
+            Action doSend = delegate
+            {
+                string t0 = typed.Text.Trim();
+                if (t0.Length == 0) return;
+                engine.Chat.Said(t0, true);
+                typed.Text = "";
+            };
+            send.Click += delegate { doSend(); };
+            typed.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; doSend(); } };
+            tr.Row("Type a message", "Enter sends it (translated if Translate is on)", send);
+            tr.Wide(typed);
+            page.Controls.Add(tr.Finish());
+
+            // ---- transcript
+            SettingsSection ts = new SettingsSection("Transcript", "Everything you've said or typed this session, with its translation.");
+            transcriptBox = new TextBox(); transcriptBox.Multiline = true; transcriptBox.ReadOnly = true; transcriptBox.ScrollBars = ScrollBars.Vertical;
+            transcriptBox.Height = Theme.S(170); transcriptBox.BorderStyle = BorderStyle.FixedSingle; transcriptBox.BackColor = Theme.Input;
+            transcriptBox.ForeColor = Theme.Text; transcriptBox.Font = Theme.Body;
+            ts.Wide(transcriptBox);
+            page.Controls.Add(ts.Finish());
+
+            // ---- chatbox status
+            SettingsSection st = new SettingsSection("Chatbox status",
+                "Your own status messages. They take turns as the “Status message” line (a card on the Stats tab, like the other stats).");
+            BoolSetting(st, "Show status messages", null, "chat.status.enabled", true);
+            NumSetting(st, "Change every", "seconds", "chat.status.everySeconds", 10, 3, 600, 1, 0);
+            st.Text("Messages (one per line):");
+            TextBox msgs = new TextBox(); msgs.Multiline = true; msgs.ScrollBars = ScrollBars.Vertical; msgs.AcceptsReturn = true;
+            msgs.Height = Theme.S(120); msgs.BorderStyle = BorderStyle.FixedSingle; msgs.BackColor = Theme.Input; msgs.ForeColor = Theme.Text; msgs.Font = Theme.Body;
+            ArrayList saved = store.Get("chat.status.messages") as ArrayList;
+            if (saved != null) msgs.Text = string.Join("\r\n", Array.ConvertAll(saved.ToArray(), x => Convert.ToString(x)));
+            msgs.TextChanged += delegate
+            {
+                ArrayList list = new ArrayList();
+                foreach (string line in msgs.Text.Replace("\r", "").Split('\n')) if (line.Trim().Length > 0) list.Add(line.Trim());
+                store.Set("chat.status.messages", list); ScheduleSave();
+            };
+            st.Wide(msgs);
+            statusNow = Ui.Label("", Theme.Body, Theme.Accent);
+            statusNow.MaximumSize = new Size(Theme.S(500), 0);
+            FlatButton next = new FlatButton("Next message", false);
+            next.Click += delegate { engine.Chat.NextStatus(); };
+            st.Row("Now showing", null, next);
+            st.Wide(statusNow);
+            page.Controls.Add(st.Finish());
+        }
+
+        void RefreshChat()
+        {
+            if (speechStatus == null) return;
+            ChatFeatures ch = engine.Chat;
+            string s1 = "Status: " + ch.Speech.Status;
+            if (speechStatus.Text != s1) { speechStatus.Text = s1; speechStatus.Size = speechStatus.PreferredSize; }
+            string s2 = ch.Partial.Length > 0 ? "🎤 " + ch.Partial : "";
+            if (speechNow.Text != s2) { speechNow.Text = s2; speechNow.Size = speechNow.PreferredSize; }
+            string s3 = ch.TranslateStatus;
+            if (transStatus.Text != s3) { transStatus.Text = s3; transStatus.Size = transStatus.PreferredSize; transStatus.Left = transStatus.Parent.Width - Theme.S(18) - transStatus.Width; }
+            string s4 = ch.CurrentStatus(CurrentConfigForStatus()) ?? "(nothing: add messages above, and keep the switch on)";
+            if (statusNow.Text != s4) { statusNow.Text = s4; statusNow.Size = statusNow.PreferredSize; }
+            if (ch.Version != transcriptVersion)
+            {
+                transcriptVersion = ch.Version;
+                StringBuilder sb = new StringBuilder();
+                foreach (ChatLine l in ch.History())
+                {
+                    sb.Append("[").Append(l.Time.ToString("HH:mm")).Append("] ").Append(l.Typed ? "⌨ " : "").Append(l.Text);
+                    if (!string.IsNullOrEmpty(l.Translation)) sb.Append("  →  ").Append(l.Translation);
+                    if (!string.IsNullOrEmpty(l.Error)) sb.Append("  (").Append(l.Error).Append(")");
+                    sb.Append("\r\n");
+                }
+                transcriptBox.Text = sb.ToString();
+                transcriptBox.SelectionStart = transcriptBox.TextLength; transcriptBox.ScrollToCaret();
+            }
+        }
+
+        // the status preview reads the settings as they are in the window right now
+        Config CurrentConfigForStatus()
+        {
+            Config c = new Config();
+            c.StatusOn = store.GetBool("chat.status.enabled", true);
+            c.StatusSeconds = Math.Max(3, (int)store.GetNum("chat.status.everySeconds", 10));
+            ArrayList m = store.Get("chat.status.messages") as ArrayList;
+            c.StatusMessages = new List<string>();
+            if (m != null) foreach (object o in m) c.StatusMessages.Add(Convert.ToString(o));
+            return c;
+        }
+
         // ------------------------------------------------------------ Tracking page
         Label smoothStatus, calStatus;
 
@@ -1684,7 +1837,9 @@ namespace OscStats
                 new[] { "bat:show", "battery.overlay", "1" }, new[] { "bat:hideback", "battery.hideBack", "1" }, new[] { "bat:low", "battery.lowWarning", "1" },
                 new[] { "dc:ptt", "discord.pushToTalk", "0" }, new[] { "dc:autoptt", "discord.autoPushToTalk", "1" },
                 new[] { "dc:popups", "discord.popups", "1" }, new[] { "dc:emotes", "discord.customEmotes7tv", "1" },
-                new[] { "opt:updates", "ui.checkUpdates", "1" } };
+                new[] { "opt:updates", "ui.checkUpdates", "1" },
+                new[] { "chat:listen", "chat.listen", "0" }, new[] { "chat:tochat", "chat.toChatbox", "1" },
+                new[] { "chat:translate", "chat.translate", "0" }, new[] { "chat:status", "chat.status.enabled", "1" } };
             foreach (string[] f in flips)
                 if (a == f[0])
                 {
@@ -1693,6 +1848,17 @@ namespace OscStats
                     return;
                 }
             if (a == "dc:rpc") { TogglePresence(); return; }
+            if (a == "chat:to:next")
+            {
+                if (chatToCombo != null && chatToCombo.Items.Count > 0) chatToCombo.SelectedIndex = (chatToCombo.SelectedIndex + 1) % chatToCombo.Items.Count;   // saves
+                return;
+            }
+            if (a.StartsWith("chat:statussec:"))
+            {
+                int step; if (!int.TryParse(a.Substring(15), out step)) return;
+                store.Set("chat.status.everySeconds", Math.Max(3, Math.Min(600, (int)store.GetNum("chat.status.everySeconds", 10) + step)));
+                ScheduleSave(); return;
+            }
             if (a.StartsWith("ov:opacity:"))
             {
                 int step; if (!int.TryParse(a.Substring(11), out step)) return;
@@ -1845,6 +2011,7 @@ namespace OscStats
             RefreshDiscord();
             RefreshDevices();
             RefreshTracking();
+            RefreshChat();
             // settings changed from the SteamVR dashboard panel
             string req;
             bool rebuild = false;

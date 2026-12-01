@@ -73,6 +73,8 @@ namespace OscStats
         }
 
         public readonly Calibrator Calibration = new Calibrator();
+        public readonly ChatFeatures Chat = new ChatFeatures();
+        string pendingSay; bool typingSent;
         bool calWasConnected;
 
         // ---- OpenVR-SmoothTracking: send the 3 smoothing values to its driver whenever they (or the controllers) change
@@ -185,6 +187,7 @@ namespace OscStats
             vr.ApplyConfig(cfg);
             Calibration.LoadProfile(cfg);
             Calibration.SaveProfile = delegate (string json) { UiRequests.Enqueue("calibration:" + json); };
+            Chat.Apply(cfg);
             vd.Enabled = cfg.VdEnabled;
             vd.Start();
             if (!nowPlayingStarted) { nowPlayingStarted = true; nowPlaying.Start(); vrcVideo.Start(); Presence.Start(); }
@@ -228,6 +231,7 @@ namespace OscStats
                             cfg = n;
                             vr.ApplyConfig(cfg);
                             Calibration.LoadProfile(cfg);
+                            Chat.Apply(cfg);
                             guard.Apply(cfg);
                             Discord.Apply(cfg);
                             ApplyPopups(cfg);
@@ -330,6 +334,7 @@ namespace OscStats
                             else if (act.StartsWith("attach:")) { vr.SetAttach(act.Substring(7)); Log("Overlay attached to " + vr.Attach); }
                             else if (act == "discord:mute") Discord.ToggleMute();
                             else if (act == "discord:deafen") Discord.ToggleDeafen();
+                            else if (act == "chat:status:next") Chat.NextStatus();
                             else if (act == "test-popup") Popups.Handle("{\"command\":\"SendNotification\",\"jsonData\":\"{\\\"title\\\":\\\"OSC Stats\\\",\\\"content\\\":\\\"This is how Discord messages will pop up in VR.\\\",\\\"timeout\\\":5}\"}", false);
                             else if (act == "cal:calibrate") { if (Calibration.Busy) Calibration.RequestCancel(); else Calibration.RequestCalibrate(); }
                             else if (act == "cal:clear") Calibration.RequestClear();
@@ -469,6 +474,7 @@ namespace OscStats
                             Presence.StartUnix = upt.HasValue ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() - (long)upt.Value.TotalSeconds : 0;
                         }
                         else Presence.Details = null;
+                        values["status"] = Chat.CurrentStatus(cfg);   // your status messages, taking turns
                         ChatboxPreview = Clip(Formatter.Render(cfg.ChatboxTemplate, values, cfg.HideUnavailableLines));
                         OverlayPreview = Formatter.Render(cfg.OverlayTemplate, values, cfg.HideUnavailableLines);
                     }
@@ -479,6 +485,20 @@ namespace OscStats
                         vr.Draw(OverlayPreview);
                     }
 
+                    // Chat tab: what you said (or typed), maybe translated; stats wait while it's shown
+                    string say = Chat.TakePending();
+                    if (say != null) pendingSay = say;
+                    if (Chat.Typing != typingSent && chatOn) { typingSent = Chat.Typing; osc.Typing(typingSent); }
+                    if (pendingSay != null && chatOn && (now - lastChatSend).TotalMilliseconds >= 1600)
+                    {
+                        osc.Chatbox(Clip(pendingSay));
+                        if (typingSent) { osc.Typing(false); typingSent = false; }
+                        pendingSay = null;
+                        chatboxShowing = true;
+                        lastChatSend = DateTime.Now;
+                        nextChat = now.AddSeconds(cfg.SpeechHoldSeconds);   // stats come back after this
+                    }
+
                     if (cfg.ChatboxEnabled && chatOn && !guard.Paused && now >= nextChat)
                     {
                         nextChat = now.AddSeconds(cfg.ChatboxSeconds);
@@ -486,7 +506,7 @@ namespace OscStats
                         chatboxShowing = true;
                         lastChatSend = DateTime.Now;
                     }
-                    else if (!cfg.ChatboxEnabled && chatboxShowing) { osc.Chatbox(""); chatboxShowing = false; }
+                    else if (!cfg.ChatboxEnabled && chatboxShowing && now >= nextChat) { osc.Chatbox(""); chatboxShowing = false; }   // (after a speech message's time)
 
                     Thread.Sleep(50);
                 }
@@ -598,6 +618,15 @@ namespace OscStats
             s.DcMuted = Discord.Muted; s.DcDeafened = Discord.Deafened; s.DcPttActive = Discord.PttActive; s.DcTalking = Discord.Talking;
             s.DcPtt = cfg.DiscordManualPtt; s.DcAutoPtt = cfg.DiscordAutoPtt; s.DcPopups = cfg.DiscordPopups; s.DcEmotes = cfg.PopupEmoteLookup; s.DcRpc = cfg.RpcEnabled;
             s.DcPopupStatus = "Popups: " + (Popups.Status ?? "");
+            // Chat
+            s.ChatListen = cfg.ChatListen; s.ChatToChatbox = cfg.ChatToChatbox; s.ChatTranslate = cfg.Translate;
+            s.ChatTo = Langs.Name(cfg.TransTo); s.ChatSpeechStatus = Chat.Speech.Status ?? ""; s.ChatPartial = Chat.Partial ?? "";
+            foreach (string[] p in Translator.Providers) if (p[0] == cfg.TransProvider) s.ChatProvider = p[1].Split(' ')[0];
+            List<ChatLine> hist = Chat.History();
+            for (int i = Math.Max(0, hist.Count - 6); i < hist.Count; i++)
+                s.ChatLines.Add(hist[i].Text + (string.IsNullOrEmpty(hist[i].Translation) ? "" : "  →  " + hist[i].Translation));
+            s.StatusOn = cfg.StatusOn; s.StatusNow = Chat.CurrentStatus(cfg) ?? ""; s.StatusSeconds = cfg.StatusSeconds;
+            s.StatusCount = cfg.StatusMessages.FindAll(m => m.Trim().Length > 0).Count;
             // Options
             s.CheckUpdates = cfg.CheckUpdates; s.Version = Updater.CurrentText;
             s.LossOn = cfg.LossPrediction; s.LossStatus = Calibration.DriverFound ? (Calibration.LossStatus ?? "") : "Needs Space Calibrator's driver";

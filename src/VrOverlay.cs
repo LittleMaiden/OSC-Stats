@@ -728,7 +728,7 @@ namespace OscStats
             }
         }
 
-        static float RichText(Graphics g, string text, Font font, Brush brush, RectangleF r, int maxLines, bool draw)
+        internal static float RichText(Graphics g, string text, Font font, Brush brush, RectangleF r, int maxLines, bool draw)
         {
             float lineH = font.Height * 1.12f, em = font.Size * 1.15f, x = 0, y = 0;
             int line = 1;
