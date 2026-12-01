@@ -62,20 +62,33 @@ namespace OscStats
             return l;
         }
 
+        MicCapture mic;
+        MicInfo micInfo;
+
         // engine: "online", "offline" or "auto" (online, falling back to offline)
-        public void Start(string engine, string language)
+        // micName: "" = Windows' default microphone; another mic means the offline engine (online can't pick a mic)
+        public void Start(string engine, string language, string micName)
         {
             Stop();
             Engine = engine; Language = language;
+            micInfo = null;
+            string micNote = "";
+            if (!string.IsNullOrEmpty(micName))
+            {
+                micInfo = Mics.List().Find(m => m.Name == micName);
+                if (micInfo == null) micNote = " · “" + micName + "” isn't connected, using Windows' default mic";
+                else if (engine != "offline") { micNote = " · using the offline engine for the chosen mic (online speech always uses Windows' default mic)"; engine = "offline"; }
+            }
             string why = null;
             if (engine != "offline")
             {
                 why = StartOnline(language);
-                if (why == null) { Running = true; Status = "Listening (online, " + language + ")"; return; }
+                if (why == null) { Running = true; Status = "Listening (online, " + language + ", Windows' default mic)" + micNote; return; }
                 if (engine == "online") { Status = why; return; }
             }
             string w2 = StartOffline(language);
-            if (w2 == null) { Running = true; Status = "Listening (offline, " + offlineLang + ")" + (why != null ? " · online speech unavailable: " + why : ""); return; }
+            string micName2 = micInfo != null ? micInfo.Name : "Windows' default mic";
+            if (w2 == null) { Running = true; Status = "Listening (offline, " + offlineLang + ", " + micName2 + ")" + (why != null ? " · online speech unavailable: " + why : "") + micNote; return; }
             Status = (why != null ? why + " · " : "") + w2;
         }
 
@@ -84,7 +97,8 @@ namespace OscStats
             Running = false;
             try { if (online != null) { Wait(online.ContinuousRecognitionSession.StopAsync()); online.Dispose(); } } catch { }
             try { if (offline != null) { offline.RecognizeAsyncCancel(); offline.Dispose(); } } catch { }
-            online = null; offline = null;
+            try { if (mic != null) mic.Dispose(); } catch { }
+            online = null; offline = null; mic = null;
             Status = "Off";
         }
 
@@ -133,7 +147,13 @@ namespace OscStats
                 offlineLang = use;
                 System.Speech.Recognition.SpeechRecognitionEngine eng = new System.Speech.Recognition.SpeechRecognitionEngine(new CultureInfo(use));
                 eng.LoadGrammar(new System.Speech.Recognition.DictationGrammar());
-                eng.SetInputToDefaultAudioDevice();
+                if (micInfo != null)
+                {
+                    // the chosen microphone, recorded by us (16 kHz 16-bit mono)
+                    mic = new MicCapture(micInfo.WaveIndex);
+                    eng.SetInputToAudioStream(mic.Stream, new System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, System.Speech.AudioFormat.AudioBitsPerSample.Sixteen, System.Speech.AudioFormat.AudioChannel.Mono));
+                }
+                else eng.SetInputToDefaultAudioDevice();
                 eng.SpeechHypothesized += (s, e) => { Action<string> p = Partial; if (p != null) p(e.Result.Text); };
                 eng.SpeechRecognized += (s, e) =>
                 {
@@ -266,12 +286,12 @@ namespace OscStats
         public void Apply(Config c)
         {
             cfg = c;
-            string sig = c.ChatListen ? c.ChatEngine + "|" + c.ChatLanguage : "off";
+            string sig = c.ChatListen ? c.ChatEngine + "|" + c.ChatLanguage + "|" + c.ChatMic : "off";
             if (sig == runningSig) return;
             runningSig = sig;
             ThreadPool.QueueUserWorkItem(delegate
             {
-                try { if (c.ChatListen) Speech.Start(c.ChatEngine, c.ChatLanguage); else Speech.Stop(); }
+                try { if (c.ChatListen) Speech.Start(c.ChatEngine, c.ChatLanguage, c.ChatMic); else Speech.Stop(); }
                 catch (Exception e) { Speech.Status = "Speech failed: " + e.Message; }
                 OscStats.Engine.Log("Speech to text: " + Speech.Status + ".");
             });

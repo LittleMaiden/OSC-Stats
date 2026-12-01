@@ -98,7 +98,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
 - **Chat**:
   - **Speech to text**: **Listen** turns what you say into text in the VRChat chatbox, with the typing bubble while you talk. Your stats pause for **Keep it in the chatbox for** seconds (default 8).
     - **Speech engine**: **Online** is Windows' online dictation (best quality, many languages; turn on Settings → Privacy & security → Speech → Online speech recognition). **Offline** is Windows' desktop speech engine (no internet; English US/UK by default). **Auto** uses online and falls back to offline, saying why.
-    - Pick the **language you speak**. It uses Windows' default microphone, so in VR set your headset's mic as the default.
+    - Pick the **language you speak** and the **Microphone**: Windows' default, or any mic by its full name, such as your headset's or Virtual Desktop's. The list re-scans whenever you open it. A specific mic uses the offline engine, because Windows' online dictation always listens to the default mic. The VR panel's CHAT tab has a **MIC → CHANGE** button too.
   - **Translator**: translates what you say (or type) before it goes to the chatbox.
     - **Services**: **MyMemory** (free, no key, about 5000 characters a day), **DeepL** (your API key; free keys end in `:fx`) or **LibreTranslate** (your own server, or a key).
     - **From** (or Detect) and **To**, from 32 languages.

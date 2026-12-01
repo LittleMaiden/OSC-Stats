@@ -37,7 +37,7 @@ namespace OscStats
         public string DcPopupStatus = "";
         // Chat
         public bool ChatListen, ChatToChatbox, ChatTranslate, StatusOn;
-        public string ChatTo = "", ChatSpeechStatus = "", ChatPartial = "", StatusNow = "", ChatProvider = "";
+        public string ChatTo = "", ChatSpeechStatus = "", ChatPartial = "", StatusNow = "", ChatProvider = "", ChatMic = "";
         public List<string> ChatLines = new List<string>();
         public int StatusSeconds = 10, StatusCount;
         // Options
@@ -51,7 +51,7 @@ namespace OscStats
                 OvFit, OvHideBack, OvOpacity, OvWidth, OverlayPreview, BatShow, BatRight, BatHideBack, BatLow, BatWarn,
                 SmoothOn, SmoothHmd, SmoothCtrl, SmoothTrk, SmoothStatus, CalStatus, CalRef, CalTarget, CalBusy, CalEnabled, CalContinuous, CalHide,
                 CalCheck, CalMm, LossOn, LossStatus, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPopups, DcEmotes, DcRpc, DcPopupStatus,
-                CheckUpdates, Version, ChatListen, ChatToChatbox, ChatTranslate, StatusOn, ChatTo, ChatSpeechStatus, ChatPartial, StatusNow, ChatProvider,
+                CheckUpdates, Version, ChatListen, ChatToChatbox, ChatTranslate, StatusOn, ChatTo, ChatSpeechStatus, ChatPartial, StatusNow, ChatProvider, ChatMic,
                 string.Join("¦", ChatLines.ToArray()), StatusSeconds, StatusCount })
                 b.Append(o).Append('|');
             foreach (VrDevice d in Devices) b.Append(d.Name).Append(d.Percent).Append(d.Charging).Append(d.Show).Append(';');
@@ -449,14 +449,23 @@ namespace OscStats
             FillRound(g, left, 18, Card, Border);
             float y = left.Y + 18;
             g.DrawString("SPEECH TO TEXT", section, Brush(Muted), left.X + 24, y); y += 40;
-            y = SwitchRow(g, body, left, y, "Listen", s.ChatListen, "dash:chat:listen", 54);
-            y = SwitchRow(g, body, left, y, "Send to chatbox", s.ChatToChatbox, "dash:chat:tochat", 54);
-            y = SwitchRow(g, body, left, y, "Translate (" + s.ChatProvider + ")", s.ChatTranslate, "dash:chat:translate", 54);
-            g.DrawString("TO", small, Brush(Muted), left.X + 24, y + 4);
+            y = SwitchRow(g, body, left, y, "Listen", s.ChatListen, "dash:chat:listen", 50);
+            // microphone
+            using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center })
+            {
+                g.DrawString("MIC", small, Brush(Muted), left.X + 24, y + 12);
+                RectangleF mc = new RectangleF(left.Right - 24 - 120, y + 2, 120, 40);
+                g.DrawString(s.ChatMic, small, Brush(Text), new RectangleF(left.X + 74, y + 2, mc.X - left.X - 84, 40), one);
+                Button(g, pill, mc, "CHANGE", false, "dash:chat:mic:next");
+            }
+            y += 48;
+            y = SwitchRow(g, body, left, y, "Send to chatbox", s.ChatToChatbox, "dash:chat:tochat", 50);
+            y = SwitchRow(g, body, left, y, "Translate (" + s.ChatProvider + ")", s.ChatTranslate, "dash:chat:translate", 50);
+            g.DrawString("TO", small, Brush(Muted), left.X + 24, y + 12);
             RectangleF change = new RectangleF(left.Right - 24 - 120, y + 2, 120, 40);
-            g.DrawString(s.ChatTo, body, Brush(s.ChatTranslate ? Text : Muted), left.X + 64, y + 6);
+            g.DrawString(s.ChatTo, body, Brush(s.ChatTranslate ? Text : Muted), left.X + 74, y + 6);
             Button(g, pill, change, "CHANGE", false, "dash:chat:to:next");
-            y += 52;
+            y += 48;
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
             {
                 g.DrawString(s.ChatSpeechStatus, small, Brush(Muted), new RectangleF(left.X + 24, y, left.Width - 48, 48), wrap);

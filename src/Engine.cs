@@ -620,7 +620,7 @@ namespace OscStats
             s.DcPopupStatus = "Popups: " + (Popups.Status ?? "");
             // Chat
             s.ChatListen = cfg.ChatListen; s.ChatToChatbox = cfg.ChatToChatbox; s.ChatTranslate = cfg.Translate;
-            s.ChatTo = Langs.Name(cfg.TransTo); s.ChatSpeechStatus = Chat.Speech.Status ?? ""; s.ChatPartial = Chat.Partial ?? "";
+            s.ChatTo = Langs.Name(cfg.TransTo); s.ChatMic = string.IsNullOrEmpty(cfg.ChatMic) ? "Windows default" : cfg.ChatMic; s.ChatSpeechStatus = Chat.Speech.Status ?? ""; s.ChatPartial = Chat.Partial ?? "";
             foreach (string[] p in Translator.Providers) if (p[0] == cfg.TransProvider) s.ChatProvider = p[1].Split(' ')[0];
             List<ChatLine> hist = Chat.History();
             for (int i = Math.Max(0, hist.Count - 6); i < hist.Count; i++)

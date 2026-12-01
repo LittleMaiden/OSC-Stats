@@ -1584,7 +1584,7 @@ namespace OscStats
         // ------------------------------------------------------------ Chat page: speech to text, translator, status messages
         Label speechStatus, speechNow, transStatus, statusNow;
         TextBox transcriptBox;
-        ComboBox chatToCombo;
+        ComboBox chatToCombo, chatMicCombo; Action chatFillMics;
         int transcriptVersion = -1;
 
         void BuildChatPage(FlowLayoutPanel page)
@@ -1600,6 +1600,36 @@ namespace OscStats
             ComboBox eng = Ui.Combo(engNames, Math.Max(0, Array.IndexOf(engKeys, store.GetStr("chat.engine", "auto")))); eng.Width = Theme.S(220);
             eng.SelectedIndexChanged += delegate { store.Set("chat.engine", engKeys[eng.SelectedIndex]); ScheduleSave(); };
             sp.Row("Speech engine", "Online needs Settings → Privacy & security → Speech → Online speech recognition", eng);
+            // microphone: Windows' default, or a specific one (re-scanned whenever the list opens)
+            ComboBox micBox = Ui.Combo(new string[0], 0); micBox.Width = Theme.S(330);
+            bool micFilling = false;
+            Action fillMics = delegate
+            {
+                micFilling = true;
+                try
+                {
+                    string want = store.GetStr("chat.microphone", "");
+                    micBox.Items.Clear();
+                    micBox.Items.Add("Windows default microphone");
+                    foreach (MicInfo m in Mics.List()) micBox.Items.Add(m.Name);
+                    int sel = 0;
+                    for (int i = 1; i < micBox.Items.Count; i++) if ((string)micBox.Items[i] == want) sel = i;
+                    if (want.Length > 0 && sel == 0) { micBox.Items.Add(want + "  (not connected)"); sel = micBox.Items.Count - 1; }
+                    micBox.SelectedIndex = sel;
+                }
+                finally { micFilling = false; }
+            };
+            fillMics();
+            micBox.DropDown += delegate { fillMics(); };
+            micBox.SelectedIndexChanged += delegate
+            {
+                if (micFilling) return;
+                string item = (string)micBox.SelectedItem;
+                if (item.EndsWith("  (not connected)")) return;
+                store.Set("chat.microphone", micBox.SelectedIndex == 0 ? "" : item); ScheduleSave();
+            };
+            sp.Row("Microphone", "A specific mic uses the offline engine (online always uses Windows' default)", micBox);
+            chatMicCombo = micBox; chatFillMics = fillMics;
             List<string> langs = Transcriber.OnlineLanguages();
             foreach (string l in Transcriber.OfflineLanguages()) if (!langs.Contains(l)) langs.Add(l);
             if (langs.Count == 0) langs.Add("en-US");
@@ -1848,6 +1878,18 @@ namespace OscStats
                     return;
                 }
             if (a == "dc:rpc") { TogglePresence(); return; }
+            if (a == "chat:mic:next")
+            {
+                if (chatMicCombo == null) return;
+                if (chatFillMics != null) chatFillMics();
+                int n = chatMicCombo.Items.Count, i = chatMicCombo.SelectedIndex;
+                for (int k = 1; k <= n; k++)   // next connected mic (skip a "not connected" entry)
+                {
+                    int j = (i + k) % n;
+                    if (!((string)chatMicCombo.Items[j]).EndsWith("  (not connected)")) { chatMicCombo.SelectedIndex = j; break; }
+                }
+                return;
+            }
             if (a == "chat:to:next")
             {
                 if (chatToCombo != null && chatToCombo.Items.Count > 0) chatToCombo.SelectedIndex = (chatToCombo.SelectedIndex + 1) % chatToCombo.Items.Count;   // saves

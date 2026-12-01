@@ -61,6 +61,7 @@ namespace OscStats
         // Chat tab: speech to text, translator, status messages
         public bool ChatListen = false, ChatToChatbox = true, Translate = false, StatusOn = true;
         public string ChatEngine = "auto", ChatLanguage = "en-US", ChatOutput = "both";
+        public string ChatMic = "";   // "" = Windows' default microphone
         public double SpeechHoldSeconds = 8;
         public string TransProvider = "mymemory", TransKey = "", TransServer = "", TransFrom = "auto", TransTo = "en";
         public int StatusSeconds = 10;
@@ -217,6 +218,7 @@ namespace OscStats
                 c.ChatListen = Bool(ch, "listen", c.ChatListen);
                 c.ChatEngine = Str(ch, "engine", c.ChatEngine);
                 c.ChatLanguage = Str(ch, "language", c.ChatLanguage);
+                c.ChatMic = Str(ch, "microphone", c.ChatMic);
                 c.ChatToChatbox = Bool(ch, "toChatbox", c.ChatToChatbox);
                 c.SpeechHoldSeconds = Math.Max(2, Math.Min(60, Num(ch, "holdSeconds", c.SpeechHoldSeconds)));
                 c.ChatOutput = Str(ch, "output", c.ChatOutput);
