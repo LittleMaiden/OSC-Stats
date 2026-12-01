@@ -7,8 +7,8 @@ using System.Threading;
 using System.Windows.Forms;
 
 // The app version. Bump it for every GitHub release (the release tag is "v" + this, e.g. v1.0.0).
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
 [assembly: System.Reflection.AssemblyTitle("OSC Stats")]
 [assembly: System.Reflection.AssemblyProduct("OSC Stats")]
 
