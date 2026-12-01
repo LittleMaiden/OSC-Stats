@@ -482,7 +482,7 @@ namespace OscStats
             c.DropDownStyle = ComboBoxStyle.DropDownList; c.FlatStyle = FlatStyle.Flat;
             c.BackColor = Theme.Input; c.ForeColor = Theme.Text; c.Font = Theme.Body;
             c.Items.AddRange(items);
-            c.SelectedIndex = Math.Max(0, Math.Min(items.Length - 1, selected));
+            if (items.Length > 0) c.SelectedIndex = Math.Max(0, Math.Min(items.Length - 1, selected));
             c.Width = Theme.S(160);
             return c;
         }

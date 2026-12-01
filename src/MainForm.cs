@@ -1516,19 +1516,88 @@ namespace OscStats
             s.Row("Reset", "Headset 30, controllers 10, trackers 30", reset);
             page.Controls.Add(s.Finish());
 
-            SettingsSection c = new SettingsSection("Space Calibrator",
-                "Lines up devices from a different tracking system (e.g. Lighthouse / Tundra trackers with a Quest headset). The calibration runs in Space Calibrator's own window in the SteamVR dashboard.");
-            calStatus = Ui.Label("", Theme.Small, Theme.Muted);
-            c.Row("Status", null, calStatus);
-            FlatButton open = new FlatButton("Open Space Calibrator", true);
-            open.Click += delegate
+            SettingsSection c = new SettingsSection("Space calibration",
+                "Lines up devices from a second tracking system (e.g. Lighthouse / Tundra trackers) with your headset's system (e.g. Quest). OSC Stats does the calibration itself; it only needs the SteamVR driver that comes with Space Calibrator (free on Steam).");
+            calStatus = Ui.Label("", Theme.Body, Theme.Accent);
+            calStatus.MaximumSize = new Size(Theme.S(640), 0);
+            c.Wide(calStatus);
+            calWarn = Ui.Label("", Theme.Small, Theme.Warn);
+            calWarn.MaximumSize = new Size(Theme.S(640), 0);
+            c.Wide(calWarn);
+            calRef = Ui.Combo(new string[0], 0); calRef.Width = Theme.S(330);
+            calRef.SelectedIndexChanged += delegate { if (!calFilling && calRef.SelectedItem is CalDevice) { store.Set("tracking.calibration.referenceDevice", ((CalDevice)calRef.SelectedItem).Serial); ScheduleSave(); } };
+            c.Row("Reference device", "From the headset's system (headset or a controller)", calRef);
+            calTarget = Ui.Combo(new string[0], 0); calTarget.Width = Theme.S(330);
+            calTarget.SelectedIndexChanged += delegate { if (!calFilling && calTarget.SelectedItem is CalDevice) { store.Set("tracking.calibration.targetDevice", ((CalDevice)calTarget.SelectedItem).Serial); ScheduleSave(); } };
+            c.Row("Target device", "From the other system (a tracker or controller)", calTarget);
+            calButton = new FlatButton("Calibrate (15 s)", true); calButton.Width = Theme.S(170);
+            calButton.Click += delegate
             {
-                string err = SpaceCalibrator.Open();
-                if (err != null) PromptDialog.Ask(this, "Space Calibrator", err, "OK");
-                else Engine.Log("Space Calibrator opened: it's in the SteamVR dashboard.");
+                if (engine.Calibration.Busy) { engine.Calibration.RequestCancel(); return; }
+                SaveNow();   // the engine reads the chosen devices from config.json
+                engine.Calibration.RequestCalibrate();
             };
-            c.Row("Calibrate", "Opens it; then find it in the SteamVR dashboard", open);
+            c.Row("Calibrate", "Hold the two devices tightly together, then slowly move and turn them in every direction", calButton);
+            calUse = BoolSetting(c, "Use calibration", "Applies the offset to every device of the target system", "tracking.calibration.enabled", false);
+            BoolSetting(c, "Continuous calibration", "For a tracker fixed to the headset or a controller: keeps re-aligning while you play", "tracking.calibration.continuous", false);
+            FlatButton clear = new FlatButton("Clear calibration", false);
+            clear.Click += delegate
+            {
+                if (PromptDialog.Ask(this, "Clear calibration", "Remove the calibration? Devices of the other tracking system go back to their own positions.", "Clear", "Cancel") == 0)
+                    engine.Calibration.RequestClear();
+            };
+            c.Row("Clear", "Removes the offset from all devices", clear);
             page.Controls.Add(c.Finish());
+        }
+
+        ComboBox calRef, calTarget;
+        FlatButton calButton;
+        ToggleSwitch calUse;
+        Label calWarn;
+        bool calFilling;
+        string calDevSig;
+
+        void FillCalCombos()
+        {
+            Calibrator cal = engine.Calibration;
+            List<CalDevice> devs = cal.Devices;
+            string sig = cal.HmdSystem + "|" + string.Join("|", devs.ConvertAll(d => d.Serial + d.Name).ToArray());
+            if (sig == calDevSig) return;
+            calDevSig = sig;
+            calFilling = true;
+            try
+            {
+                string refSel = store.GetStr("tracking.calibration.referenceDevice", ""), tgtSel = store.GetStr("tracking.calibration.targetDevice", "");
+                calRef.Items.Clear(); calTarget.Items.Clear();
+                foreach (CalDevice d in devs)
+                {
+                    if (d.System == cal.HmdSystem) calRef.Items.Add(d); else calTarget.Items.Add(d);
+                }
+                for (int i = 0; i < calRef.Items.Count; i++) if (((CalDevice)calRef.Items[i]).Serial == refSel) calRef.SelectedIndex = i;
+                for (int i = 0; i < calTarget.Items.Count; i++) if (((CalDevice)calTarget.Items[i]).Serial == tgtSel) calTarget.SelectedIndex = i;
+                // sensible picks when nothing is chosen yet: the headset, and the first other-system device
+                if (calRef.SelectedIndex < 0 && calRef.Items.Count > 0)
+                {
+                    int h = 0; for (int i = 0; i < calRef.Items.Count; i++) if (((CalDevice)calRef.Items[i]).IsHmd) h = i;
+                    calRef.SelectedIndex = h; store.Set("tracking.calibration.referenceDevice", ((CalDevice)calRef.Items[h]).Serial); ScheduleSave();
+                }
+                if (calTarget.SelectedIndex < 0 && calTarget.Items.Count > 0)
+                { calTarget.SelectedIndex = 0; store.Set("tracking.calibration.targetDevice", ((CalDevice)calTarget.Items[0]).Serial); ScheduleSave(); }
+            }
+            finally { calFilling = false; }
+        }
+
+        // a calibration result from the engine -> config.json
+        void SaveCalibration(string json)
+        {
+            try
+            {
+                Dictionary<string, object> d = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+                foreach (KeyValuePair<string, object> kv in d) store.Set("tracking.calibration." + kv.Key, kv.Value);
+                if (calUse != null && d.ContainsKey("enabled") && d["enabled"] is bool) calUse.SetSilently((bool)d["enabled"]);
+                ScheduleSave();
+            }
+            catch (Exception e) { Engine.Log("Couldn't save the calibration: " + e.Message); }
         }
 
         void RefreshTracking()
@@ -1536,10 +1605,17 @@ namespace OscStats
             if (smoothStatus == null) return;
             string s = engine.SmoothingStatus ?? "";
             if (smoothStatus.Text != s) { smoothStatus.Text = s; smoothStatus.Size = smoothStatus.PreferredSize; smoothStatus.Left = smoothStatus.Parent.Width - Theme.S(18) - smoothStatus.Width; }
+            Calibrator cal = engine.Calibration;
+            string st = !engine.VrConnected ? "SteamVR isn't running" : (cal.Status.Length > 0 ? cal.Status : "Starting…");
+            if (calStatus.Text != st) { calStatus.Text = st; calStatus.Size = calStatus.PreferredSize; }
+            string bt = cal.Busy ? "Cancel" : "Calibrate (15 s)";
+            if (calButton.Text != bt) { calButton.Text = bt; calButton.Invalidate(); }
             if (DateTime.Now < nextCalCheck) return;
             nextCalCheck = DateTime.Now.AddSeconds(2);
-            string c = !SpaceCalibrator.Installed ? "Not installed (free on Steam)" : SpaceCalibrator.Running ? "Running" : "Installed, not running";
-            if (calStatus.Text != c) { calStatus.Text = c; calStatus.Size = calStatus.PreferredSize; calStatus.Left = calStatus.Parent.Width - Theme.S(18) - calStatus.Width; }
+            FillCalCombos();
+            string w = SpaceCalibrator.Running ? "⚠  Space Calibrator's own app is running. Close it, or it and OSC Stats will fight over the offsets." :
+                       (!SpaceCalibrator.Installed ? "⚠  Space Calibrator isn't installed. Its SteamVR driver is needed (get it free on Steam)." : "");
+            if (calWarn.Text != w) { calWarn.Text = w; calWarn.Size = calWarn.PreferredSize; }
         }
         DateTime nextCalCheck = DateTime.MinValue;
 
@@ -1564,6 +1640,7 @@ namespace OscStats
             while (engine.UiRequests.TryDequeue(out req))
             {
                 if (req == "presence") TogglePresence();
+                else if (req.StartsWith("calibration:")) SaveCalibration(req.Substring(12));
                 else if (req.StartsWith("mode:")) { store.Set("outputMode", req.Substring(5)); SyncModePills(); ScheduleSave(); }
                 else if (req.StartsWith("custom:"))
                 {

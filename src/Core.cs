@@ -45,6 +45,10 @@ namespace OscStats
         // Tracking tab: OpenVR-SmoothTracking strength per device type (0-100)
         public bool SmoothingOn = true;
         public int SmoothHmd = 30, SmoothControllers = 10, SmoothTrackers = 30;
+        // Tracking tab: space calibration (target tracking system -> headset's system)
+        public bool CalEnabled = false, CalContinuous = false;
+        public string CalRefSerial = "", CalTargetSerial = "", CalTargetSystem = "";
+        public double[] CalT, CalQ;   // translation (m), rotation quaternion w,x,y,z; null = not calibrated
         // per device (by serial): shown on the battery overlay, and your own name for it
         public Dictionary<string, bool> BatteryDeviceShow = new Dictionary<string, bool>();
         public Dictionary<string, string> BatteryDeviceName = new Dictionary<string, string>();
@@ -189,6 +193,18 @@ namespace OscStats
                 c.SmoothHmd = Math.Max(0, Math.Min(100, (int)Num(tr, "hmd", c.SmoothHmd)));
                 c.SmoothControllers = Math.Max(0, Math.Min(100, (int)Num(tr, "controllers", c.SmoothControllers)));
                 c.SmoothTrackers = Math.Max(0, Math.Min(100, (int)Num(tr, "trackers", c.SmoothTrackers)));
+                object co;
+                if (tr.TryGetValue("calibration", out co) && co is Dictionary<string, object>)
+                {
+                    Dictionary<string, object> cal = (Dictionary<string, object>)co;
+                    c.CalEnabled = Bool(cal, "enabled", c.CalEnabled);
+                    c.CalContinuous = Bool(cal, "continuous", c.CalContinuous);
+                    c.CalRefSerial = Str(cal, "referenceDevice", "");
+                    c.CalTargetSerial = Str(cal, "targetDevice", "");
+                    c.CalTargetSystem = Str(cal, "targetSystem", "");
+                    c.CalT = Doubles(cal, "translation", 3);
+                    c.CalQ = Doubles(cal, "rotation", 4);
+                }
             }
 
             if (d.TryGetValue("chatPause", out o) && o is Dictionary<string, object>)
@@ -278,6 +294,16 @@ namespace OscStats
                 }
             }
             return c;
+        }
+
+        static double[] Doubles(Dictionary<string, object> d, string k, int n)
+        {
+            object o;
+            if (!d.TryGetValue(k, out o) || !(o is ArrayList) || ((ArrayList)o).Count != n) return null;
+            double[] r = new double[n];
+            try { for (int i = 0; i < n; i++) r[i] = Convert.ToDouble(((ArrayList)o)[i], CultureInfo.InvariantCulture); }
+            catch { return null; }
+            return r;
         }
 
         static string Str(Dictionary<string, object> d, string k, string def)

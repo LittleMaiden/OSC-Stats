@@ -48,3 +48,11 @@ Online services used at runtime (no code included)
   pictures, looked up by emote name only.
 - VRChat public world API: world capacity.
 - LibreHardwareMonitor (optional, installed separately, MPL-2.0).
+
+------------------------------------------------------------------------------
+SteamVR drivers used through their public interfaces (installed separately; no code included)
+------------------------------------------------------------------------------
+- Space Calibrator 1.5 driver (hyblocker/OpenVR-SpaceCalibrator): OSC Stats reads
+  poses from and sends device offsets to its driver; the calibration code is
+  OSC Stats' own.
+- OpenVR-SmoothTracking driver: OSC Stats sends it the smoothing values.

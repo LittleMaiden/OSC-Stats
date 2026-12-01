@@ -72,6 +72,9 @@ namespace OscStats
             }
         }
 
+        public readonly Calibrator Calibration = new Calibrator();
+        bool calWasConnected;
+
         // ---- OpenVR-SmoothTracking: send the 3 smoothing values to its driver whenever they (or the controllers) change
         string lastSmoothing;
         DateTime nextSmoothCheck = DateTime.MinValue;
@@ -180,6 +183,8 @@ namespace OscStats
             vr.Attach = cfg.OverlayAttach;
             vr.BatteryVisible = cfg.BatteryOverlay;
             vr.ApplyConfig(cfg);
+            Calibration.LoadProfile(cfg);
+            Calibration.SaveProfile = delegate (string json) { UiRequests.Enqueue("calibration:" + json); };
             vd.Enabled = cfg.VdEnabled;
             vd.Start();
             if (!nowPlayingStarted) { nowPlayingStarted = true; nowPlaying.Start(); vrcVideo.Start(); Presence.Start(); }
@@ -222,6 +227,7 @@ namespace OscStats
                             vr.Dash.Dirty = true;
                             cfg = n;
                             vr.ApplyConfig(cfg);
+                            Calibration.LoadProfile(cfg);
                             guard.Apply(cfg);
                             Discord.Apply(cfg);
                             ApplyPopups(cfg);
@@ -252,6 +258,8 @@ namespace OscStats
                     }
                     UpdateDevices(vr, cfg);
                     UpdateSmoothing(vr, cfg);
+                    if (vr.Connected) { calWasConnected = true; try { Calibration.Tick(cfg); } catch (Exception e) { Calibration.Status = "Calibration error: " + e.Message; } }
+                    else if (calWasConnected) { calWasConnected = false; Calibration.Reset(); Calibration.Status = "SteamVR isn't running"; }
                     // Discord: window buttons, SteamVR buttons, push-to-talk, auto push-to-talk in VR
                     string er;
                     while (EngineRequests.TryDequeue(out er))

@@ -1,0 +1,554 @@
+// Space calibration built into OSC Stats (C# 5). Lines up devices from a second tracking system (e.g. Lighthouse /
+// Tundra trackers) with the headset's system (e.g. Quest via Virtual Desktop).
+//
+// Uses the SteamVR driver that comes with Space Calibrator (v1.5.x, protocol 4), which is already loaded in SteamVR:
+//  - raw (uncalibrated) poses: shared memory "OpenVRSpaceCalibratorPoseMemoryV1" =
+//      uint64 writeIndex, then 65536 x { int64 sampleTime; int32 deviceId; pad; DriverPose_t (280 bytes) }
+//  - offsets: named pipe \\.\pipe\OpenVRSpaceCalibratorDriver (message mode), 88-byte Request -> 8-byte Response;
+//      Request { int32 type; pad; union { SetDeviceTransform { uint32 id; bool enabled, updT, updR, updS;
+//      double t[3]; double q[4] (w,x,y,z); double scale; bool lerp, quash; } } }   type 1 = handshake, 2 = set transform
+//
+// Calibration: hold a device of each system together and move/rotate them. Rotation comes from matching the
+// rotation axes of pose changes (Horn's quaternion method); translation from least squares, which also solves
+// the fixed offset between the two devices. Continuous mode keeps doing this from a rolling window (a tracker
+// fixed to the headset or a controller) and blends the result in smoothly.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.MemoryMappedFiles;
+using System.IO.Pipes;
+using System.Text;
+using Valve.VR;
+
+namespace OscStats
+{
+    public class CalDevice
+    {
+        public uint Index; public string Serial, Name, System; public bool IsHmd;
+        public override string ToString() { return Name; }
+    }
+
+    public class Calibrator
+    {
+        // ---- for the window (read from the UI thread)
+        public volatile string Status = "";
+        public volatile bool Busy;                 // one-time calibration running
+        public volatile List<CalDevice> Devices = new List<CalDevice>();
+        public volatile string HmdSystem = "";
+        public volatile bool DriverFound;
+
+        // requests from the window (handled on the engine thread)
+        volatile bool wantCalibrate, wantCancel, wantClear;
+        public void RequestCalibrate() { wantCalibrate = true; }
+        public void RequestCancel() { wantCancel = true; }
+        public void RequestClear() { wantClear = true; }
+
+        // the engine passes results back for config.json ("calibration:" + json)
+        public Action<string> SaveProfile;
+
+        // ---- driver connection
+        NamedPipeClientStream pipe;
+        MemoryMappedFile shm; MemoryMappedViewAccessor view;
+        long cursor = -1;
+        DateTime nextConnect = DateTime.MinValue, nextDeviceScan = DateTime.MinValue;
+        const int Slots = 65536, SlotSize = 296;
+
+        // latest raw pose per device
+        class RawPose { public double[] Q = new double[4]; public double[] P = new double[3]; public DateTime When; }
+        readonly RawPose[] latest = new RawPose[OpenVR.k_unMaxTrackedDeviceCount];
+
+        // what's applied right now
+        readonly HashSet<uint> applied = new HashSet<uint>();
+        string appliedSig;
+        double[] curT, curQ; string curSystem;   // current offset (from config, or continuous updates)
+
+        // sampling
+        class Sample { public double[] RQ, RP, TQ, TP; }
+        readonly List<Sample> samples = new List<Sample>();
+        DateTime collectUntil, nextSample, nextSolve, nextPersist, nextPick;
+        uint refIdx = uint.MaxValue, tgtIdx = uint.MaxValue;
+
+        public void Reset()
+        {
+            Close();
+            applied.Clear(); appliedSig = null; samples.Clear(); Busy = false; cursor = -1;
+            for (int i = 0; i < latest.Length; i++) latest[i] = null;
+            Devices = new List<CalDevice>();
+        }
+
+        void Close()
+        {
+            try { if (pipe != null) pipe.Dispose(); } catch { }
+            try { if (view != null) view.Dispose(); } catch { }
+            try { if (shm != null) shm.Dispose(); } catch { }
+            pipe = null; view = null; shm = null; DriverFound = false;
+        }
+
+        bool Connect()
+        {
+            if (pipe != null && pipe.IsConnected && view != null) return true;
+            if (DateTime.Now < nextConnect) return false;
+            nextConnect = DateTime.Now.AddSeconds(5);
+            Close();
+            try
+            {
+                pipe = new NamedPipeClientStream(".", "OpenVRSpaceCalibratorDriver", PipeDirection.InOut);
+                pipe.Connect(500);
+                pipe.ReadMode = PipeTransmissionMode.Message;
+                byte[] r = Exchange(new byte[88], 1);
+                if (r == null || BitConverter.ToInt32(r, 0) != 1) throw new Exception("no handshake");
+                uint ver = BitConverter.ToUInt32(r, 4);
+                if (ver != 4) throw new Exception("driver protocol " + ver + " (OSC Stats speaks 4: Space Calibrator 1.5)");
+                shm = MemoryMappedFile.OpenExisting("OpenVRSpaceCalibratorPoseMemoryV1", MemoryMappedFileRights.Read);
+                view = shm.CreateViewAccessor(0, 8 + (long)Slots * SlotSize, MemoryMappedFileAccess.Read);
+                cursor = -1; applied.Clear(); appliedSig = null;
+                DriverFound = true;
+                Status = curT != null ? "Connected: calibration loaded" : "Connected to Space Calibrator's driver: not calibrated yet";
+                return true;
+            }
+            catch (TimeoutException) { Close(); Status = "Space Calibrator's SteamVR driver isn't loaded (install Space Calibrator from Steam, then restart SteamVR)"; }
+            catch (Exception e) { Close(); Status = "Can't use Space Calibrator's driver: " + e.Message; }
+            return false;
+        }
+
+        byte[] Exchange(byte[] req, int type)
+        {
+            BitConverter.GetBytes(type).CopyTo(req, 0);
+            pipe.Write(req, 0, req.Length); pipe.Flush();
+            byte[] resp = new byte[8];
+            int n = pipe.Read(resp, 0, 8);
+            return n == 8 ? resp : null;
+        }
+
+        void SetTransform(uint id, bool enabled, double[] t, double[] q, bool lerp)
+        {
+            byte[] b = new byte[88];
+            BitConverter.GetBytes(id).CopyTo(b, 8);
+            b[12] = (byte)(enabled ? 1 : 0); b[13] = 1; b[14] = 1; b[15] = 1;
+            for (int i = 0; i < 3; i++) BitConverter.GetBytes(enabled ? t[i] : 0.0).CopyTo(b, 16 + i * 8);
+            double[] qq = enabled ? q : new double[] { 1, 0, 0, 0 };
+            for (int i = 0; i < 4; i++) BitConverter.GetBytes(qq[i]).CopyTo(b, 40 + i * 8);
+            BitConverter.GetBytes(1.0).CopyTo(b, 72);
+            b[80] = (byte)(lerp ? 1 : 0);
+            byte[] r = Exchange(b, 2);
+            if (r == null || BitConverter.ToInt32(r, 0) != 2) throw new IOException("driver didn't accept the offset");
+        }
+
+        // ---- engine tick (~20x a second, SteamVR connected)
+        public void Tick(Config c)
+        {
+            if (DateTime.Now >= nextDeviceScan) { nextDeviceScan = DateTime.Now.AddSeconds(2); ScanDevices(); }
+            if (!Connect()) { Busy = false; return; }
+            try
+            {
+                ReadPoses();
+                if (wantClear) { wantClear = false; ClearAll(); curT = null; curQ = null; Persist(c, false, null, null, null); Status = "Calibration cleared"; }
+                if (wantCancel) { wantCancel = false; if (Busy) { Busy = false; samples.Clear(); Status = "Calibration cancelled"; } }
+                if (wantCalibrate) { wantCalibrate = false; StartOneTime(c); }
+                if (Busy) { CollectOneTime(c); return; }
+                if (c.CalContinuous) Continuous(c);
+                ApplyProfile(c);
+                if (!Busy && !c.CalContinuous && Status.StartsWith("Continuous")) Status = c.CalEnabled ? "Calibration on" : "Calibration off";
+            }
+            catch (Exception e) { Status = "Space Calibrator driver connection lost (" + e.Message + "), reconnecting"; Close(); }
+        }
+
+        void ScanDevices()
+        {
+            List<CalDevice> list = new List<CalDevice>();
+            CVRSystem sys = OpenVR.System;
+            if (sys == null) return;
+            for (uint i = 0; i < OpenVR.k_unMaxTrackedDeviceCount; i++)
+            {
+                if (!sys.IsTrackedDeviceConnected(i)) continue;
+                ETrackedDeviceClass cls = sys.GetTrackedDeviceClass(i);
+                if (cls != ETrackedDeviceClass.HMD && cls != ETrackedDeviceClass.Controller && cls != ETrackedDeviceClass.GenericTracker) continue;
+                CalDevice d = new CalDevice { Index = i, IsHmd = cls == ETrackedDeviceClass.HMD };
+                d.Serial = Prop(sys, i, ETrackedDeviceProperty.Prop_SerialNumber_String);
+                d.System = Prop(sys, i, ETrackedDeviceProperty.Prop_TrackingSystemName_String);
+                string model = Prop(sys, i, ETrackedDeviceProperty.Prop_ModelNumber_String);
+                string role = "";
+                if (cls == ETrackedDeviceClass.Controller)
+                {
+                    ETrackedControllerRole r = sys.GetControllerRoleForTrackedDeviceIndex(i);
+                    role = r == ETrackedControllerRole.LeftHand ? "Left controller" : r == ETrackedControllerRole.RightHand ? "Right controller" : "Controller";
+                }
+                string kind = d.IsHmd ? "Headset" : role.Length > 0 ? role : "Tracker";
+                d.Name = kind + " · " + (model.Length > 0 ? model : "?") + (d.Serial.Length > 4 ? " " + d.Serial.Substring(d.Serial.Length - 4) : "") + "  [" + d.System + "]";
+                if (d.IsHmd) HmdSystem = d.System;
+                list.Add(d);
+            }
+            Devices = list;
+        }
+
+        static string Prop(CVRSystem sys, uint i, ETrackedDeviceProperty p)
+        {
+            ETrackedPropertyError err = ETrackedPropertyError.TrackedProp_Success;
+            StringBuilder sb = new StringBuilder(256);
+            sys.GetStringTrackedDeviceProperty(i, p, sb, 256, ref err);
+            return err == ETrackedPropertyError.TrackedProp_Success ? sb.ToString().Trim() : "";
+        }
+
+        void ReadPoses()
+        {
+            long idx = view.ReadInt64(0);
+            if (cursor < 0 || idx - cursor > Slots / 2) cursor = Math.Max(0, idx - 512);
+            DateTime now = DateTime.Now;
+            for (; cursor < idx; cursor++)
+            {
+                long off = 8 + (cursor % Slots) * SlotSize;
+                int id = view.ReadInt32(off + 8);
+                if (id < 0 || id >= latest.Length) continue;
+                long p = off + 16;
+                if (view.ReadByte(p + 276) == 0 || view.ReadByte(p + 279) == 0) continue;   // poseIsValid, deviceIsConnected
+                double[] qw = { view.ReadDouble(p + 8), view.ReadDouble(p + 16), view.ReadDouble(p + 24), view.ReadDouble(p + 32) };
+                double[] tw = { view.ReadDouble(p + 40), view.ReadDouble(p + 48), view.ReadDouble(p + 56) };
+                double[] qr = { view.ReadDouble(p + 192), view.ReadDouble(p + 200), view.ReadDouble(p + 208), view.ReadDouble(p + 216) };
+                double[] pos = { view.ReadDouble(p + 120), view.ReadDouble(p + 128), view.ReadDouble(p + 136) };
+                RawPose rp = latest[id] ?? (latest[id] = new RawPose());
+                // device pose in its own (raw) tracking space: worldFromDriver * driverPose
+                rp.Q = M.Norm(M.QMul(qw, qr));
+                rp.P = M.Add(M.Rot(qw, pos), tw);
+                rp.When = now;
+            }
+        }
+
+        // ---- apply the saved / current offset to every device of the target system
+        void ApplyProfile(Config c)
+        {
+            bool on = c.CalEnabled && curT != null && curQ != null && !string.IsNullOrEmpty(curSystem);
+            string sig = on ? curSystem + string.Join(",", Array.ConvertAll(curT, x => x.ToString("R"))) + string.Join(",", Array.ConvertAll(curQ, x => x.ToString("R"))) : "off";
+            List<CalDevice> devs = Devices;
+            if (!on)
+            {
+                if (applied.Count > 0) ClearAll();
+                appliedSig = sig;
+                return;
+            }
+            bool changed = sig != appliedSig;
+            foreach (CalDevice d in devs)
+            {
+                if (d.System != curSystem || d.System == HmdSystem) continue;
+                if (!changed && applied.Contains(d.Index)) continue;
+                SetTransform(d.Index, true, curT, curQ, changed && appliedSig != null && c.CalContinuous);
+                applied.Add(d.Index);
+            }
+            appliedSig = sig;
+        }
+
+        void ClearAll()
+        {
+            foreach (uint id in applied) SetTransform(id, false, null, null, false);
+            applied.Clear(); appliedSig = null;
+        }
+
+        // the profile from config.json (unless continuous mode has a newer one)
+        public void LoadProfile(Config c)
+        {
+            if (c.CalContinuous && curT != null) return;   // continuous mode has a fresher one than the saved copy
+            if (c.CalT != null && c.CalQ != null) { curT = c.CalT; curQ = M.Norm(c.CalQ); curSystem = c.CalTargetSystem; }
+            else { curT = null; curQ = null; curSystem = null; }
+        }
+
+        // ---- one-time calibration
+        bool PickDevices(Config c, out string err)
+        {
+            err = null; refIdx = tgtIdx = uint.MaxValue;
+            CalDevice r = null, t = null;
+            foreach (CalDevice d in Devices)
+            {
+                if (d.Serial == c.CalRefSerial) r = d;
+                if (d.Serial == c.CalTargetSerial) t = d;
+            }
+            if (r == null) { err = "Pick a reference device (one from the headset's tracking system)"; return false; }
+            if (t == null) { err = "Pick a target device (one from the other tracking system)"; return false; }
+            if (r.System == t.System) { err = "The two devices are in the same tracking system; pick a target from the other system"; return false; }
+            refIdx = r.Index; tgtIdx = t.Index; curSystemPending = t.System;
+            return true;
+        }
+        string curSystemPending;
+
+        void StartOneTime(Config c)
+        {
+            string err;
+            if (!PickDevices(c, out err)) { Status = err; return; }
+            samples.Clear(); Busy = true;
+            collectUntil = DateTime.Now.AddSeconds(15); nextSample = DateTime.MinValue;
+            Status = "Calibrating: hold both devices together and slowly move and turn them in every direction (15 s)";
+        }
+
+        bool TakeSample()
+        {
+            if (DateTime.Now < nextSample) return false;
+            nextSample = DateTime.Now.AddMilliseconds(50);
+            RawPose r = refIdx < latest.Length ? latest[refIdx] : null, t = tgtIdx < latest.Length ? latest[tgtIdx] : null;
+            DateTime now = DateTime.Now;
+            if (r == null || t == null || (now - r.When).TotalMilliseconds > 150 || (now - t.When).TotalMilliseconds > 150) return false;
+            Sample s = new Sample { RQ = (double[])r.Q.Clone(), RP = (double[])r.P.Clone(), TQ = (double[])t.Q.Clone(), TP = (double[])t.P.Clone() };
+            // skip samples where nothing moved since the last one
+            if (samples.Count > 0)
+            {
+                Sample last = samples[samples.Count - 1];
+                if (M.Len(M.Sub(s.TP, last.TP)) < 0.002 && M.Angle(s.TQ, last.TQ) < 0.01) return false;
+            }
+            samples.Add(s);
+            return true;
+        }
+
+        void CollectOneTime(Config c)
+        {
+            TakeSample();
+            int left = (int)Math.Max(0, (collectUntil - DateTime.Now).TotalSeconds);
+            if (DateTime.Now < collectUntil) { Status = "Calibrating… " + left + " s left, " + samples.Count + " samples: keep moving and turning both devices together"; return; }
+            Busy = false;
+            double[] t, q; double posErr, rotErr; string why;
+            if (!Solve(samples, out q, out t, out posErr, out rotErr, out why)) { Status = "Calibration failed: " + why; samples.Clear(); return; }
+            samples.Clear();
+            if (posErr > 0.03) { Status = string.Format("Calibration too rough ({0:F1} cm off). Hold them tighter together and turn them more, then try again", posErr * 100); return; }
+            curT = t; curQ = q; curSystem = curSystemPending;
+            Persist(c, true, t, q, curSystem);
+            Status = string.Format("Calibrated: {0:F1} mm / {1:F2}° average error", posErr * 1000, rotErr * 180 / Math.PI);
+        }
+
+        // ---- continuous calibration (rolling window)
+        void Continuous(Config c)
+        {
+            string err;
+            if (DateTime.Now >= nextPick)
+            {
+                nextPick = DateTime.Now.AddSeconds(2);
+                uint r0 = refIdx, t0 = tgtIdx;
+                if (!PickDevices(c, out err)) { Status = "Continuous calibration: " + err; samples.Clear(); return; }
+                if (r0 != refIdx || t0 != tgtIdx) samples.Clear();   // different devices: start over
+            }
+            if (refIdx == uint.MaxValue) return;
+            if (TakeSample()) while (samples.Count > 400) samples.RemoveAt(0);   // ~20 s of movement
+            if (DateTime.Now < nextSolve) return;
+            nextSolve = DateTime.Now.AddSeconds(2);
+            if (samples.Count < 60) { Status = "Continuous calibration: gathering movement (" + samples.Count + "/60)"; return; }
+            double[] t, q; double posErr, rotErr; string why;
+            if (!Solve(samples, out q, out t, out posErr, out rotErr, out why)) { Status = "Continuous calibration: " + why; return; }
+            if (posErr > 0.02) { Status = string.Format("Continuous calibration: waiting for steadier tracking ({0:F1} cm)", posErr * 100); return; }
+            bool first = curT == null || curSystem != curSystemPending;
+            double moved = first ? 1 : M.Len(M.Sub(t, curT)), turned = first ? 1 : M.Angle(q, curQ);
+            if (first || moved > 0.002 || turned > 0.002)
+            {
+                curT = t; curQ = q; curSystem = curSystemPending;
+                if (!c.CalEnabled) Status = "Continuous calibration: turn on “Use calibration” to apply it";
+            }
+            Status = string.Format("Continuous calibration: on ({0:F1} mm / {1:F2}°)", posErr * 1000, rotErr * 180 / Math.PI);
+            if (DateTime.Now >= nextPersist) { nextPersist = DateTime.Now.AddSeconds(60); Persist(c, c.CalEnabled, curT, curQ, curSystem); }
+        }
+
+        void Persist(Config c, bool enabled, double[] t, double[] q, string system)
+        {
+            if (SaveProfile == null) return;
+            StringBuilder sb = new StringBuilder("{");
+            sb.Append("\"enabled\":").Append(enabled ? "true" : "false");
+            if (t != null && q != null)
+            {
+                sb.Append(",\"targetSystem\":\"").Append((system ?? "").Replace("\"", "")).Append("\"");
+                sb.Append(",\"translation\":[").Append(string.Join(",", Array.ConvertAll(t, x => x.ToString("R", System.Globalization.CultureInfo.InvariantCulture)))).Append("]");
+                sb.Append(",\"rotation\":[").Append(string.Join(",", Array.ConvertAll(q, x => x.ToString("R", System.Globalization.CultureInfo.InvariantCulture)))).Append("]");
+            }
+            else sb.Append(",\"translation\":null,\"rotation\":null");
+            sb.Append("}");
+            SaveProfile(sb.ToString());
+        }
+
+        // ---- the math
+        // target system -> reference system: p_ref = R * p_target + t, with the target device rigidly attached to the
+        // reference device (unknown fixed offset o in the reference device's frame).
+        static bool Solve(List<Sample> s, out double[] q, out double[] t, out double posErr, out double rotErr, out string why)
+        {
+            q = null; t = null; posErr = rotErr = 0; why = null;
+            if (s.Count < 40) { why = "not enough movement recorded"; return false; }
+            // rotation: axes of relative rotations (pairs with enough turning) must line up: axisRef = R * axisTarget
+            double[,] S = new double[3, 3]; double[,] spread = new double[3, 3];
+            int pairs = 0;
+            int step = Math.Max(1, s.Count / 120);
+            for (int i = 0; i < s.Count; i += step)
+                for (int j = i + 1; j < s.Count; j += step)
+                {
+                    double[] dT = M.QMul(s[j].TQ, M.Conj(s[i].TQ)), dR = M.QMul(s[j].RQ, M.Conj(s[i].RQ));
+                    double aT, aR; double[] axT = M.Axis(dT, out aT), axR = M.Axis(dR, out aR);
+                    if (aT < 0.35 || aR < 0.35 || Math.Abs(aT - aR) > 0.15) continue;   // too small, or not the same turn
+                    double w = Math.Min(aT, 1.5);
+                    for (int a = 0; a < 3; a++) for (int b = 0; b < 3; b++) { S[a, b] += w * axT[a] * axR[b]; spread[a, b] += axT[a] * axT[b]; }
+                    pairs++;
+                }
+            if (pairs < 30) { why = "turn the devices more (in different directions)"; return false; }
+            double[] ev = M.SymEigenvalues3(spread);   // need turning around at least two different axes
+            Array.Sort(ev);
+            if (ev[1] < 0.08 * (ev[0] + ev[1] + ev[2])) { why = "turn them around different axes too (tilt, roll and turn)"; return false; }
+            q = M.Horn(S);
+            // rotation error: how well the axes line up
+            double errSum = 0; int n = 0;
+            for (int i = 0; i + 5 < s.Count; i += 5)
+            {
+                double[] dT = M.QMul(s[i + 5].TQ, M.Conj(s[i].TQ)), dR = M.QMul(s[i + 5].RQ, M.Conj(s[i].RQ));
+                double[] pred = M.QMul(M.QMul(q, dT), M.Conj(q));
+                errSum += M.Angle(pred, dR); n++;
+            }
+            rotErr = n > 0 ? errSum / n : 0;
+            // translation: t - Rr_i * o = pRef_i - R * pTarget_i  (6 unknowns: t and o), least squares
+            double[,] A = new double[6, 6]; double[] B = new double[6];
+            foreach (Sample x in s)
+            {
+                double[,] Rr = M.Mat(x.RQ);
+                double[] b = M.Sub(x.RP, M.Rot(q, x.TP));
+                for (int r = 0; r < 3; r++)
+                {
+                    double[] row = new double[6];
+                    row[r] = 1; for (int k = 0; k < 3; k++) row[3 + k] = -Rr[r, k];
+                    for (int a = 0; a < 6; a++) { B[a] += row[a] * b[r]; for (int bb = 0; bb < 6; bb++) A[a, bb] += row[a] * row[bb]; }
+                }
+            }
+            double[] sol = M.SolveLinear(A, B);
+            if (sol == null) { why = "the movement didn't pin down the position; move and turn more"; return false; }
+            t = new[] { sol[0], sol[1], sol[2] }; double[] o = { sol[3], sol[4], sol[5] };
+            double sq = 0;
+            foreach (Sample x in s)
+            {
+                double[] lhs = M.Add(M.Rot(q, x.TP), t), rhs = M.Add(x.RP, M.Rot(x.RQ, o));
+                double e = M.Len(M.Sub(lhs, rhs)); sq += e * e;
+            }
+            posErr = Math.Sqrt(sq / s.Count);
+            if (double.IsNaN(posErr) || double.IsNaN(q[0])) { why = "the numbers didn't work out; try again"; return false; }
+            return true;
+        }
+    }
+
+    // small vector / quaternion helpers; quaternions are double[4] { w, x, y, z }
+    static class M
+    {
+        public static double[] Add(double[] a, double[] b) { return new[] { a[0] + b[0], a[1] + b[1], a[2] + b[2] }; }
+        public static double[] Sub(double[] a, double[] b) { return new[] { a[0] - b[0], a[1] - b[1], a[2] - b[2] }; }
+        public static double Len(double[] a) { return Math.Sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); }
+        public static double[] Conj(double[] q) { return new[] { q[0], -q[1], -q[2], -q[3] }; }
+        public static double[] Norm(double[] q)
+        {
+            double l = Math.Sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+            return l < 1e-12 ? new double[] { 1, 0, 0, 0 } : new[] { q[0] / l, q[1] / l, q[2] / l, q[3] / l };
+        }
+        public static double[] QMul(double[] a, double[] b)
+        {
+            return new[] {
+                a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+                a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+                a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+                a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0] };
+        }
+        public static double[] Rot(double[] q, double[] v)
+        {
+            double[] r = QMul(QMul(q, new[] { 0, v[0], v[1], v[2] }), Conj(q));
+            return new[] { r[1], r[2], r[3] };
+        }
+        // rotation angle between two orientations
+        public static double Angle(double[] a, double[] b)
+        {
+            double d = Math.Abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]);
+            return 2 * Math.Acos(Math.Min(1, d));
+        }
+        // unit axis and angle (0..pi) of a rotation
+        public static double[] Axis(double[] q, out double angle)
+        {
+            q = Norm(q);
+            if (q[0] < 0) q = new[] { -q[0], -q[1], -q[2], -q[3] };
+            double s = Math.Sqrt(q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+            angle = 2 * Math.Atan2(s, q[0]);
+            return s < 1e-9 ? new double[] { 0, 0, 0 } : new[] { q[1] / s, q[2] / s, q[3] / s };
+        }
+        public static double[,] Mat(double[] q)
+        {
+            double w = q[0], x = q[1], y = q[2], z = q[3];
+            return new double[,] {
+                { 1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y) },
+                { 2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x) },
+                { 2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y) } };
+        }
+        // Horn: rotation q maximising sum r . (q t q*), from S[a,b] = sum t_a * r_b
+        public static double[] Horn(double[,] S)
+        {
+            double Sxx = S[0, 0], Sxy = S[0, 1], Sxz = S[0, 2], Syx = S[1, 0], Syy = S[1, 1], Syz = S[1, 2], Szx = S[2, 0], Szy = S[2, 1], Szz = S[2, 2];
+            double[,] N = {
+                { Sxx + Syy + Szz, Syz - Szy, Szx - Sxz, Sxy - Syx },
+                { Syz - Szy, Sxx - Syy - Szz, Sxy + Syx, Szx + Sxz },
+                { Szx - Sxz, Sxy + Syx, -Sxx + Syy - Szz, Syz + Szy },
+                { Sxy - Syx, Szx + Sxz, Syz + Szy, -Sxx - Syy + Szz } };
+            double[] vals; double[,] vecs;
+            Jacobi(N, 4, out vals, out vecs);
+            int best = 0; for (int i = 1; i < 4; i++) if (vals[i] > vals[best]) best = i;
+            return Norm(new[] { vecs[0, best], vecs[1, best], vecs[2, best], vecs[3, best] });
+        }
+        public static double[] SymEigenvalues3(double[,] A) { double[] v; double[,] e; Jacobi(A, 3, out v, out e); return v; }
+
+        // eigenvalues / eigenvectors (columns) of a symmetric matrix
+        static void Jacobi(double[,] input, int n, out double[] vals, out double[,] vecs)
+        {
+            double[,] a = (double[,])input.Clone();
+            vecs = new double[n, n];
+            for (int i = 0; i < n; i++) vecs[i, i] = 1;
+            for (int sweep = 0; sweep < 100; sweep++)
+            {
+                double off = 0;
+                for (int p = 0; p < n; p++) for (int qq = p + 1; qq < n; qq++) off += a[p, qq] * a[p, qq];
+                if (off < 1e-22) break;
+                for (int p = 0; p < n; p++)
+                    for (int qq = p + 1; qq < n; qq++)
+                    {
+                        if (Math.Abs(a[p, qq]) < 1e-30) continue;
+                        double theta = (a[qq, qq] - a[p, p]) / (2 * a[p, qq]);
+                        double t = Math.Sign(theta) / (Math.Abs(theta) + Math.Sqrt(theta * theta + 1));
+                        if (theta == 0) t = 1;
+                        double c = 1 / Math.Sqrt(t * t + 1), s = t * c;
+                        for (int k = 0; k < n; k++)
+                        {
+                            double akp = a[k, p], akq = a[k, qq];
+                            a[k, p] = c * akp - s * akq; a[k, qq] = s * akp + c * akq;
+                        }
+                        for (int k = 0; k < n; k++)
+                        {
+                            double apk = a[p, k], aqk = a[qq, k];
+                            a[p, k] = c * apk - s * aqk; a[qq, k] = s * apk + c * aqk;
+                        }
+                        for (int k = 0; k < n; k++)
+                        {
+                            double vkp = vecs[k, p], vkq = vecs[k, qq];
+                            vecs[k, p] = c * vkp - s * vkq; vecs[k, qq] = s * vkp + c * vkq;
+                        }
+                    }
+            }
+            vals = new double[n];
+            for (int i = 0; i < n; i++) vals[i] = a[i, i];
+        }
+
+        // Gaussian elimination with partial pivoting; null if singular
+        public static double[] SolveLinear(double[,] A0, double[] b0)
+        {
+            int n = b0.Length;
+            double[,] A = (double[,])A0.Clone(); double[] b = (double[])b0.Clone();
+            for (int c = 0; c < n; c++)
+            {
+                int piv = c;
+                for (int r = c + 1; r < n; r++) if (Math.Abs(A[r, c]) > Math.Abs(A[piv, c])) piv = r;
+                if (Math.Abs(A[piv, c]) < 1e-9) return null;
+                if (piv != c) { for (int k = 0; k < n; k++) { double tmp = A[c, k]; A[c, k] = A[piv, k]; A[piv, k] = tmp; } double tb = b[c]; b[c] = b[piv]; b[piv] = tb; }
+                for (int r = c + 1; r < n; r++)
+                {
+                    double f = A[r, c] / A[c, c];
+                    for (int k = c; k < n; k++) A[r, k] -= f * A[c, k];
+                    b[r] -= f * b[c];
+                }
+            }
+            double[] x = new double[n];
+            for (int r = n - 1; r >= 0; r--)
+            {
+                double sum = b[r];
+                for (int k = r + 1; k < n; k++) sum -= A[r, k] * x[k];
+                x[r] = sum / A[r, r];
+            }
+            return x;
+        }
+    }
+}
