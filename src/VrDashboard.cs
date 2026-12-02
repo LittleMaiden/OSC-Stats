@@ -85,6 +85,7 @@ namespace OscStats
         public bool Dirty = true;
         DateTime quitArmedUntil = DateTime.MinValue, clearArmedUntil = DateTime.MinValue;
         bool wasArmed;
+        bool spaceHelpOpen;
 
         public static readonly string[][] Pages = {
             new[] { "stats", "STATS" }, new[] { "overlay", "OVERLAY" }, new[] { "devices", "DEVICES" },
@@ -180,6 +181,8 @@ namespace OscStats
             }
             else if (a == "friendpage:prev" && a == pressed) friendOffset = Math.Max(0, friendOffset - 5);
             else if (a == "friendpage:next" && a == pressed) friendOffset += 5;
+            else if (a == "space-help" && a == pressed) spaceHelpOpen = true;
+            else if (a == "space-help-close" && a == pressed) spaceHelpOpen = false;
             else if (a != null && a == pressed && a.StartsWith("dash:chat:mic:set:")) { openMenu = null; lock (Actions) Actions.Enqueue(a); }
             else if (a != null && a == pressed && a.StartsWith("dash:vrc:friend:")) { lock (Actions) Actions.Enqueue(a); }
             else if (a != null && a == pressed) { if (a == "cal:clear") clearArmedUntil = DateTime.MinValue; lock (Actions) Actions.Enqueue(a); }
@@ -307,6 +310,7 @@ namespace OscStats
                 }
                 g.ResetTransform();
                 oy = 0;
+                if (spaceHelpOpen) RenderSpaceHelp(g, section, body, small, pill);
                 if (s.UpdatePrompt) RenderUpdatePrompt(g, s, section, body, small, pill);
             }
             Dirty = false;
@@ -315,6 +319,20 @@ namespace OscStats
 
         static RectangleF LeftCard { get { return new RectangleF(36, 104, 600, 620); } }
         static RectangleF RightCard { get { return new RectangleF(660, 104, 584, 620); } }
+
+        void RenderSpaceHelp(Graphics g, Font section, Font body, Font small, Font pill)
+        {
+            using (SolidBrush shade = new SolidBrush(Color.FromArgb(210, 0, 0, 0))) g.FillRectangle(shade, 0, 0, W, H);
+            RectangleF panel = new RectangleF(230, 150, 820, 510);
+            FillRound(g, panel, 22, Card, Accent);
+            Center(g, "HOW FLOOR CALIBRATION WORKS", section, Accent, new RectangleF(panel.X + 30, panel.Y + 28, panel.Width - 60, 36));
+            string help = "FIX FLOOR\n1. Click Fix Floor.\n2. Put either controller on the real floor.\n3. Hold that controller's trigger for 3 seconds and keep it still.\n\nReleasing early resets the hold. A vibration confirms selection and completion.\n\nCALIBRATE HEIGHT\nComplete the same floor step, then release the trigger and stand upright during the second 3-second countdown.";
+            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+                g.DrawString(help, small, Brush(Text), new RectangleF(panel.X + 48, panel.Y + 92, panel.Width - 96, 315), wrap);
+            RectangleF close = new RectangleF(panel.X + 210, panel.Bottom - 78, panel.Width - 420, 54);
+            Button(g, pill, close, "GOT IT", true, "space-help-close");
+            AddHitTop(new RectangleF(0, 0, W, H), "space-help-block"); AddHitTop(close, "space-help-close");
+        }
 
         void RenderUpdatePrompt(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
         {
@@ -589,7 +607,9 @@ namespace OscStats
             ry = SwitchRow(g, body, right, ry, "Gravity", s.SpGravity, "dash:space:gravity");
             Stepper(g, small, pill, new RectangleF(right.X + 24, ry + 6, right.Width - 48, 52), "STRENGTH", s.SpGrav.ToString("0.0") + " m/s²", "dash:space:grav:-0.5", "dash:space:grav:0.5");
             ry += 80;
-            g.DrawString("SPACE FIX", section, Brush(Muted), right.X + 24, ry); ry += 40;
+            g.DrawString("SPACE FIX", section, Brush(Muted), right.X + 24, ry);
+            Button(g, pill, new RectangleF(right.Right - 66, ry - 5, 42, 38), "?", false, "space-help");
+            ry += 40;
             float half = (right.Width - 48 - 12) / 2;
             Button(g, pill, new RectangleF(right.X + 24, ry, half, 56), "FIX FLOOR", false, "space:fixfloor");
             Button(g, pill, new RectangleF(right.X + 24 + half + 12, ry, half, 56), "CALIBRATE HEIGHT", false, "space:heightcal");

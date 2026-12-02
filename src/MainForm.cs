@@ -1680,6 +1680,13 @@ namespace OscStats
             FlatButton hcal = new FlatButton("Calibrate height", false);
             hcal.Click += delegate { engine.Space.RequestHeightCal(); };
             f.Row("Height calibration", "Click, hold the floor controller's trigger for 3 seconds, then release it and stand straight for another 3 seconds", hcal);
+            FlatButton floorHelp = new FlatButton("?", false); floorHelp.Width = Theme.S(36);
+            floorHelp.Click += delegate
+            {
+                PromptDialog.Ask(this, "How floor calibration works",
+                    "Fix Floor:\n1. Click Fix floor.\n2. Put either controller on the real floor.\n3. Hold that controller's trigger continuously for 3 seconds and keep it still.\n\nReleasing early resets the hold. The controller vibrates when selected and when the floor is captured.\n\nCalibrate Height does the same floor step, then asks you to release the trigger and stand upright for another 3 seconds.", "Got it");
+            };
+            f.Row("How to use", "Floor and height calibration instructions", floorHelp);
             floorStatus = Ui.Label("", Theme.Small, Theme.Muted);
             f.Wide(floorStatus);
             BoolSetting(f, "Hide the boundary", "Turns SteamVR's boundary (chaperone) walls off; turning this off brings them back", "playspace.hideBoundary", false);
