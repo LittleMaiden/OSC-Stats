@@ -614,10 +614,12 @@ namespace OscStats
             Button(g, pill, new RectangleF(right.X + 24, ry, half, 56), "FIX FLOOR", false, "space:fixfloor");
             Button(g, pill, new RectangleF(right.X + 24 + half + 12, ry, half, 56), "CALIBRATE HEIGHT", false, "space:heightcal");
             ry += 62;
-            using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(s.SpFloor.Length > 0 ? s.SpFloor : "Click, then hold the floor controller's trigger for 3 seconds", small,
-                    Brush(s.SpFloor.StartsWith("Put") ? Warn : Muted), new RectangleF(right.X + 24, ry, right.Width - 48, 28), one);
-            ry += 30;
+            string floorText = s.SpFloor.Length > 0 ? s.SpFloor : "Click, then hold the floor controller's trigger for 3 seconds";
+            bool floorBusy = floorText.StartsWith("Put") || floorText.StartsWith("Trigger") || floorText.StartsWith("Keep") || floorText.StartsWith("Floor captured") || floorText.StartsWith("Hold still");
+            bool floorError = floorText.StartsWith("Headset") || floorText.StartsWith("No controller") || floorText.StartsWith("SteamVR rejected") || floorText.StartsWith("That's");
+            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+                g.DrawString(floorText, small, Brush(floorBusy ? Warn : floorError ? Danger : Muted), new RectangleF(right.X + 24, ry, right.Width - 48, 50), wrap);
+            ry += 54;
             ry = SwitchRow(g, body, right, ry, "Hide the boundary", s.SpHideBoundary, "dash:space:hideboundary", 56);
             ry = SwitchRow(g, body, right, ry, "Mark the center", s.SpCenter, "dash:space:center", 56);
             double measured = s.SpMeasuredHeight;

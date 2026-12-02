@@ -1688,6 +1688,7 @@ namespace OscStats
             };
             f.Row("How to use", "Floor and height calibration instructions", floorHelp);
             floorStatus = Ui.Label("", Theme.Small, Theme.Muted);
+            floorStatus.MaximumSize = new Size(Theme.S(760), 0);
             f.Wide(floorStatus);
             BoolSetting(f, "Hide the boundary", "Turns SteamVR's boundary (chaperone) walls off; turning this off brings them back", "playspace.hideBoundary", false);
             BoolSetting(f, "Mark the center of the playspace", "A ring on the floor at the real middle of your room", "playspace.markCenter", false);
