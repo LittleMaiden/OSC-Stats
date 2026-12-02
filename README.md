@@ -13,6 +13,7 @@ A VRChat companion for Windows. It shows your **fps**, hardware stats and what y
   - **Your own messages come first:** stats pause while you type in the chatbox
 - **SteamVR overlay:** on your head or either hand, with sliders for position, rotation and size. It can fit to its text, is automatically invisible from behind, and the hand positions can be kept mirrored.
 - **In VR:**
+  - a themed, icon-only startup splash on SteamVR connection, fading in and out over 3 seconds
   - an OSC Stats panel in the SteamVR dashboard
   - SteamVR keybinds for every action
   - an option to start with SteamVR
@@ -105,9 +106,9 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **DEVICES:** every device's battery with a per-device switch, plus the battery overlay switch, wrist (left / right), low-battery popup and its % − / +
   - **CHAT:** speech to text (listen, the **MIC** dropdown, send to chatbox, translate, target language), what you're saying and the last lines, the chatbox status messages, and the speech accuracy filter
   - **TRACKING:** the smoothing sliders with **Reset 10 / 10 / 30**, **Tracking Estimation** and its explanation/strength slider, and the space calibration controls: **CHANGE** devices, **CALIBRATE (15 S)**, switches, **CHECK** / **LIMIT**, and **CLEAR CALIBRATION** (click twice)
-  - **PLAYSPACE:** space drag and sensitivity, gravity and strength, **RESET SPACE**, **FIX FLOOR**, **CALIBRATE HEIGHT**, calibrated-height meter, **Bed Height** and **MEASURE**, hide the boundary and mark the center
+  - **PLAYSPACE:** space drag and sensitivity, gravity and strength, **RESET SPACE**, **FIX FLOOR**, **CALIBRATE HEIGHT**, calibrated-height 0.01 m slider (manual when automatic height calibration is off), **Bed Height** and **MEASURE**, hide the boundary and mark the center
   - **VRCHAT:** crash relaunch and **REJOIN LAST INSTANCE**, avatar height with the **height slider**, and auto invite / reply / accept invites
-  - **DISCORD:** **MUTE** / **DEAFEN**, push-to-talk, auto push-to-talk in VR, Discord popups, custom emotes, Rich Presence, and a test popup
+  - **DISCORD:** **MUTE** / **DEAFEN**, the Push-to-talk switch controlling Discord RPC mode, auto push-to-talk in VR, Discord popups, custom emotes, Rich Presence, and a test popup
   - **OPTIONS:** start with SteamVR, **Automatic updates** with an explanation and **Check for updates now**, SteamVR keybinds, version, and the accent color wheel
 
   Changes made in VR are saved and show in the desktop window too.
@@ -151,9 +152,10 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **Reset space**: back to your real space. Also a SteamVR keybind, "Playspace: reset the space".
   - **Gravity** (off by default; strength slider in m/s², Earth = 9.8): after you drag yourself up, you fall back to the floor, never below it.
   - **Height adjustment** (−2 to +2 m, 0.01 m steps): raise or lower yourself on desktop; VR shows the latest calibrated height as a meter.
-  - **Fix floor**: click, wait for the 2-second arming countdown, put either controller on the floor, then click its trigger once. The delay ignores the trigger used to press the UI button, and the selected controller's floor pose is captured immediately. **Playspace calibration: trigger click** is bound to either trigger by default and can be remapped in SteamVR Controller Bindings.
-  - **Calibrate height**: click, wait 2 seconds, click the floor controller's trigger once, then stand upright during the 3-second countdown. The floor and measured height are updated together.
-  - **Automatic height calibration** (off by default): when enabled, Fix Floor automatically continues into the stand-up height phase. When off, use Calibrate Height separately.
+  - **Fix floor**: click, wait for the 2-second arming countdown, put either controller on the floor, then click its trigger once. The trigger used to press the UI button is ignored. **Playspace calibration: trigger click** is bound to either trigger by default and can be remapped in SteamVR Controller Bindings.
+  - **Calibrate height**: click, wait 2 seconds, click the floor controller's trigger once, then stand upright during the 3-second countdown. The floor and measured height are updated together. A small SteamVR popup says **Stand up straight**, then confirms successful floor or height calibration with a fading text popup.
+  - **Automatic height calibration** (off by default): it only controls whether Fix Floor continues automatically into the stand-up height phase. The separate VR calibrated-height control becomes a 0.50–2.50 m slider in 0.01 m steps when automatic height is off, so it can be adjusted manually.
+  - Saved height adjustment, bed height and measured calibrated height values are restored after app boot and each SteamVR reconnect.
   - **Bed Height** (off by default): sets the game floor to your bed height by lowering the playspace by the mattress height. **Measure bed** uses a controller placed flat on the bed.
   - **Hide the boundary** (off by default): turns SteamVR's boundary walls off. Turning it back off restores your previous setting.
   - **Mark the center of the playspace**: a ring on the floor at the real middle of your room, even after you've dragged.
@@ -271,7 +273,7 @@ On the Overlay tab → Look:
 The **Discord** tab can mute, deafen and push-to-talk you through Discord Client Local RPC. It reads Discord's real state, so controls used directly in Discord stay synchronized.
 
 1. **One-time authorization:** keep the Discord desktop app open and approve OSC Stats when Discord asks. While the application is unapproved, add the signed-in Discord account under **Developer Portal → OSC Stats → App Testers** (being the app/team owner alone is not enough), then click **Reconnect / authorize**.
-2. **Controls:** use the **Mute / unmute**, **Deafen / undeafen** and **Hold to talk** buttons on the tab, or the SteamVR buttons **Discord: mute / unmute**, **Discord: deafen / undeafen** and **Discord: push to talk (hold)**.
+2. **Controls:** use the **Mute / unmute**, **Deafen / undeafen** and **Hold to talk** buttons on the tab, or the SteamVR buttons and dashboard switch. The **Push-to-talk** switch directly changes Discord RPC between Push-to-Talk and Voice Activity mode.
 3. **Auto push-to-talk in VR** (on by default):
    - Once VRChat is running in VR (steady for 4 seconds), the push-to-talk action becomes active without changing your current Discord mute state. Holding it temporarily unmutes you, then restores that state.
    - When VRChat closes or leaves VR, the current Discord mute state is left alone.
@@ -368,6 +370,7 @@ OSC Stats reads LibreHardwareMonitor's sensors through its **Remote Web Server**
 Keybinds are **SteamVR controller buttons**, set in SteamVR's keybinds.
 
 - **Open the keybinds:** use the **⌨ Keybinds** button in the window's right-hand panel (it jumps to Options → Keybinds), or **KEYBINDS** on the SteamVR dashboard panel (it opens SteamVR's bindings screen in VR).
+- Existing SteamVR keybind overrides are preserved on launch and updates; OSC Stats only restores missing default action/binding files.
 - **Stat cards:** in a card's Customize panel, pick **SteamVR button → Custom toggle 1–6**, then bind that toggle in SteamVR. Several cards can share one toggle.
 - **Actions you can bind:**
   - show / hide overlay
@@ -383,7 +386,7 @@ Keybinds are **SteamVR controller buttons**, set in SteamVR's keybinds.
 **Default controller bindings:**
 - **Left thumbstick click:** turns chatbox stats on/off.
 - **Right thumbstick click:** shows or hides the stats overlay.
-- **Either trigger (hold):** floor and height calibration after starting it with the relevant calibration button.
+- **Either trigger (click):** floor and height calibration after starting it with the relevant calibration button.
 - This works on Quest, Index, Windows Mixed Reality and HP Reverb. The Vive wand uses its trackpad click instead.
 - With Virtual Desktop hand tracking, double-pinch either hand to show or hide the overlay.
 - These defaults apply until you save your own bindings in SteamVR's keybinds.
