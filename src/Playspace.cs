@@ -6,6 +6,7 @@
 // The boundary (chaperone) stays at its real place in the room: its corners are re-placed as Z changes.
 // Changes go to SteamVR's live chaperone; Reset (and closing OSC Stats or SteamVR) puts the original back.
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using Valve.VR;
 
@@ -17,17 +18,30 @@ namespace OscStats
         public volatile bool Moved;              // the space is offset from where it started
         volatile bool wantReset, wantFixFloor;
         public void RequestReset() { wantReset = true; }
-        public void RequestFixFloor() { wantFixFloor = true; wantHeightCal = false; fixFloorAt = DateTime.Now.AddSeconds(3); }
+        public void RequestFixFloor() { BeginFloorRequest(false, 3); }
         // height calibration: a controller on the floor, you standing up straight -> floor fixed and your height measured
-        public void RequestHeightCal() { wantHeightCal = true; wantFixFloor = false; fixFloorAt = DateTime.Now.AddSeconds(5); }
+        public void RequestHeightCal() { BeginFloorRequest(true, 5); }
         volatile bool wantHeightCal;
         // bed height: a controller lying on the bed -> its height above the real floor
         public void RequestBedMeasure() { wantBedMeasure = true; bedMeasureAt = DateTime.Now.AddSeconds(3); }
         volatile bool wantBedMeasure; DateTime bedMeasureAt;
         public double MeasuredBed = double.NaN;      // set after a measurement; the window saves it and clears it
-        public volatile string MeasuredHeight = "";   // e.g. "1.74 m", after a height calibration
-        DateTime fixFloorAt;
+        public volatile int CalibratedHeightCentimeters = -1;
+        DateTime fixFloorAt, floorDeadline;
+        readonly object floorRequestLock = new object();
+        List<double> floorSamples = new List<double>(), heightSamples = new List<double>();
         public volatile string FixFloorStatus = "";
+
+        void BeginFloorRequest(bool height, int countdownSeconds)
+        {
+            lock (floorRequestLock)
+            {
+                wantHeightCal = height; wantFixFloor = !height;
+                floorSamples.Clear(); heightSamples.Clear();
+                fixFloorAt = DateTime.Now.AddSeconds(countdownSeconds);
+                floorDeadline = fixFloorAt.AddSeconds(2);
+            }
+        }
 
         Thread thread;
         volatile bool running;
@@ -98,10 +112,7 @@ namespace OscStats
             if (Math.Abs(wantHeight - height) > 0.0001) { height = wantHeight; Apply(); }
             if (wantBedMeasure && DateTime.Now >= bedMeasureAt) { wantBedMeasure = false; MeasureBed(poses); }
             else if (wantBedMeasure) FixFloorStatus = "Put a controller flat on the bed… " + Math.Ceiling((bedMeasureAt - DateTime.Now).TotalSeconds) + " s";
-            if (wantFixFloor && DateTime.Now >= fixFloorAt) { wantFixFloor = false; FixFloor(poses); }
-            else if (wantFixFloor) FixFloorStatus = "Put a controller on the floor… " + Math.Ceiling((fixFloorAt - DateTime.Now).TotalSeconds) + " s";
-            if (wantHeightCal && DateTime.Now >= fixFloorAt) { wantHeightCal = false; CalibrateHeight(poses); }
-            else if (wantHeightCal) FixFloorStatus = "Put a controller on the floor and stand up straight… " + Math.Ceiling((fixFloorAt - DateTime.Now).TotalSeconds) + " s";
+            UpdateFloorRequest(poses);
             if (vr.ResetSpacePressed) { vr.ResetSpacePressed = false; wantReset = true; }
 
             // ---- space drag: the held hand's movement (raw tracking space) moves the world with it
@@ -233,7 +244,7 @@ namespace OscStats
                 }
                 cs.SetWorkingCollisionBoundsInfo(nb);
             }
-            cs.CommitWorkingCopy(EChaperoneConfigFile.Live);
+            if (!cs.CommitWorkingCopy(EChaperoneConfigFile.Live)) throw new InvalidOperationException("SteamVR rejected the playspace change; wait for Room Setup to finish and try again");
             bool moved = Math.Abs(total[0]) + Math.Abs(total[1]) + Math.Abs(total[2]) > 0.0005;
             if (moved && !backedUp) SaveBackup();
             else if (!moved && backedUp) DeleteBackup();
@@ -261,38 +272,110 @@ namespace OscStats
             return new HmdVector3_t { v0 = (float)(p.v0 - s[0]), v1 = (float)(p.v1 - s[1]), v2 = (float)(p.v2 - s[2]) };
         }
 
-        // ---- fix floor: the lowest controller is on the floor; move the floor up/down to meet it (permanent)
-        void FixFloor(TrackedDevicePose_t[] poses)
+        // Use several stable tracking frames. A single dropped controller pose was making floor calibration intermittent.
+        void UpdateFloorRequest(TrackedDevicePose_t[] poses)
         {
-            double floorY = FloorFromController(poses);
-            if (double.IsNaN(floorY)) return;
-            MoveFloor(floorY);
-            FixFloorStatus = string.Format("Floor moved {0} {1:F1} cm", floorY > 0 ? "up" : "down", Math.Abs(floorY) * 100);
-            Engine.Log("Fix floor: " + FixFloorStatus + ".");
+            lock (floorRequestLock)
+            {
+                bool height = wantHeightCal;
+                if (!wantFixFloor && !height) return;
+                DateTime now = DateTime.Now;
+                if (now < fixFloorAt)
+                {
+                    FixFloorStatus = (height ? "Put a controller on the floor and stand up straight… " : "Put a controller on the floor… ") + Math.Ceiling((fixFloorAt - now).TotalSeconds) + " s";
+                    return;
+                }
+
+                double floor, tall;
+                if (TryFloorSample(poses, height, out floor, out tall))
+                {
+                    floorSamples.Add(floor); if (height) heightSamples.Add(tall);
+                    if (floorSamples.Count > 8) floorSamples.RemoveAt(0);
+                    if (heightSamples.Count > 8) heightSamples.RemoveAt(0);
+                    FixFloorStatus = "Checking tracking stability… " + Math.Min(100, floorSamples.Count * 17) + "%";
+                }
+
+                if (floorSamples.Count >= 6)
+                {
+                    double floorMedian = Median(floorSamples), floorSpread = Spread(floorSamples);
+                    double heightMedian = height ? Median(heightSamples) : double.NaN;
+                    double heightSpread = height ? Spread(heightSamples) : 0;
+                    if (floorSpread <= 0.025 && heightSpread <= 0.04)
+                    {
+                        wantFixFloor = wantHeightCal = false;
+                        try { MoveFloor(floorMedian); }
+                        catch (Exception e)
+                        {
+                            FixFloorStatus = e.Message;
+                            Engine.Log("Playspace calibration failed: " + e.Message);
+                            return;
+                        }
+                        if (height)
+                        {
+                            CalibratedHeightCentimeters = (int)Math.Round(heightMedian * 100);
+                            FixFloorStatus = string.Format("Your height: about {0:F2} m · floor moved {1} {2:F1} cm", heightMedian, floorMedian > 0 ? "up" : "down", Math.Abs(floorMedian) * 100);
+                            Engine.Log("Height calibration: " + FixFloorStatus + ".");
+                        }
+                        else
+                        {
+                            FixFloorStatus = string.Format("Floor moved {0} {1:F1} cm", floorMedian > 0 ? "up" : "down", Math.Abs(floorMedian) * 100);
+                            Engine.Log("Fix floor: " + FixFloorStatus + ".");
+                        }
+                        return;
+                    }
+                }
+
+                if (now >= floorDeadline)
+                {
+                    wantFixFloor = wantHeightCal = false;
+                    FixFloorStatus = floorSamples.Count < 3 ? "Tracking was lost: keep one controller visible on the floor and try again" : "Controller moved during calibration: keep it still on the floor and try again";
+                }
+            }
         }
 
-        // the floor's height in the real (un-dragged, un-raised) standing space, from the lowest controller; NaN = failed
-        double FloorFromController(TrackedDevicePose_t[] poses)
+        bool TryFloorSample(TrackedDevicePose_t[] poses, bool includeHeight, out double floorY, out double tall)
         {
+            floorY = tall = double.NaN;
             OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseStanding, 0, poses);
             double lowest = double.MaxValue;
             foreach (ETrackedControllerRole role in new[] { ETrackedControllerRole.LeftHand, ETrackedControllerRole.RightHand })
             {
                 uint idx = OpenVR.System.GetTrackedDeviceIndexForControllerRole(role);
-                if (idx < poses.Length && poses[idx].bPoseIsValid) lowest = Math.Min(lowest, poses[idx].mDeviceToAbsoluteTracking.m7);
+                if (idx < poses.Length && poses[idx].bPoseIsValid && poses[idx].eTrackingResult == ETrackingResult.Running_OK)
+                    lowest = Math.Min(lowest, poses[idx].mDeviceToAbsoluteTracking.m7);
             }
-            if (lowest == double.MaxValue) { FixFloorStatus = "No controller found: turn one on and try again"; return double.NaN; }
-            // poses are in the current (maybe dragged / raised) space: current = real - R^T * total, so real y = current y + shift y
-            double floorY = lowest + RotT(baseZ, Total())[1] - 0.04;   // a controller's centre sits ~4 cm above the floor
-            if (Math.Abs(floorY) > 1.0) { FixFloorStatus = string.Format("That's {0:F2} m off: put the controller right on the floor and try again", floorY); return double.NaN; }
-            return floorY;
+            if (lowest == double.MaxValue) return false;
+            double shiftY = RotT(baseZ, Total())[1];
+            floorY = lowest + shiftY - 0.04;
+            if (Math.Abs(floorY) > 1.0) return false;
+            if (!includeHeight) return true;
+            if (!poses[0].bPoseIsValid || poses[0].eTrackingResult != ETrackingResult.Running_OK) return false;
+            double eyes = poses[0].mDeviceToAbsoluteTracking.m7 + shiftY - floorY;
+            if (eyes < 0.6 || eyes > 2.4) return false;
+            tall = eyes + 0.11;
+            return true;
+        }
+
+        static double Median(List<double> values)
+        {
+            double[] copy = values.ToArray(); Array.Sort(copy); int n = copy.Length;
+            return n % 2 == 0 ? (copy[n / 2 - 1] + copy[n / 2]) / 2 : copy[n / 2];
+        }
+
+        static double Spread(List<double> values)
+        {
+            double min = double.MaxValue, max = double.MinValue;
+            foreach (double v in values) { min = Math.Min(min, v); max = Math.Max(max, v); }
+            return max - min;
         }
 
         // new standing = old standing - (0, floorY, 0): Z' = Z * T(0, floorY, 0) -> position += R * (0, floorY, 0)
         void MoveFloor(double floorY)
         {
+            HmdMatrix34_t before = baseZ;
             baseZ.m3 += (float)(baseZ.m1 * floorY); baseZ.m7 += (float)(baseZ.m5 * floorY); baseZ.m11 += (float)(baseZ.m9 * floorY);
-            Apply();
+            try { Apply(); }
+            catch { baseZ = before; throw; }
             if (backedUp) SaveBackup();   // the real space now has the fixed floor
         }
 
@@ -311,23 +394,6 @@ namespace OscStats
             MeasuredBed = Math.Round(bed, 2);
             FixFloorStatus = string.Format("Bed height: {0:F2} m", bed);
             Engine.Log("Playspace: " + FixFloorStatus + ".");
-        }
-
-        // ---- height calibration: controller on the floor + you standing straight. The floor goes to the controller, so
-        // your headset ends up exactly as high above the game's floor as your eyes really are; your height is shown.
-        void CalibrateHeight(TrackedDevicePose_t[] poses)
-        {
-            double floorY = FloorFromController(poses);
-            if (double.IsNaN(floorY)) return;
-            if (!poses[0].bPoseIsValid) { FixFloorStatus = "Headset isn't tracking: try again"; return; }
-            double hmdY = poses[0].mDeviceToAbsoluteTracking.m7 + RotT(baseZ, Total())[1];
-            double eyes = hmdY - floorY;
-            if (eyes < 0.6 || eyes > 2.4) { FixFloorStatus = string.Format("Headset is {0:F2} m above the controller: put it on the floor, stand up straight and try again", eyes); return; }
-            MoveFloor(floorY);
-            double tall = eyes + 0.11;   // eyes sit ~11 cm below the top of your head
-            MeasuredHeight = string.Format("{0:F2} m", tall);
-            FixFloorStatus = string.Format("Your height: about {0:F2} m (eyes {1:F2} m) · floor moved {2} {3:F1} cm", tall, eyes, floorY > 0 ? "up" : "down", Math.Abs(floorY) * 100);
-            Engine.Log("Height calibration: " + FixFloorStatus + ".");
         }
 
         // ---- marker at the real centre of the playspace (where the original standing origin is)

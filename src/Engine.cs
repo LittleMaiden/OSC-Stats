@@ -714,7 +714,8 @@ namespace OscStats
             s.StatusCount = cfg.StatusMessages.FindAll(m => m.Trim().Length > 0).Count;
             // Playspace
             s.SpDrag = cfg.DragEnabled; s.SpGravity = cfg.GravityOn; s.SpHideBoundary = cfg.HideBoundary; s.SpCenter = cfg.MarkCenter;
-            s.SpSens = cfg.DragSensitivity; s.SpGrav = cfg.Gravity; s.SpBed = cfg.BedOn; s.SpBedH = cfg.BedHeight;s.SpStatus = Space.Status ?? ""; s.SpFloor = Space.FixFloorStatus ?? ""; s.SpMeasuredHeight = Space.MeasuredHeight ?? "";
+            s.SpSens = cfg.DragSensitivity; s.SpGrav = cfg.Gravity; s.SpBed = cfg.BedOn; s.SpBedH = cfg.BedHeight; s.SpStatus = Space.Status ?? ""; s.SpFloor = Space.FixFloorStatus ?? "";
+            s.SpMeasuredHeight = Space.CalibratedHeightCentimeters < 0 ? double.NaN : Space.CalibratedHeightCentimeters / 100.0;
             // VRChat
             s.VcRelaunch = cfg.VrcRelaunch; s.VcRelaunchStatus = Vrc.RelaunchStatus ?? ""; s.VcLastWorld = Vrc.LastWorld ?? "";
             s.VcHeightOn = cfg.VrcHeightOn; s.VcHeightMeters = cfg.VrcHeightMeters;

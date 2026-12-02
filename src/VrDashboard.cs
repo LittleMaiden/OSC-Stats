@@ -44,7 +44,7 @@ namespace OscStats
         public int StatusSeconds = 10, StatusCount, SpeechConf = 50;
         // Playspace
         public bool SpDrag, SpGravity, SpHideBoundary, SpCenter; public double SpSens = 1, SpGrav = 9.8, SpBedH = 0.6; public bool SpBed;
-        public string SpStatus = "", SpFloor = "", SpMeasuredHeight = "";
+        public string SpStatus = "", SpFloor = ""; public double SpMeasuredHeight = double.NaN;
         // VRChat
         public bool VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcReply, VcAccept; public double VcEye = double.NaN; public int VcWhitelistCount;
         public string VcRelaunchStatus = "", VcLastWorld = "", VcAvatarStatus = "", VcAccount = "", VcInviteStatus = "";
@@ -579,7 +579,7 @@ namespace OscStats
             ry += 30;
             ry = SwitchRow(g, body, right, ry, "Hide the boundary", s.SpHideBoundary, "dash:space:hideboundary", 56);
             ry = SwitchRow(g, body, right, ry, "Mark the center", s.SpCenter, "dash:space:center", 56);
-            double measured = ParseMeters(s.SpMeasuredHeight);
+            double measured = s.SpMeasuredHeight;
             g.DrawString("CALIBRATED HEIGHT", small, Brush(Muted), right.X + 24, ry + 2);
             string sv = double.IsNaN(measured) ? "--" : measured.ToString("0.00", CultureInfo.InvariantCulture) + " m";
             SizeF svs = g.MeasureString(sv, body); g.DrawString(sv, body, Brush(double.IsNaN(measured) ? Muted : Accent), right.Right - 24 - svs.Width, ry - 2);
@@ -934,12 +934,6 @@ namespace OscStats
             float k = r.Height - 10;
             using (SolidBrush b = new SolidBrush(on ? Bg : Text))
                 g.FillEllipse(b, on ? r.Right - k - 5 : r.X + 5, r.Y + 5, k, k);
-        }
-
-        static double ParseMeters(string value)
-        {
-            if (string.IsNullOrWhiteSpace(value)) return double.NaN;
-            double parsed; return double.TryParse(value.Split(' ')[0], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed) ? parsed : double.NaN;
         }
 
         static Bitmap MakeColorWheel(int size)
