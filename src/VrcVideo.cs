@@ -56,6 +56,7 @@ namespace OscStats
         static readonly Regex PlayerJoined = new Regex(@"\[Behaviour\] OnPlayerJoined (.*?)\s*\((usr_[0-9a-fA-F-]+)\)");
         static readonly Regex PlayerLeft = new Regex(@"\[Behaviour\] OnPlayerLeft (.*?)\s*\((usr_[0-9a-fA-F-]+)\)");
         static readonly System.Collections.Generic.Dictionary<string, int[]> capCache = new System.Collections.Generic.Dictionary<string, int[]>();
+        const int MaxCapacityCache = 128;
 
         static string TypeOf(string tags)
         {
@@ -110,7 +111,15 @@ namespace OscStats
                 if (d.TryGetValue("recommendedCapacity", out o) && o != null) soft = Convert.ToInt32(o);
                 if (string.IsNullOrEmpty(i.WorldName) && d.TryGetValue("name", out o) && o != null) i.WorldName = Convert.ToString(o);
                 i.Capacity = cap; i.SoftCapacity = soft;
-                lock (capCache) capCache[i.WorldId] = new int[] { cap, soft };
+                lock (capCache)
+                {
+                    if (!capCache.ContainsKey(i.WorldId) && capCache.Count >= MaxCapacityCache)
+                    {
+                        string oldest = null; foreach (string k in capCache.Keys) { oldest = k; break; }
+                        if (oldest != null) capCache.Remove(oldest);
+                    }
+                    capCache[i.WorldId] = new int[] { cap, soft };
+                }
             }
             catch { }
         }
@@ -196,7 +205,7 @@ namespace OscStats
 
         void Poll()
         {
-            if (Process.GetProcessesByName("VRChat").Length == 0) { Current = null; Instance = null; logPath = null; return; }
+            if (!ProcessUtil.IsRunning("VRChat")) { Current = null; Instance = null; logPath = null; return; }
             string newest = NewestLog();
             if (newest == null) return;
             if (newest != logPath)
@@ -210,7 +219,8 @@ namespace OscStats
                 if (fs.Length < logPos) logPos = 0;
                 if (fs.Length == logPos) return;
                 fs.Seek(logPos, SeekOrigin.Begin);
-                byte[] buf = new byte[fs.Length - logPos];
+                // Bound each poll's allocation if the app has fallen far behind a very large VRChat log.
+                byte[] buf = new byte[(int)Math.Min(1024 * 1024, fs.Length - logPos)];
                 int read = fs.Read(buf, 0, buf.Length);
                 int lastNl = Array.LastIndexOf(buf, (byte)'\n', Math.Max(0, read - 1));
                 if (lastNl < 0) return;               // wait for a complete line

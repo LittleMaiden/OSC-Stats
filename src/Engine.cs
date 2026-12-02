@@ -337,7 +337,7 @@ namespace OscStats
                     }
                     else lock (Popups.Incoming) Popups.Incoming.Clear();
 
-                    Discord.Update(VrchatStatus == "Running · VR");
+                    Discord.Update(VrchatStatus == "Running · VR", vr.Connected);
                     Discord.Ptt(uiPtt || vr.DiscordPttDown);
 
                     int br = bindingsRequest;
@@ -374,6 +374,7 @@ namespace OscStats
                             else if (act.StartsWith("attach:")) { vr.SetAttach(act.Substring(7)); Log("Overlay attached to " + vr.Attach); }
                             else if (act == "discord:mute") Discord.ToggleMute();
                             else if (act == "discord:deafen") Discord.ToggleDeafen();
+                            else if (act == "discord:reset") Discord.ResetState();
                             else if (act == "chat:status:next") Chat.NextStatus();
                             else if (act == "space:reset") Space.RequestReset();
                             else if (act == "space:fixfloor") Space.RequestFixFloor();
@@ -439,16 +440,16 @@ namespace OscStats
                         values["fpsAvg"] = vpid != 0 && fpsCount > 0 ? Math.Round(fpsSum / fpsCount).ToString(CultureInfo.InvariantCulture) : null;
                         values["fpsAvg1m"] = vpid != 0 && fpsRecent.Count > 0 ? Math.Round(recentSum / fpsRecent.Count).ToString(CultureInfo.InvariantCulture) : null;
                         // what's playing (Spotify / YouTube / SoundCloud); only polled while one of the cards is on
-                        nowPlaying.Enabled = cfg.ModuleIds.Contains("spotify") && cfg.ModuleEnabled[cfg.ModuleIds.IndexOf("spotify")] ||
-                                             cfg.ModuleIds.Contains("youtube") && cfg.ModuleEnabled[cfg.ModuleIds.IndexOf("youtube")] ||
-                                             cfg.ModuleIds.Contains("soundcloud") && cfg.ModuleEnabled[cfg.ModuleIds.IndexOf("soundcloud")] ||
-                                             cfg.ModuleIds.Contains("othermusic") && cfg.ModuleEnabled[cfg.ModuleIds.IndexOf("othermusic")];
+                        // Keep Windows media sessions active even when their stats cards are hidden: song changes
+                        // drive the short now-playing overlay and its album art independently of those cards.
+                        nowPlaying.Enabled = true;
                         PutTrack(values, "spotify", "Artist", nowPlaying.Spotify);
                         PutTrack(values, "yt", "Channel", nowPlaying.YouTube);
                         PutTrack(values, "sc", "Artist", nowPlaying.SoundCloud);
                         Track om = nowPlaying.Other;
                         PutTrack(values, "music", "Artist", om);
                         values["musicApp"] = om == null ? null : om.App;
+                        QueueMusicPopup(nowPlaying.Spotify, nowPlaying.YouTube, nowPlaying.SoundCloud, om);
 
                         // video loaded in an in-game video player (from VRChat's log)
                         vrcVideo.Enabled = cfg.ModuleIds.Contains("vrcvideo") && cfg.ModuleEnabled[cfg.ModuleIds.IndexOf("vrcvideo")];
@@ -514,7 +515,7 @@ namespace OscStats
                         HoldMissing(values, cfg.KeepMissingSeconds);
 
                         // Discord Rich Presence: only while VRChat is running
-                        Presence.AppId = cfg.RpcAppId; Presence.Enabled = cfg.RpcEnabled;
+                        Presence.AppId = string.IsNullOrWhiteSpace(cfg.RpcAppId) ? DiscordControl.DefaultAppId : cfg.RpcAppId; Presence.Enabled = cfg.RpcEnabled;
                         if (vpid != 0)
                         {
                             Presence.Details = Formatter.Render(new List<string> { cfg.RpcDetails }, values, false);
@@ -611,6 +612,29 @@ namespace OscStats
             }
         }
         bool nowPlayingStarted;
+        string lastPopupTrack;
+
+        // Show the active media session briefly when its song changes. This uses the same popup queue and
+        // SteamVR overlay as Discord notifications, so it automatically follows the Discord popup position.
+        void QueueMusicPopup(Track spotify, Track youtube, Track soundcloud, Track other)
+        {
+            Track t = spotify ?? youtube ?? soundcloud ?? other;
+            if (t == null || string.IsNullOrWhiteSpace(t.Title)) return;
+            string app = spotify != null ? "Spotify" : youtube != null ? "YouTube" :
+                         soundcloud != null ? "SoundCloud" : (string.IsNullOrWhiteSpace(t.App) ? "Music" : t.App);
+            string key = app + "\n" + t.Title.Trim() + "\n" + (t.Artist ?? "").Trim();
+            if (string.Equals(key, lastPopupTrack, StringComparison.Ordinal)) return;
+            lastPopupTrack = key;
+
+            string content = t.Title.Trim();
+            if (!string.IsNullOrWhiteSpace(t.Artist)) content += " — " + t.Artist.Trim();
+            Popup p = new Popup { Title = "Now playing · " + app, Content = content, Icon = t.Art, Music = true, Seconds = 4 };
+            lock (Popups.Incoming)
+            {
+                Popups.Incoming.Enqueue(p);
+                while (Popups.Incoming.Count > 10) Popups.Incoming.Dequeue();
+            }
+        }
 
         // {spotifyTitle} {spotifyArtist} {spotifyTime} etc.; all null (line hidden) when nothing is playing
         static void PutTrack(Dictionary<string, string> d, string prefix, string artistKey, Track t)
@@ -666,7 +690,9 @@ namespace OscStats
             s.BatLow = cfg.BatteryLowWarning > 0; s.BatWarn = cfg.BatteryWarnPercent;
             // Discord
             s.DcMuted = Discord.Muted; s.DcDeafened = Discord.Deafened; s.DcPttActive = Discord.PttActive; s.DcTalking = Discord.Talking;
-            s.DcPtt = cfg.DiscordManualPtt; s.DcAutoPtt = cfg.DiscordAutoPtt; s.DcPopups = cfg.DiscordPopups; s.DcEmotes = cfg.PopupEmoteLookup; s.DcRpc = cfg.RpcEnabled;
+            s.DcPtt = cfg.DiscordManualPtt; s.DcAutoPtt = cfg.DiscordAutoPtt; s.DcPttFollowsSteamVr = cfg.DiscordPttFollowsSteamVr;
+            s.DcPopups = cfg.DiscordPopups; s.DcEmotes = cfg.PopupEmoteLookup; s.DcRpc = cfg.RpcEnabled;
+            s.DcVoiceStatus = Discord.Status ?? "";
             s.DcPopupStatus = "Popups: " + (Popups.Status ?? "");
             // Chat
             s.ChatListen = cfg.ChatListen; s.ChatToChatbox = cfg.ChatToChatbox; s.ChatTranslate = cfg.Translate;

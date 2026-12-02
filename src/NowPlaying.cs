@@ -10,12 +10,14 @@ using System.Text;
 using System.Threading;
 using Windows.Foundation;
 using Windows.Media.Control;
+using Windows.Storage.Streams;
 
 namespace OscStats
 {
     public class Track
     {
         public string Title, Artist, App;   // App: which player, for "Other music" (TIDAL, Apple Music...)
+        public byte[] Art;                  // Windows media-session thumbnail (album/video artwork)
         public TimeSpan Position, Duration;
     }
 
@@ -135,32 +137,57 @@ namespace OscStats
                     t.Position = pos < TimeSpan.Zero ? TimeSpan.Zero : pos;
                 }
 
-                string app = (s.SourceAppUserModelId ?? "").ToLowerInvariant();
-                if (app.Contains("spotify")) { if (sp == null) sp = t; continue; }
+                string sourceApp = s.SourceAppUserModelId ?? "";
+                string app = sourceApp.ToLowerInvariant();
+                if (app.Contains("spotify")) { if (sp == null) { t.Art = Artwork(t, Spotify, p); sp = t; } continue; }
 
                 bool browser = false;
                 foreach (string b in Browsers) if (app.Contains(b)) { browser = true; break; }
-                if (app.Contains("youtube")) { if (yt == null) yt = t; continue; }   // e.g. a YouTube Music app
-                if (app.Contains("soundcloud")) { if (sc == null) sc = t; continue; }
+                if (app.Contains("youtube")) { if (yt == null) { CleanYouTube(t); t.Art = Artwork(t, YouTube, p); yt = t; } continue; }   // e.g. a YouTube Music app
+                if (app.Contains("soundcloud")) { if (sc == null) { t.Art = Artwork(t, SoundCloud, p); sc = t; } continue; }
                 if (!browser)
                 {
                     // any other media app (TIDAL, Apple Music, Deezer, MusicBee...) -> "Other music"
-                    if (other == null) { t.App = AppName(s.SourceAppUserModelId); other = t; }
+                    if (other == null) { t.App = AppName(sourceApp); t.Art = Artwork(t, Other, p); other = t; }
                     continue;
                 }
 
                 if (titles == null) titles = BrowserTitles();
                 string site = SiteFor(t.Title, titles);
-                if (site == "youtube" && yt == null) { yt = t; CleanYouTube(t); }
-                else if (site == "soundcloud" && sc == null) sc = t;
+                if (site == "youtube" && yt == null) { CleanYouTube(t); t.Art = Artwork(t, YouTube, p); yt = t; }
+                else if (site == "soundcloud" && sc == null) { t.Art = Artwork(t, SoundCloud, p); sc = t; }
                 else if (site == null && other == null)
                 {
                     string web = SiteMusicApp(t.Title, titles);   // e.g. listen.tidal.com in a browser tab
-                    if (web != null) { t.App = web; other = t; }
+                    t.App = web ?? AppName(sourceApp);
+                    t.Art = Artwork(t, Other, p);
+                    other = t;   // any browser media session still gets a now-playing card
                 }
             }
             Spotify = sp; YouTube = yt; SoundCloud = sc; Other = other;
             LastError = null;
+        }
+
+        static byte[] Artwork(Track t, Track previous, GlobalSystemMediaTransportControlsSessionMediaProperties properties)
+        {
+            if (previous != null && previous.Title == t.Title && previous.Artist == t.Artist && previous.Art != null) return previous.Art;
+            IRandomAccessStreamReference thumbnail = properties.Thumbnail;
+            if (thumbnail == null) return null;
+            try
+            {
+                using (IRandomAccessStreamWithContentType stream = Wait(thumbnail.OpenReadAsync()))
+                {
+                    uint wanted = (uint)Math.Min((ulong)(2 * 1024 * 1024), stream.Size);
+                    if (wanted == 0) return null;
+                    using (DataReader reader = new DataReader(stream.GetInputStreamAt(0)))
+                    {
+                        uint got = Wait(reader.LoadAsync(wanted));
+                        if (got == 0) return null;
+                        byte[] data = new byte[got]; reader.ReadBytes(data); return data;
+                    }
+                }
+            }
+            catch { return null; }
         }
 
         static string SiteFor(string title, List<string> windowTitles)

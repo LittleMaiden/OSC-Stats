@@ -49,7 +49,7 @@ namespace OscStats
         {
             if (Connected || DateTime.Now < nextConnectTry) return;
             nextConnectTry = DateTime.Now.AddSeconds(5);
-            if (Process.GetProcessesByName("vrserver").Length == 0) return;
+            if (!ProcessUtil.IsRunning("vrserver")) return;
 
             EVRInitError err = EVRInitError.None;
             OpenVR.Init(ref err, EVRApplicationType.VRApplication_Overlay);
@@ -180,10 +180,15 @@ namespace OscStats
             if (!Connected) return;
             try { OpenVR.Overlay.DestroyOverlay(handle); } catch { }
             try { if (dashMain != 0) OpenVR.Overlay.DestroyOverlay(dashMain); } catch { }
+            try { if (dashThumb != 0) OpenVR.Overlay.DestroyOverlay(dashThumb); } catch { }
             try { if (batteryHandle != 0) OpenVR.Overlay.DestroyOverlay(batteryHandle); } catch { }
+            try { if (popupHandle != 0) OpenVR.Overlay.DestroyOverlay(popupHandle); } catch { }
             try { OpenVR.Shutdown(); } catch { }
             Connected = false;
             handle = dashMain = dashThumb = popupHandle = batteryHandle = 0;
+            popupUntil = DateTime.MinValue;
+            current = null;
+            FreePopup(shown); shown = null;
             AutoLaunchKnown = false;
             Log("SteamVR closed; waiting for it to come back.");
         }
@@ -572,9 +577,15 @@ namespace OscStats
         static void FreePopup(Popup p)
         {
             if (p == null) return;
-            if (p.PreviewAnim != null) foreach (Bitmap f in p.PreviewAnim.Frames) f.Dispose();
+            DisposeAnim(p.PreviewAnim);
             if (p.AvatarBmp != null) p.AvatarBmp.Dispose();
             p.PreviewAnim = null; p.AvatarBmp = null;
+        }
+
+        static void DisposeAnim(PopupMedia.Anim a)
+        {
+            if (a == null || a.Frames == null) return;
+            foreach (Bitmap f in a.Frames) if (f != null) f.Dispose();
         }
 
         Popup shown;                 // the popup on screen
@@ -667,22 +678,22 @@ namespace OscStats
                     using (GraphicsPath path = RoundedRect(new Rectangle(0, 0, W - 1, H - 1), 22))
                     {
                         using (SolidBrush bg = new SolidBrush(Color.FromArgb(235, 22, 26, 34))) g.FillPath(bg, path);
-                        using (Pen edge = new Pen(Color.FromArgb(88, 101, 242), 3)) g.DrawPath(edge, path);   // Discord blurple
+                        using (Pen edge = new Pen(p.Music ? Color.FromArgb(45, 212, 191) : Color.FromArgb(88, 101, 242), 3)) g.DrawPath(edge, path);
                     }
                     Rectangle ir = new Rectangle(pad, preview != null ? pad : (H - icon) / 2, icon, icon);
                     if (!p.AvatarDone) { p.AvatarBmp = ImageDecode.Load(p.Icon); p.AvatarDone = true; }   // WebP (Discord), PNG, JPEG...
                     Image avatar = p.AvatarBmp;
-                    using (GraphicsPath circle = new GraphicsPath())
+                    using (GraphicsPath artShape = p.Music ? RoundedRect(ir, 16) : new GraphicsPath())
                     {
-                        circle.AddEllipse(ir);
-                        if (avatar != null) { g.SetClip(circle); g.DrawImage(avatar, ir); g.ResetClip(); }
+                        if (!p.Music) artShape.AddEllipse(ir);
+                        if (avatar != null) { g.SetClip(artShape); g.DrawImage(avatar, ir); g.ResetClip(); }
                         else
                         {
                             // no profile picture sent (calls): the person's initial on Discord blurple
-                            using (SolidBrush b = new SolidBrush(Color.FromArgb(88, 101, 242))) g.FillPath(b, circle);
-                            string who = (p.User ?? p.Title ?? "?").TrimStart('@');
-                            string initial = who.Length > 0 ? who.Substring(0, 1).ToUpperInvariant() : "?";
-                            using (Font f = new Font("Segoe UI Semibold", 50f, GraphicsUnit.Pixel))
+                            using (SolidBrush b = new SolidBrush(p.Music ? Color.FromArgb(35, 70, 68) : Color.FromArgb(88, 101, 242))) g.FillPath(b, artShape);
+                            string who = p.Music ? "♫" : (p.User ?? p.Title ?? "?").TrimStart('@');
+                            string initial = p.Music ? who : (who.Length > 0 ? who.Substring(0, 1).ToUpperInvariant() : "?");
+                            using (Font f = new Font("Segoe UI Semibold", p.Music ? 44f : 50f, GraphicsUnit.Pixel))
                             using (StringFormat c = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                                 g.DrawString(initial, f, Brushes.White, ir, c);
                         }
@@ -708,9 +719,12 @@ namespace OscStats
         }
 
         // ---- text with full-color emoji pictures, word-wrapped; returns the height used
+        const int MaxEmojiCache = 64, MaxCustomCache = 16;
         static readonly System.Collections.Generic.Dictionary<string, Bitmap> emojiCache = new System.Collections.Generic.Dictionary<string, Bitmap>();
+        static readonly System.Collections.Generic.Queue<string> emojiOrder = new System.Collections.Generic.Queue<string>();
 
         static readonly System.Collections.Generic.Dictionary<string, PopupMedia.Anim> customCache = new System.Collections.Generic.Dictionary<string, PopupMedia.Anim>();
+        static readonly System.Collections.Generic.Queue<string> customOrder = new System.Collections.Generic.Queue<string>();
         [ThreadStatic] static int frameMs;
 
         static Bitmap EmojiBitmap(string code)
@@ -722,7 +736,13 @@ namespace OscStats
                     if (!customCache.TryGetValue(code, out a))
                     {
                         a = PopupMedia.LoadAnim(PopupMedia.CustomEmoji(code.Substring(7)), 96, 96);
+                        while (customCache.Count >= MaxCustomCache && customOrder.Count > 0)
+                        {
+                            string old = customOrder.Dequeue(); PopupMedia.Anim gone;
+                            if (customCache.TryGetValue(old, out gone)) { customCache.Remove(old); DisposeAnim(gone); }
+                        }
                         customCache[code] = a;
+                        customOrder.Enqueue(code);
                     }
                 if (a == null) return null;
                 if (a.Animated) sawAnimation = true;
@@ -733,8 +753,28 @@ namespace OscStats
                 Bitmap b;
                 if (emojiCache.TryGetValue(code, out b)) return b;
                 b = ImageDecode.Load(PopupMedia.Emoji(code));
+                while (emojiCache.Count >= MaxEmojiCache && emojiOrder.Count > 0)
+                {
+                    string old = emojiOrder.Dequeue(); Bitmap gone;
+                    if (emojiCache.TryGetValue(old, out gone)) { emojiCache.Remove(old); if (gone != null) gone.Dispose(); }
+                }
                 emojiCache[code] = b;
+                emojiOrder.Enqueue(code);
                 return b;
+            }
+        }
+
+        static void ClearMediaCaches()
+        {
+            lock (emojiCache)
+            {
+                foreach (Bitmap b in emojiCache.Values) if (b != null) b.Dispose();
+                emojiCache.Clear(); emojiOrder.Clear();
+            }
+            lock (customCache)
+            {
+                foreach (PopupMedia.Anim a in customCache.Values) DisposeAnim(a);
+                customCache.Clear(); customOrder.Clear();
             }
         }
 
@@ -824,6 +864,11 @@ namespace OscStats
 
         static void Log(string s) { Console.WriteLine("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + s); }
 
-        public void Dispose() { Disconnect(); }
+        public void Dispose()
+        {
+            Disconnect();
+            statsTex.Dispose(); dashTex.Dispose(); popupTex.Dispose(); batteryTex.Dispose();
+            ClearMediaCaches();
+        }
     }
 }

@@ -98,7 +98,7 @@ namespace OscStats
         }
 
         public static bool Installed { get { return Dir() != null; } }
-        public static bool Running { get { return Process.GetProcessesByName("SpaceCalibrator").Length > 0; } }
+        public static bool Running { get { return ProcessUtil.IsRunning("SpaceCalibrator"); } }
 
         public static string Open()
         {

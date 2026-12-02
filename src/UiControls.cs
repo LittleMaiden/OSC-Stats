@@ -3,6 +3,8 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace OscStats
@@ -485,6 +487,7 @@ namespace OscStats
 
     public static class Ui
     {
+        [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr handle);
         public static Label Label(string text, Font font, Color color)
         {
             Label l = new Label();
@@ -523,19 +526,29 @@ namespace OscStats
 
         public static Icon MakeIcon(int size)
         {
-            Bitmap bmp = new Bitmap(size, size);
-            using (Graphics g = Graphics.FromImage(bmp))
+            return MakeIcon(size, Theme.Accent, Theme.Bg);
+        }
+
+        // Window/taskbar and notification-area icons use the user's colors, rather than the
+        // executable's fixed fallback icon. Clone before destroying the temporary native HICON.
+        public static Icon MakeIcon(int size, Color accent, Color background)
+        {
+            using (Bitmap bmp = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
             {
-                Theme.Smooth(g);
-                g.Clear(Color.Transparent);
-                using (GraphicsPath p = Theme.Round(new RectangleF(0, 0, size - 1, size - 1), size * 0.22f))
-                using (SolidBrush b = new SolidBrush(Theme.Accent)) g.FillPath(b, p);
-                float w = size * 0.14f, gap = size * 0.07f, x = size * 0.2f, bottom = size * 0.8f;
-                float[] h = { 0.3f, 0.5f, 0.42f };
-                using (SolidBrush b = new SolidBrush(Theme.Bg))
-                    for (int i = 0; i < 3; i++) g.FillRectangle(b, x + i * (w + gap), bottom - size * h[i], w, size * h[i]);
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    Theme.Smooth(g); g.Clear(Color.Transparent);
+                    using (GraphicsPath p = Theme.Round(new RectangleF(0, 0, size - 1, size - 1), size * 0.22f))
+                    using (SolidBrush b = new SolidBrush(accent)) g.FillPath(b, p);
+                    float w = size * 0.14f, gap = size * 0.07f, x = size * 0.2f, bottom = size * 0.8f;
+                    float[] h = { 0.3f, 0.5f, 0.42f };
+                    using (SolidBrush b = new SolidBrush(background))
+                        for (int i = 0; i < 3; i++) g.FillRectangle(b, x + i * (w + gap), bottom - size * h[i], w, size * h[i]);
+                }
+                IntPtr hicon = bmp.GetHicon();
+                try { using (Icon borrowed = Icon.FromHandle(hicon)) return (Icon)borrowed.Clone(); }
+                finally { DestroyIcon(hicon); }
             }
-            return Icon.FromHandle(bmp.GetHicon());
         }
     }
 }

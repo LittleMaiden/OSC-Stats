@@ -7,8 +7,8 @@ using System.Threading;
 using System.Windows.Forms;
 
 // The app version. Bump it for every GitHub release (the release tag is "v" + this, e.g. v1.0.0).
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
 [assembly: System.Reflection.AssemblyTitle("OSC Stats")]
 [assembly: System.Reflection.AssemblyProduct("OSC Stats")]
 
@@ -17,6 +17,7 @@ namespace OscStats
     public static class Program
     {
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
         [DllImport("mpr.dll", CharSet = CharSet.Unicode)]
         static extern int WNetGetConnection(string localName, StringBuilder remoteName, ref int length);
 
@@ -94,6 +95,7 @@ namespace OscStats
             }
 
             try { SetProcessDPIAware(); } catch { }
+            try { SetCurrentProcessExplicitAppUserModelID("OSCStats.Desktop"); } catch { }
             // a bug in one control shouldn't close the whole app (and pull your playspace / calibration with it)
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (s, e) => { try { Engine.Log("Window error (kept running): " + e.Exception.GetType().Name + ": " + e.Exception.Message); } catch { } };
@@ -101,8 +103,11 @@ namespace OscStats
             Application.SetCompatibleTextRenderingDefault(false);
             using (System.Drawing.Graphics g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) Theme.Scale = g.DpiX / 96f;
 
-            UiLog log = new UiLog();
+            string logDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OSCStats", "logs");
+            UiLog log = new UiLog(logDir);
             Console.SetOut(log);
+            if (!string.IsNullOrEmpty(log.FileError)) Engine.Log("Could not open " + Path.Combine(logDir, "log.txt") + ": " + log.FileError);
+            else Engine.Log("Logging to " + Path.Combine(logDir, "log.txt") + ".");
 
             PopupMedia.EnableModernTls();   // every web request in the app (APIs, previews) gets TLS 1.2 / 1.3
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
@@ -117,6 +122,7 @@ namespace OscStats
             Engine engine = new Engine(baseDir);
             engine.Start();
             Application.Run(new MainForm(engine, store, log));
+            log.Dispose();
             GC.KeepAlive(mutex);
             return 0;
         }

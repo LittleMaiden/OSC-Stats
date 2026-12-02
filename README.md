@@ -19,6 +19,7 @@ A VRChat companion for Windows. It shows your **fps**, hardware stats and what y
 - **Discord:**
   - mute, deafen and push-to-talk from your controllers (auto push-to-talk in VR)
   - Discord **message and call popups in VR** through Vesktop's XSOverlay add-on, without needing XSOverlay. Popups show profile pictures, emoji and custom emotes, and their position is adjustable.
+  - When media changes, an OVR Toolkit-style **now-playing popup** briefly shows its album art, title, artist and player in the same adjustable popup position.
   - **Rich Presence** with your world, instance and fps
 - **Devices and battery:** the battery of your headset and every controller and tracker (no limit), on a **wrist-watch overlay** (left or right hand) with **low-battery popups** at a % you choose (5–25%). Rename or hide each device.
 - **Tracking:**
@@ -174,7 +175,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **Chatbox status**: your own status messages, one per line, taking turns every N seconds (default 10). They show as the new **Status message** card on the Stats tab, a `{status}` line you can move, rename or switch like any stat. **Next message** skips ahead.
   - The VR panel has a **CHAT** tab: Listen, Send to chatbox, Translate, the target language (**CHANGE**), live speech and the last lines with translations, plus the status messages (on/off, now showing, **NEXT MESSAGE**, change every − / +).
 - **VRChat**:
-  - **Crash relaunch** (on by default): when VRChat closes without its normal quit (its log has no "HandleApplicationQuit"), OSC Stats starts it again through VRChat's own launcher, straight into the instance you were in, in VR or desktop (`--no-vr`) like before. **Wait before relaunching** (0–60 s, default 5). Closing VRChat yourself never relaunches it, and it stops after 3 relaunches in 10 minutes. **Rejoin last instance** starts VRChat into your last instance by hand.
+  - **Crash relaunch** (on by default): when VRChat closes without its normal quit (its log has no "HandleApplicationQuit"), OSC Stats starts it again through VRChat's own launcher, straight into the instance you were in, in VR or desktop (`--no-vr`) like before. **Wait before relaunching** (0–60 s, default 5). Closing VRChat yourself never relaunches it, and it stops after 3 relaunches in 10 minutes. **Rejoin last instance** starts VRChat into your last instance by hand. If VRChat is already open, it sends you an **invite** back to the instance you were in before the current one instead (for example after being sent home); accept it in VRChat's notifications. That needs your VRChat login.
   - **Avatar height**: your avatar's eye height in meters, read from VRChat's OSC output on port 9001 (only if no other OSC app is using that port). The **Avatar height** card on the Stats tab (`{avatarHeight}`) shows it in the chatbox or overlay. 
     - **Set height with the avatar's parameter**: VRChat's own avatar scaling can't be set by other apps, but many avatars have their own height / scale slider in their expression menu. The **Parameter name** is `auto` by default: OSC Stats reads the parameter list VRChat saves for the avatar you're wearing and picks its height parameter (`Height`, `Scale`, GoLoco's `Go/Height`, or anything named height / scale / size), again each time you switch avatars. You can also type an exact name (case matters). Then use the **Height** slider (0–100% of the avatar's own range). It's sent when you change it, when VRChat starts and when you switch avatars. Also on the VR panel's VRCHAT tab (a switch and a height slider you drag with the laser). Avatars without such a parameter ignore it.
   - **VRChat account**: log in with your username, password and 2FA code (authenticator app or email). The password is only sent to VRChat and never saved; the login session is kept encrypted for your Windows user in `%LOCALAPPDATA%\OSC Stats\vrchat_session.bin`. **Log out** removes it.
@@ -184,7 +185,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
     - **Accept invites from the whitelist**: if VRChat is closed, OSC Stats starts it straight into their instance; while VRChat is running you get a popup instead (a running game can't be moved from outside).
     - Notifications arrive instantly through VRChat's pipeline, or are checked every 20 s if that can't connect.
   - The VR panel has a **VRCHAT** tab: relaunch on/off with its status and **REJOIN LAST INSTANCE**, avatar height, your account, and the three invite switches with the last invite action.
-- **Discord**: mute / deafen / push-to-talk and their Discord keybinds, VR popups (Vesktop add-on, popup position and test popup), custom emotes and Rich Presence.
+- **Discord**: real mute / deafen / push-to-talk control through Discord Client Local RPC, VR popups (Vesktop add-on, popup position and test popup), custom emotes and Rich Presence.
 - **Options**: OSC address and port, chatbox update rate, FPS settings, LibreHardwareMonitor sensors, tray behavior, **Updates** (version, check at startup, Check now), and a log.
   - **Colors**: your own **accent**, **background**, **panel** and **text** colors, set with color pickers or 8 quick accent presets, plus **Reset colors**. All other shades are mixed from these four. The SteamVR panel changes right away; this window after **Restart OSC Stats**.
 - **Right panel**: a live chatbox preview with the x/144 character count, an overlay preview, the overlay on/off switch, and status for VRChat, SteamVR, LibreHardwareMonitor and desktop FPS.
@@ -264,18 +265,19 @@ On the Overlay tab → Look:
 
 ## Discord
 
-The **Discord** tab can mute, deafen and push-to-talk you in Discord, using Discord's own keybinds. There's no Discord login and nothing else to set up.
+The **Discord** tab can mute, deafen and push-to-talk you through Discord Client Local RPC. It reads Discord's real state, so controls used directly in Discord stay synchronized.
 
-1. **One-time setup in Discord:** go to User Settings → Keybinds → Add a Keybind.
-   - Set **Toggle Mute** to the same keys shown on OSC Stats' Discord tab (default `Ctrl+Alt+Shift+M`).
-   - Set **Toggle Deafen** the same way (default `Ctrl+Alt+Shift+D`).
-   - Or click **Send to Discord (3 s)** next to each one and switch to Discord's keybind box; OSC Stats presses the keys for you.
+1. **One-time authorization:** keep the Discord desktop app open and approve OSC Stats when Discord asks. While the application is unapproved, add the signed-in Discord account under **Developer Portal → OSC Stats → App Testers** (being the app/team owner alone is not enough), then click **Reconnect / authorize**.
 2. **Controls:** use the **Mute / unmute**, **Deafen / undeafen** and **Hold to talk** buttons on the tab, or the SteamVR buttons **Discord: mute / unmute**, **Discord: deafen / undeafen** and **Discord: push to talk (hold)**.
 3. **Auto push-to-talk in VR** (on by default):
    - Once VRChat is running in VR (steady for 4 seconds), Discord is muted. You talk while holding your push-to-talk button.
    - When VRChat closes or leaves VR, or OSC Stats quits, you're unmuted again.
    - Discord stays on Voice Activity; this works through mute.
-- **Staying in sync:** Discord can't tell other apps whether you're muted, so OSC Stats keeps track of what it pressed. If you also mute in Discord by hand, click **Out of sync? Reset**.
+- **Discord PTT follows SteamVR** is optional and off by default. When enabled, SteamVR connecting changes Discord's own input mode to Push to Talk; SteamVR disconnecting changes it back to Voice Activity through Local RPC.
+- **Staying in sync:** OSC Stats polls Discord's actual `mute` and `deaf` settings through RPC. **Reconnect / authorize** restarts the local authorization if the connection is lost.
+- **Cancelling authorization:** if the Discord prompt is declined or cancelled, OSC Stats stays disconnected and does not ask again until you press **Reconnect / authorize**.
+- **OAuth redirect:** In the Discord Developer Portal, add `http://127.0.0.1/callback` under **OAuth2 → Redirects**. OSC Stats sends that exact desktop redirect URI when exchanging the RPC authorization code.
+- **Logs:** The current and previous run are stored as `%APPDATA%\OSCStats\logs\log.txt` and `log_old.txt`. Older runs are removed automatically.
 
 ### Discord popups in VR (Vesktop add-on, no XSOverlay needed)
 

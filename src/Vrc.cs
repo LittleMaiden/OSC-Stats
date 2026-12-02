@@ -20,6 +20,7 @@ namespace OscStats
         public readonly AvatarOsc Avatar = new AvatarOsc();
         public volatile string RelaunchStatus = "Watching for crashes";
         public volatile string LastLocation, LastType, LastWorld;   // the instance you were last in
+        public volatile string PrevLocation, PrevWorld;             // the one before it (while VRChat runs: where "rejoin" invites you)
         public Action<string, string> Notify = delegate { };        // title, text -> VR popup + log
 
         Func<Config> getCfg; Func<InstanceInfo> getInst; Func<string> getMode;
@@ -55,6 +56,40 @@ namespace OscStats
                     MatchCollection ms = SavingAvatar.Matches(Encoding.UTF8.GetString(b, 0, n));
                     return ms.Count > 0 ? ms[ms.Count - 1].Groups[1].Value : null;
                 }
+            }
+            catch { return null; }
+        }
+
+        // the instance you were in before the current one, from VRChat's log ("Entering Room: name" then "Joining wrld_...")
+        static readonly Regex JoinLine = new Regex(@"\[Behaviour\] (?:Entering Room: (.+?)\s*$|Joining (wrld_[0-9a-fA-F-]+:[^\s]+))", RegexOptions.Multiline);
+        static string PrevJoinFromLog(string current, out string world)
+        {
+            world = null;
+            try
+            {
+                FileInfo newest = null;
+                foreach (FileInfo f in new DirectoryInfo(LogDir).GetFiles("output_log_*.txt"))
+                    if (newest == null || f.LastWriteTime > newest.LastWriteTime) newest = f;
+                if (newest == null) return null;
+                string text;
+                using (FileStream fs = new FileStream(newest.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    long start = Math.Max(0, fs.Length - 16 * 1024 * 1024);
+                    fs.Seek(start, SeekOrigin.Begin);
+                    byte[] b = new byte[fs.Length - start];
+                    int n = fs.Read(b, 0, b.Length);
+                    text = Encoding.UTF8.GetString(b, 0, n);
+                }
+                // walk the joins in order; keep the last one that isn't the current instance (with its room name)
+                string prev = null, prevName = null, name = null;
+                foreach (Match m in JoinLine.Matches(text))
+                {
+                    if (m.Groups[1].Success) { name = m.Groups[1].Value.Trim(); continue; }
+                    string loc = m.Groups[2].Value;
+                    if (loc != current) { prev = loc; prevName = name; }
+                }
+                world = prevName;
+                return prev;
             }
             catch { return null; }
         }
@@ -138,6 +173,8 @@ namespace OscStats
             InstanceInfo inst = getInst();
             if (running && inst != null && !string.IsNullOrEmpty(inst.Location))
             {
+                // moved to another instance: remember the one you were in before (for "invite me back")
+                if (LastLocation != null && inst.Location != LastLocation) { PrevLocation = LastLocation; PrevWorld = LastWorld; }
                 LastLocation = inst.Location; LastType = inst.Type; LastWorld = inst.WorldName;
             }
             if (running)
@@ -158,7 +195,24 @@ namespace OscStats
             if (rejoinRequest)
             {
                 rejoinRequest = false;
-                if (running) RelaunchStatus = "VRChat is already running";
+                if (running)
+                {
+                    // VRChat is open: send yourself an invite back to the instance you were in before this one
+                    if (string.IsNullOrEmpty(PrevLocation)) { string pw; PrevLocation = PrevJoinFromLog(LastLocation, out pw); if (PrevLocation != null) PrevWorld = pw; }
+                    if (string.IsNullOrEmpty(PrevLocation)) RelaunchStatus = "No previous instance yet to go back to (it's remembered once you change instance)";
+                    else if (!Api.LoggedIn) RelaunchStatus = "VRChat is running: log in to your VRChat account (VRChat tab) to get an invite back instead";
+                    else
+                    {
+                        string loc = PrevLocation, world = PrevWorld;
+                        ThreadPool.QueueUserWorkItem(delegate
+                        {
+                            string err = Api.InviteMyself(loc);
+                            RelaunchStatus = err == null ? "Sent you an invite to " + (world ?? "your last instance") + ": accept it in VRChat (" + DateTime.Now.ToString("HH:mm") + ")"
+                                                         : "Couldn't send you an invite: " + err;
+                            if (err == null) Notify("VRChat", "Invite to " + (world ?? "your last instance") + " sent: accept it in your notifications");
+                        });
+                    }
+                }
                 else if (string.IsNullOrEmpty(LastLocation)) RelaunchStatus = "No instance to rejoin yet (join a world first)";
                 else Launch(LastLocation, LastType, lastMode == "Desktop", "rejoin");
             }
@@ -650,6 +704,14 @@ namespace OscStats
             return list;
         }
 
+        // ---- an invite to yourself (arrives in VRChat's notifications); null = sent
+        public string InviteMyself(string location)
+        {
+            if (!LoggedIn) return "not logged in";
+            int code; string r = Call("POST", "/invite/myself/to/" + location, null, null, out code);
+            return code == 200 ? null : ErrorOf(r, code);
+        }
+
         // ---- the "request invite" reply message (one of your VRChat message slots)
         public string SaveReplyMessage(int slot, string text)
         {
@@ -807,7 +869,7 @@ namespace OscStats
                     Note("Accepted " + who + "'s invite to " + world + ": starting VRChat", true);
                     string t = loc.Contains("~group(") ? "Group" : loc.Contains("~hidden(") ? "Friends+" : loc.Contains("~friends(") ? "Friends" :
                                loc.Contains("~private(") ? (loc.Contains("~canRequestInvite") ? "Invite+" : "Invite") : "Public";
-                    owner.Launch(loc, t, Process.GetProcessesByName("vrserver").Length == 0, "invite");
+                    owner.Launch(loc, t, !ProcessUtil.IsRunning("vrserver"), "invite");
                 }
                 else Note(who + " invited you to " + world + ": accept it in VRChat (a running game can't be moved from outside)", true);
             }

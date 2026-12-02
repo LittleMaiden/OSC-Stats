@@ -23,6 +23,7 @@ namespace OscStats
         public string User, Where;   // "@alice", "My Server · #general" (the add-on sends usernames, not user IDs)
         public byte[] Image;         // preview of a GIF / image link in the message
         public byte[] Icon;          // PNG/JPEG bytes (Discord avatar), may be null
+        public bool Music;           // now-playing card: square album art and music styling
         public double Seconds = 4;
         // decoded once and reused for every animation frame
         internal PopupMedia.Anim PreviewAnim; internal bool PreviewDone;
@@ -39,23 +40,31 @@ namespace OscStats
             if (data == null || data.Length == 0) return null;
             try
             {
-                System.Windows.Media.Imaging.BitmapDecoder dec = System.Windows.Media.Imaging.BitmapDecoder.Create(
-                    new MemoryStream(data), System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
-                System.Windows.Media.Imaging.BitmapSource src = new System.Windows.Media.Imaging.FormatConvertedBitmap(
-                    dec.Frames[0], System.Windows.Media.PixelFormats.Bgra32, null, 0);
-                int w = src.PixelWidth, h = src.PixelHeight, stride = w * 4;
-                byte[] px = new byte[stride * h];
-                src.CopyPixels(px, stride, 0);
-                System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-                System.Drawing.Imaging.BitmapData bd = bmp.LockBits(new System.Drawing.Rectangle(0, 0, w, h),
-                    System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-                for (int y = 0; y < h; y++) System.Runtime.InteropServices.Marshal.Copy(px, y * stride, bd.Scan0 + y * bd.Stride, stride);
-                bmp.UnlockBits(bd);
-                return bmp;
+                using (MemoryStream ms = new MemoryStream(data, false))
+                {
+                    System.Windows.Media.Imaging.BitmapDecoder dec = System.Windows.Media.Imaging.BitmapDecoder.Create(
+                        ms, System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                    System.Windows.Media.Imaging.BitmapSource src = new System.Windows.Media.Imaging.FormatConvertedBitmap(
+                        dec.Frames[0], System.Windows.Media.PixelFormats.Bgra32, null, 0);
+                    int w = src.PixelWidth, h = src.PixelHeight, stride = w * 4;
+                    byte[] px = new byte[stride * h];
+                    src.CopyPixels(px, stride, 0);
+                    System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                    System.Drawing.Imaging.BitmapData bd = bmp.LockBits(new System.Drawing.Rectangle(0, 0, w, h),
+                        System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                    for (int y = 0; y < h; y++) System.Runtime.InteropServices.Marshal.Copy(px, y * stride, bd.Scan0 + y * bd.Stride, stride);
+                    bmp.UnlockBits(bd);
+                    return bmp;
+                }
             }
             catch
             {
-                try { return new System.Drawing.Bitmap(new MemoryStream(data)); } catch { return null; }
+                try
+                {
+                    using (MemoryStream ms = new MemoryStream(data, false))
+                    using (System.Drawing.Bitmap source = new System.Drawing.Bitmap(ms)) return new System.Drawing.Bitmap(source);
+                }
+                catch { return null; }
             }
         }
     }
@@ -92,7 +101,7 @@ namespace OscStats
                 try { if (tcp != null) tcp.Stop(); } catch { }
                 try { if (udp != null) udp.Close(); } catch { }
                 tcp = null; udp = null; running = false;
-                bool xsOn = System.Diagnostics.Process.GetProcessesByName("XSOverlay").Length > 0;
+                bool xsOn = ProcessUtil.IsRunning("XSOverlay");
                 Status = xsOn ? "XSOverlay is using port " + port + " (OSC Stats takes over when XSOverlay closes)" : "port " + port + " is busy";
             }
         }
@@ -127,7 +136,7 @@ namespace OscStats
                 double t;
                 if (double.TryParse(Str(n, "timeout"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out t) && t > 0) p.Seconds = Math.Min(30, t);
                 string icon = Str(n, "icon");
-                if (!string.IsNullOrEmpty(icon) && icon.Length > 100)
+                if (!string.IsNullOrEmpty(icon) && icon.Length > 100 && icon.Length <= 2 * 1024 * 1024)
                 {
                     try { p.Icon = Convert.FromBase64String(icon.Substring(icon.IndexOf(',') + 1)); } catch { }
                 }
@@ -195,19 +204,33 @@ namespace OscStats
         // ---- profile pictures by username, kept in %LOCALAPPDATA%\OSC Stats\avatars (only on this PC)
         static readonly string AvatarDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"OSC Stats\avatars");
         static readonly Dictionary<string, byte[]> avatars = new Dictionary<string, byte[]>();
+        const int MaxMemoryAvatars = 64;
 
         static string AvatarFile(string user) { return Path.Combine(AvatarDir, Regex.Replace(user, @"[^a-z0-9_.]", "_") + ".png"); }
 
         static void RememberAvatar(string user, byte[] png)
         {
-            lock (avatars) avatars[user] = png;
+            CacheAvatar(user, png);
             try { Directory.CreateDirectory(AvatarDir); File.WriteAllBytes(AvatarFile(user), png); } catch { }
+        }
+
+        static void CacheAvatar(string user, byte[] png)
+        {
+            lock (avatars)
+            {
+                if (!avatars.ContainsKey(user) && avatars.Count >= MaxMemoryAvatars)
+                {
+                    string oldest = null; foreach (string k in avatars.Keys) { oldest = k; break; }
+                    if (oldest != null) avatars.Remove(oldest);
+                }
+                avatars[user] = png;
+            }
         }
 
         static byte[] RecallAvatar(string user)
         {
             lock (avatars) { byte[] b; if (avatars.TryGetValue(user, out b)) return b; }
-            try { string f = AvatarFile(user); if (File.Exists(f)) { byte[] b = File.ReadAllBytes(f); lock (avatars) avatars[user] = b; return b; } } catch { }
+            try { string f = AvatarFile(user); if (File.Exists(f)) { byte[] b = File.ReadAllBytes(f); CacheAvatar(user, b); return b; } } catch { }
             return null;
         }
 
@@ -322,7 +345,7 @@ namespace OscStats
                     s.Write(resp, 0, resp.Length);
 
                     // frames
-                    MemoryStream msg = new MemoryStream();
+                    using (MemoryStream msg = new MemoryStream())
                     while (running)
                     {
                         int b0 = s.ReadByte(), b1 = s.ReadByte();
@@ -331,13 +354,17 @@ namespace OscStats
                         bool masked = (b1 & 0x80) != 0; long len = b1 & 0x7F;
                         if (len == 126) len = (ReadN(s, 1)[0] << 8) | ReadN(s, 1)[0];
                         else if (len == 127) { byte[] l8 = ReadN(s, 8); len = 0; for (int i = 0; i < 8; i++) len = (len << 8) | l8[i]; }
-                        if (len > 32 * 1024 * 1024) return;
+                        if (len > 16 * 1024 * 1024) return;
                         byte[] mask = masked ? ReadN(s, 4) : null;
                         byte[] payload = ReadN(s, (int)len);
                         if (masked) for (int i = 0; i < payload.Length; i++) payload[i] ^= mask[i % 4];
                         if (op == 8) { s.Write(new byte[] { 0x88, 0 }, 0, 2); return; }                 // close
                         if (op == 9) { WriteFrame(s, 0xA, payload); continue; }                            // ping -> pong
-                        if (op == 1 || op == 0) msg.Write(payload, 0, payload.Length);
+                        if (op == 1 || op == 0)
+                        {
+                            msg.Write(payload, 0, payload.Length);
+                            if (msg.Length > 16 * 1024 * 1024) return;
+                        }
                         if (fin && (op == 1 || op == 0) && msg.Length > 0)
                         {
                             Handle(Encoding.UTF8.GetString(msg.ToArray()), true);
@@ -389,7 +416,7 @@ namespace OscStats
         // ---- point Vesktop's XSOverlay add-on at OSC Stats (only while Vesktop is closed)
         public static string PointVesktopAt(int port)
         {
-            if (System.Diagnostics.Process.GetProcessesByName("vesktop").Length > 0) return "Close Vesktop first, then try again.";
+            if (ProcessUtil.IsRunning("vesktop")) return "Close Vesktop first, then try again.";
             string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"vesktop\settings\settings.json");
             if (!File.Exists(path)) return "Vesktop's settings weren't found.";
             string text = File.ReadAllText(path, Encoding.UTF8);

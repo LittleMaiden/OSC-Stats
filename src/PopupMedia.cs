@@ -141,6 +141,7 @@ namespace OscStats
         // Twitch emote picture by name (via the public api.ivr.fi): global emotes directly, sub emotes
         // through the channel their prefix names ("streamer1" -> channel "streamer").
         static readonly Dictionary<string, Dictionary<string, string>> twitchChannels = new Dictionary<string, Dictionary<string, string>>();
+        const int MaxTwitchChannels = 32;
 
         static byte[] TwitchEmote(string name, out bool animated)
         {
@@ -209,6 +210,11 @@ namespace OscStats
                         }
                     }
                     catch { codes = null; }
+                if (!twitchChannels.ContainsKey(login) && twitchChannels.Count >= MaxTwitchChannels)
+                {
+                    string oldest = null; foreach (string k in twitchChannels.Keys) { oldest = k; break; }
+                    if (oldest != null) twitchChannels.Remove(oldest);
+                }
                 twitchChannels[login] = codes;
                 return codes;
             }
@@ -281,7 +287,8 @@ namespace OscStats
             if (data == null || data.Length == 0) return null;
             try
             {
-                using (System.Drawing.Image img = System.Drawing.Image.FromStream(new MemoryStream(data)))
+                using (MemoryStream stream = new MemoryStream(data, false))
+                using (System.Drawing.Image img = System.Drawing.Image.FromStream(stream))
                 {
                     System.Drawing.Imaging.FrameDimension dim = new System.Drawing.Imaging.FrameDimension(img.FrameDimensionsList[0]);
                     int count = img.GetFrameCount(dim);
@@ -296,8 +303,9 @@ namespace OscStats
                             for (int i = 0; i < count; i++) { int cs = BitConverter.ToInt32(pd, i * 4); raw[i] = cs < 2 ? 100 : cs * 10; }
                         }
                         catch { for (int i = 0; i < count; i++) raw[i] = 100; }
-                        // keep memory in check: at most ~40 MB of frames, and 150 frames
-                        int budget = Math.Max(2, Math.Min(150, 40 * 1024 * 1024 / (w * h * 4)));
+                        // Animated previews are short-lived but decoded frames are expensive. Keep each one
+                        // below ~8 MB and 60 frames; skipped frame delays are folded into the retained frames.
+                        int budget = Math.Max(2, Math.Min(60, 8 * 1024 * 1024 / Math.Max(1, w * h * 4)));
                         int stepN = (count + budget - 1) / budget;
                         List<System.Drawing.Bitmap> frames = new List<System.Drawing.Bitmap>(); List<int> delays = new List<int>();
                         for (int i = 0; i < count; i += stepN)

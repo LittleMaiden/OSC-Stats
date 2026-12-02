@@ -11,6 +11,17 @@ using System.Web.Script.Serialization;
 
 namespace OscStats
 {
+    public static class ProcessUtil
+    {
+        // Process objects own native handles. Always dispose every result, including simple running checks.
+        public static bool IsRunning(string name)
+        {
+            System.Diagnostics.Process[] all = System.Diagnostics.Process.GetProcessesByName(name);
+            try { return all.Length > 0; }
+            finally { foreach (System.Diagnostics.Process p in all) p.Dispose(); }
+        }
+    }
+
     public class Config
     {
         public string OutputMode = "both";        // chatbox | overlay | both
@@ -26,7 +37,7 @@ namespace OscStats
         public Dictionary<string, string> Names = new Dictionary<string, string>();
         public bool VdEnabled = true;
         public string DiscordMuteKey = "Ctrl+Alt+Shift+M", DiscordDeafenKey = "Ctrl+Alt+Shift+D";
-        public bool DiscordAutoPtt = true, DiscordManualPtt = false;
+        public bool DiscordAutoPtt = true, DiscordManualPtt = false, DiscordPttFollowsSteamVr = false;
         public bool DiscordPopups = true, DiscordForwardXs = false;
         public int DiscordPopupPort = 42070;   // the Vesktop add-on's default port: works without XSOverlay
         public string PopupAttach = "hmd";     // hmd | leftHand | rightHand
@@ -90,7 +101,7 @@ namespace OscStats
         public Placement PopupPlacement = DefaultPopupPlacement();
         public static Placement DefaultPopupPlacement() { return new Placement(0f, -0.2f, -0.7f, -15f, 0f, 0f, 0.42f); }
         public bool RpcEnabled = false;
-        public string RpcAppId = "", RpcDetails = "{worldName}", RpcState = "{instanceType} · {players}/{playersMax} · {fps} fps";
+        public string RpcAppId = DiscordControl.DefaultAppId, RpcDetails = "{worldName}", RpcState = "{instanceType} · {players}/{playersMax} · {fps} fps";
         public bool ChatPauseEnabled = true;
         public int ChatOpenKey = (int)System.Windows.Forms.Keys.Y;
         public double ChatHoldSeconds = 15, ChatMaxSeconds = 120;
@@ -173,6 +184,7 @@ namespace OscStats
                 c.DiscordDeafenKey = Str(dc, "deafenKey", c.DiscordDeafenKey);
                 c.DiscordAutoPtt = Bool(dc, "autoPushToTalk", c.DiscordAutoPtt);
                 c.DiscordManualPtt = Bool(dc, "pushToTalk", c.DiscordManualPtt);
+                c.DiscordPttFollowsSteamVr = Bool(dc, "pushToTalkFollowsSteamVr", c.DiscordPttFollowsSteamVr);
                 c.DiscordPopups = Bool(dc, "popups", c.DiscordPopups);
                 c.DiscordForwardXs = Bool(dc, "forwardToXsOverlay", c.DiscordForwardXs);
                 c.DiscordPopupPort = (int)Num(dc, "popupPort", c.DiscordPopupPort);

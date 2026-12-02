@@ -100,10 +100,10 @@ namespace OscStats
     { ""id"": ""status"", ""enabled"": true, ""chatbox"": true, ""overlay"": false, ""format"": ""{status}"", ""overlayFormat"": """" }
   ],
   ""virtualDesktop"": { ""enabled"": true },
-  ""discord"": { ""muteKey"": ""Ctrl+Alt+Shift+M"", ""deafenKey"": ""Ctrl+Alt+Shift+D"", ""autoPushToTalk"": true, ""pushToTalk"": false,
+  ""discord"": { ""muteKey"": ""Ctrl+Alt+Shift+M"", ""deafenKey"": ""Ctrl+Alt+Shift+D"", ""autoPushToTalk"": true, ""pushToTalk"": false, ""pushToTalkFollowsSteamVr"": false,
     ""popups"": true, ""popupPort"": 42070, ""forwardToXsOverlay"": false, ""customEmotes7tv"": true,
     ""popupPlacement"": { ""attachTo"": ""hmd"", ""position"": [0.0, -0.2, -0.7], ""rotation"": [-15, 0, 0], ""widthMeters"": 0.42 },
-    ""richPresence"": false, ""applicationId"": """", ""presenceLine1"": ""{worldName}"", ""presenceLine2"": ""{instanceType} · {players}/{playersMax} · {fps} fps"" },
+    ""richPresence"": false, ""applicationId"": ""1577685157668724766"", ""presenceLine1"": ""{worldName}"", ""presenceLine2"": ""{instanceType} · {players}/{playersMax} · {fps} fps"" },
   ""battery"": { ""overlay"": true, ""attachTo"": ""leftHand"", ""position"": [-0.03, 0.0, 0.08], ""rotation"": [0, -90, 180], ""widthMeters"": 0.2,
     ""updateSeconds"": 5, ""lowWarning"": true, ""lowWarningPercent"": 20, ""showHeadset"": true, ""hideBack"": true },
   ""playspace"": { ""drag"": true, ""dragSensitivity"": 1.0, ""gravity"": true, ""gravityStrength"": 9.8, ""hideBoundary"": false, ""markCenter"": false, ""height"": 0.0, ""bed"": false, ""bedHeight"": 0.6 },

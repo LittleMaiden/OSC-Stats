@@ -33,8 +33,8 @@ namespace OscStats
         public int CalCheck = 5; public double CalMm = 10;
         public bool LossOn; public string LossStatus = ""; public int LossStrength = 100;
         // Discord
-        public bool DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPopups, DcEmotes, DcRpc;
-        public string DcPopupStatus = "";
+        public bool DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcEmotes, DcRpc;
+        public string DcPopupStatus = "", DcVoiceStatus = "";
         // Chat
         public bool ChatListen, ChatToChatbox, ChatTranslate, StatusOn;
         public string ChatTo = "", ChatSpeechStatus = "", ChatPartial = "", StatusNow = "", ChatProvider = "", ChatMic = "";
@@ -58,7 +58,7 @@ namespace OscStats
                 ChatboxPreview, StatusLine, string.Join(",", ModuleTitles.ToArray()), string.Join(",", ModuleEnabled.ConvertAll(x => x ? "1" : "0").ToArray()),
                 OvFit, OvHideBack, OvOpacity, OvWidth, OverlayPreview, BatShow, BatRight, BatHideBack, BatLow, BatWarn,
                 SmoothOn, SmoothHmd, SmoothCtrl, SmoothTrk, SmoothStatus, CalStatus, CalRef, CalTarget, CalBusy, CalEnabled, CalContinuous, CalHide,
-                CalCheck, CalMm, LossOn, LossStatus, LossStrength, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPopups, DcEmotes, DcRpc, DcPopupStatus,
+                CalCheck, CalMm, LossOn, LossStatus, LossStrength, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcEmotes, DcRpc, DcPopupStatus, DcVoiceStatus,
                 CheckUpdates, Version, ChatListen, ChatToChatbox, ChatTranslate, StatusOn, ChatTo, ChatSpeechStatus, ChatPartial, StatusNow, ChatProvider, ChatMic,
                 string.Join("¦", ChatLines.ToArray()), string.Join("¦", ChatMics.ToArray()), StatusSeconds, StatusCount, SpeechConf, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpHeight, SpStatus, SpFloor, SpBed, SpBedH,
                 VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcReply, VcAccept, VcEye, VcWhitelistCount, VcRelaunchStatus, VcLastWorld, VcAvatarStatus, VcAccount, VcInviteStatus, VcHeightOn, VcHeightParam, VcHeightValue })
@@ -624,8 +624,9 @@ namespace OscStats
             y += 92;
             y = SwitchRow(g, body, left, y, "Push-to-talk", s.DcPtt, "dash:dc:ptt");
             y = SwitchRow(g, body, left, y, "Auto push-to-talk in VR", s.DcAutoPtt, "dash:dc:autoptt");
+            y = SwitchRow(g, body, left, y, "Discord PTT follows SteamVR", s.DcPttFollowsSteamVr, "dash:dc:pttfollowsvr");
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                g.DrawString("Uses Discord's own keybinds (set them once on the desktop window's Discord tab).", small, Brush(Muted),
+                g.DrawString("Discord Local RPC: " + s.DcVoiceStatus, small, Brush(s.DcVoiceStatus.StartsWith("Local RPC connected") ? Accent : Warn),
                     new RectangleF(left.X + 24, y + 6, left.Width - 48, left.Bottom - y - 14), wrap);
 
             RectangleF right = RightCard;
@@ -635,7 +636,9 @@ namespace OscStats
             ry = SwitchRow(g, body, right, ry, "Discord popups in VR", s.DcPopups, "dash:dc:popups");
             ry = SwitchRow(g, body, right, ry, "Show custom emotes", s.DcEmotes, "dash:dc:emotes");
             ry = SwitchRow(g, body, right, ry, "Rich Presence", s.DcRpc, "dash:dc:rpc");
-            Button(g, pill, new RectangleF(right.X + 24, ry + 6, right.Width - 48, 58), "SEND A TEST POPUP", false, "test-popup");
+            float actionHalf = (right.Width - 48 - 12) / 2;
+            Button(g, pill, new RectangleF(right.X + 24, ry + 6, actionHalf, 58), "TEST POPUP", false, "test-popup");
+            Button(g, pill, new RectangleF(right.X + 36 + actionHalf, ry + 6, actionHalf, 58), "RECONNECT RPC", false, "discord:reset");
             ry += 80;
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 g.DrawString(s.DcPopupStatus, small, Brush(Muted), new RectangleF(right.X + 24, ry, right.Width - 48, right.Bottom - ry - 12), wrap);

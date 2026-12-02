@@ -3,6 +3,9 @@ config.json
 
 # build output and install zips (zips go on the Releases page instead)
 OscStats.exe
+OscStats.optimized.exe
+/OSC Stats Setup.exe
+/src/oscstats.ico
 /openvr_api.dll
 *.zip
 

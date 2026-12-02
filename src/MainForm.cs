@@ -17,16 +17,50 @@ namespace OscStats
     {
         public readonly ConcurrentQueue<string> Lines = new ConcurrentQueue<string>();
         StringBuilder buf = new StringBuilder();
+        StreamWriter file;
+        public string FileError;
+        const int MaxPendingLines = 1000;
         public override Encoding Encoding { get { return Encoding.UTF8; } }
+
+        public UiLog(string directory)
+        {
+            try
+            {
+                Directory.CreateDirectory(directory);
+                string current = Path.Combine(directory, "log.txt"), old = Path.Combine(directory, "log_old.txt");
+                if (File.Exists(old)) File.Delete(old);
+                if (File.Exists(current)) File.Move(current, old);
+                file = new StreamWriter(new FileStream(current, FileMode.Create, FileAccess.Write, FileShare.ReadWrite), new UTF8Encoding(false));
+                file.AutoFlush = true;
+                file.WriteLine("OSC Stats log started " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            }
+            catch (Exception e) { FileError = e.Message; try { if (file != null) file.Dispose(); } catch { } file = null; }
+        }
+
+        void Enqueue(string line)
+        {
+            Lines.Enqueue(line);
+            while (Lines.Count > MaxPendingLines) { string drop; if (!Lines.TryDequeue(out drop)) break; }
+            if (file != null) try { file.WriteLine(line); } catch (Exception e) { FileError = e.Message; try { file.Dispose(); } catch { } file = null; }
+        }
         public override void Write(char c)
         {
             lock (buf)
             {
-                if (c == '\n') { Lines.Enqueue(buf.ToString().TrimEnd('\r')); buf.Length = 0; }
+                if (c == '\n') { Enqueue(buf.ToString().TrimEnd('\r')); buf.Length = 0; }
                 else buf.Append(c);
             }
         }
-        public override void WriteLine(string s) { lock (buf) { buf.Append(s); Lines.Enqueue(buf.ToString()); buf.Length = 0; } }
+        public override void WriteLine(string s) { lock (buf) { buf.Append(s); Enqueue(buf.ToString()); buf.Length = 0; } }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) lock (buf)
+            {
+                if (buf.Length > 0) { Enqueue(buf.ToString()); buf.Length = 0; }
+                if (file != null) { try { file.Dispose(); } catch { } file = null; }
+            }
+            base.Dispose(disposing);
+        }
     }
 
     public class ColorSwatch : ThemedControl
@@ -280,6 +314,7 @@ namespace OscStats
         Pill[] modePills;
         TextBox logBox, lastFocused;
         NotifyIcon tray;
+        Icon themedWindowIcon, themedTrayIcon;
         ToolStripMenuItem traySend, trayOverlay;
         HashSet<string> expanded = new HashSet<string>();
 
@@ -288,7 +323,7 @@ namespace OscStats
             this.engine = engine; this.store = store; this.log = log;
             Text = "OSC Stats";
             BackColor = Theme.Bg; ForeColor = Theme.Text; Font = Theme.Body;
-            Icon = Ui.MakeIcon(64);
+            ApplyThemeIcons(Theme.Accent, Theme.Bg);
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(Theme.S(1260), Theme.S(760));
             MinimumSize = new Size(Theme.S(900), Theme.S(560));
@@ -941,10 +976,30 @@ namespace OscStats
                     Color nc = Color.FromArgb(keepAlpha ? cur.A : 255, cd.Color);
                     store.Set(path, ToHex(nc, keepAlpha));
                     sw.Value = nc; sw.Invalidate();
+                    if (path == "ui.colors.accent" || path == "ui.colors.background") RefreshThemeIcons();
                     ScheduleSave();
                 }
             };
             return sw;
+        }
+
+        void RefreshThemeIcons()
+        {
+            ApplyThemeIcons(ParseHex(store.GetStr("ui.colors.accent", Theme.DefAccent)),
+                            ParseHex(store.GetStr("ui.colors.background", Theme.DefBg)));
+        }
+
+        void ApplyThemeIcons(Color accent, Color background)
+        {
+            Icon nextWindow = Ui.MakeIcon(64, accent, background), oldWindow = themedWindowIcon;
+            themedWindowIcon = nextWindow; Icon = themedWindowIcon;
+            if (oldWindow != null) oldWindow.Dispose();
+            if (tray != null)
+            {
+                Icon nextTray = Ui.MakeIcon(32, accent, background), oldTray = themedTrayIcon;
+                themedTrayIcon = nextTray; tray.Icon = themedTrayIcon;
+                if (oldTray != null) oldTray.Dispose();
+            }
         }
 
         static Color ParseHex(string s)
@@ -971,7 +1026,7 @@ namespace OscStats
         void BuildDiscordPage(FlowLayoutPanel page)
         {
             SettingsSection c = new SettingsSection("Discord",
-                "Mute, deafen and push-to-talk using the keybinds you set in Discord. Works while VRChat or any other app has focus.");
+                "Mute, deafen and push-to-talk through Discord Client Local RPC. The first connection asks for approval inside Discord.");
             discordStatus = Ui.Label("", Theme.Section, Theme.Text);
             c.Wide(discordStatus);
             FlowLayoutPanel buttons = new FlowLayoutPanel(); buttons.BackColor = Color.Transparent; buttons.Height = Theme.S(44);
@@ -982,40 +1037,20 @@ namespace OscStats
             FlatButton ptt = new FlatButton("Hold to talk", false);
             ptt.MouseDown += delegate { engine.EngineRequests.Enqueue("discord:ptt:1"); };
             ptt.MouseUp += delegate { engine.EngineRequests.Enqueue("discord:ptt:0"); };
-            FlatButton reset = new FlatButton("Out of sync? Reset", false);
-            reset.Click += delegate { engine.EngineRequests.Enqueue("discord:reset"); };
-            foreach (FlatButton b in new FlatButton[] { mute, deafen, ptt, reset }) { b.Height = Theme.S(34); b.Margin = new Padding(0, 0, Theme.S(8), 0); buttons.Controls.Add(b); }
+            FlatButton reconnect = new FlatButton("Reconnect / authorize", false);
+            reconnect.Click += delegate { engine.EngineRequests.Enqueue("discord:reset"); };
+            foreach (FlatButton b in new FlatButton[] { mute, deafen, ptt, reconnect }) { b.Height = Theme.S(34); b.Margin = new Padding(0, 0, Theme.S(8), 0); buttons.Controls.Add(b); }
             c.Wide(buttons);
-            c.Text("“Reset” is for when you also muted in Discord yourself: it tells OSC Stats you're unmuted and undeafened again.");
+            TextSetting(c, "Application ID", "Local RPC app; also used by Rich Presence", "discord.applicationId", DiscordControl.DefaultAppId, 220);
+            c.Text("OSC Stats reads Discord's real mute/deafen state, so changes made directly in Discord stay in sync.");
             page.Controls.Add(c.Finish());
 
             SettingsSection p = new SettingsSection("Push-to-talk", null);
             BoolSetting(p, "Auto push-to-talk in VR", "When VRChat is running in VR: Discord is muted, and you talk while holding your push-to-talk button", "discord.autoPushToTalk", true);
             BoolSetting(p, "Push-to-talk always on", "Use push-to-talk even outside VR", "discord.pushToTalk", false);
+            BoolSetting(p, "Discord PTT follows SteamVR", "SteamVR opens: Discord Push to Talk. SteamVR closes: Discord Voice Activity", "discord.pushToTalkFollowsSteamVr", false);
             p.Text("Push-to-talk works by muting Discord and unmuting it while the button is held, so Discord can stay on Voice Activity. When push-to-talk switches off (VRChat closed or out of VR, or OSC Stats quits), you're unmuted again.");
             page.Controls.Add(p.Finish());
-
-            SettingsSection k = new SettingsSection("Discord keybinds",
-                "OSC Stats presses Discord's own keybinds. Set the same keys in both places, once:");
-            k.Text("1. In Discord: User Settings → Keybinds → Add a Keybind.  2. Pick “Toggle Mute”, click the keybind box, and press the keys below (or click “Send to Discord” and switch to Discord within 3 seconds).  3. Do the same for “Toggle Deafen”.");
-            string[] keys = { "muteKey", "deafenKey" }, labels = { "Toggle Mute", "Toggle Deafen" };
-            for (int i = 0; i < 2; i++)
-            {
-                string key = keys[i];
-                HotkeyBox hb = new HotkeyBox(store.GetStr("discord." + key, i == 0 ? "Ctrl+Alt+Shift+M" : "Ctrl+Alt+Shift+D"));
-                hb.HotkeyChanged += delegate { store.Set("discord." + key, hb.Combo); ScheduleSave(); };
-                k.Row(labels[i], "The same keys as Discord's “" + labels[i] + "” keybind", hb);
-                FlatButton send = new FlatButton("Send to Discord (3 s)", false);
-                send.Click += delegate
-                {
-                    send.Text = "Switch to Discord…"; send.Enabled = false;
-                    Timer t = new Timer(); t.Interval = 3000;
-                    t.Tick += delegate { t.Stop(); t.Dispose(); DiscordControl.Send(hb.Combo); send.Text = "Sent ✓"; send.Enabled = true; };
-                    t.Start();
-                };
-                k.Row("", "Presses those keys in 3 seconds, so Discord's keybind box can record them", send);
-            }
-            page.Controls.Add(k.Finish());
 
             SettingsSection pp = new SettingsSection("Discord popups in VR",
                 "Shows your Discord notifications (messages, calls) as a popup in SteamVR. Uses Vesktop's “XSOverlay” add-on to get them; the XSOverlay app itself is not needed.");
@@ -1106,7 +1141,6 @@ namespace OscStats
             presenceStatus.MaximumSize = new Size(Theme.S(640), 0);
             r.Wide(presenceStatus);
             presenceSwitch = BoolSetting(r, "Show VRChat on my Discord profile", "SteamVR button: “Discord Rich Presence on / off”", "discord.richPresence", false);
-            TextBox appId = TextSetting(r, "Application ID", "From discord.com/developers → New Application; its name is what your profile shows", "discord.applicationId", "", 220);
             FlatButton portal = new FlatButton("Open Discord developer site", false);
             portal.Click += delegate { try { Process.Start("https://discord.com/developers/applications"); } catch { } };
             r.Row("Get an Application ID", "Create an app (name it e.g. “VRChat”), copy its Application ID here", portal);
@@ -1127,7 +1161,8 @@ namespace OscStats
             }
             DiscordControl d = engine.Discord;
             string s = (d.Deafened ? "Deafened" : (d.Muted ? "Muted" : "Unmuted")) +
-                       (d.PttActive ? (d.Talking ? "   ·   Push-to-talk: TALKING" : "   ·   Push-to-talk on") : "   ·   Push-to-talk off");
+                       (d.PttActive ? (d.Talking ? "   ·   Push-to-talk: TALKING" : "   ·   Push-to-talk on") : "   ·   Push-to-talk off") +
+                       "\n" + d.Status;
             if (discordStatus.Text != s) discordStatus.Text = s;
             Color col = d.Talking ? Theme.Accent : (d.Muted || d.Deafened ? Theme.Warn : Theme.Text);
             if (discordStatus.ForeColor != col) discordStatus.ForeColor = col;
@@ -1254,6 +1289,7 @@ namespace OscStats
                 {
                     store.Set("ui.colors.accent", hex); ScheduleSave();
                     swA.Value = Theme.FromHex(hex, swA.Value); swA.Invalidate();
+                    RefreshThemeIcons();
                     Engine.Log("Accent color: " + name + ". Restart to see it in this window.");
                 };
                 presets.Controls.Add(pill);
@@ -1268,6 +1304,7 @@ namespace OscStats
                 swA.Value = Theme.FromHex(Theme.DefAccent, swA.Value); swB.Value = Theme.FromHex(Theme.DefBg, swB.Value);
                 swP.Value = Theme.FromHex(Theme.DefCard, swP.Value); swT.Value = Theme.FromHex(Theme.DefText, swT.Value);
                 foreach (ColorSwatch s0 in new[] { swA, swB, swP, swT }) s0.Invalidate();
+                RefreshThemeIcons();
                 Engine.Log("Colors reset. Restart to see it in this window.");
             };
             col.Row("Reset", "Back to the original teal look", resetCol);
@@ -1674,7 +1711,7 @@ namespace OscStats
             NumSetting(rl, "Wait before relaunching", "seconds", "vrchat.relaunchDelaySeconds", 5, 0, 60, 1, 0);
             FlatButton rejoin = new FlatButton("Rejoin last instance", false);
             rejoin.Click += delegate { engine.Vrc.RequestRejoin(); };
-            rl.Row("Rejoin", "Starts VRChat into the last instance you were in (when VRChat isn't running)", rejoin);
+            rl.Row("Rejoin", "VRChat closed: starts it into the last instance you were in. VRChat open: sends you an invite back to the instance before this one (needs your VRChat login)", rejoin);
             vrcRelaunchStatus = Ui.Label("", Theme.Small, Theme.Muted);
             rl.Wide(vrcRelaunchStatus);
             page.Controls.Add(rl.Finish());
@@ -2214,6 +2251,7 @@ namespace OscStats
                 new[] { "ov:fit", "overlay.fitToText", "1" }, new[] { "ov:hideback", "overlay.hideBack", "1" },
                 new[] { "bat:show", "battery.overlay", "1" }, new[] { "bat:hideback", "battery.hideBack", "1" }, new[] { "bat:low", "battery.lowWarning", "1" },
                 new[] { "dc:ptt", "discord.pushToTalk", "0" }, new[] { "dc:autoptt", "discord.autoPushToTalk", "1" },
+                new[] { "dc:pttfollowsvr", "discord.pushToTalkFollowsSteamVr", "0" },
                 new[] { "dc:popups", "discord.popups", "1" }, new[] { "dc:emotes", "discord.customEmotes7tv", "1" },
                 new[] { "opt:updates", "ui.checkUpdates", "1" },
                 new[] { "chat:listen", "chat.listen", "0" }, new[] { "chat:tochat", "chat.toChatbox", "1" },
@@ -2336,11 +2374,12 @@ namespace OscStats
                 store.Set("battery.lowWarningPercent", v); if (battWarn != null) battWarn.SetSilently(v);
                 ScheduleSave(); return;
             }
-            if (a.StartsWith("opt:accent:")) { store.Set("ui.colors.accent", a.Substring(11)); ScheduleSave(); return; }
+            if (a.StartsWith("opt:accent:")) { store.Set("ui.colors.accent", a.Substring(11)); RefreshThemeIcons(); ScheduleSave(); return; }
             if (a == "opt:colors:reset")
             {
                 store.Set("ui.colors.accent", Theme.DefAccent); store.Set("ui.colors.background", Theme.DefBg);
                 store.Set("ui.colors.panels", Theme.DefCard); store.Set("ui.colors.text", Theme.DefText);
+                RefreshThemeIcons();
                 ScheduleSave(); return;
             }
             if (a == "smooth:on") flip(smoothSwitch, "tracking.smoothing", true);
@@ -2577,7 +2616,7 @@ namespace OscStats
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Quit OSC Stats", null, delegate { QuitApp(); });
             tray = new NotifyIcon();
-            tray.Icon = Icon; tray.Text = "OSC Stats"; tray.ContextMenuStrip = menu; tray.Visible = true;
+            themedTrayIcon = Ui.MakeIcon(32); tray.Icon = themedTrayIcon; tray.Text = "OSC Stats"; tray.ContextMenuStrip = menu; tray.Visible = true;
             tray.DoubleClick += delegate { ShowFromTray(); };
             tray.BalloonTipClicked += delegate { ShowFromTray(); };
         }
@@ -2623,10 +2662,17 @@ namespace OscStats
             if (saveTimer.Enabled) { saveTimer.Stop(); SaveNow(); }
             uiTimer.Stop();
             try { Hotkeys.UnregisterAll(Handle); } catch { }
-            tray.Visible = false;
+            if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
+            if (themedTrayIcon != null) { themedTrayIcon.Dispose(); themedTrayIcon = null; }
             Hide();          // disappear right away; the engine may wait ~1.5 s to clear the chatbox
             engine.Stop();
             base.OnFormClosing(e);
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            base.OnFormClosed(e);
+            if (themedWindowIcon != null) { themedWindowIcon.Dispose(); themedWindowIcon = null; }
         }
 
         void RestartAsAdmin()
