@@ -327,7 +327,7 @@ namespace OscStats
             RectangleF panel = new RectangleF(230, 150, 820, 510);
             FillRound(g, panel, 22, Card, Accent);
             Center(g, "HOW FLOOR CALIBRATION WORKS", section, Accent, new RectangleF(panel.X + 30, panel.Y + 28, panel.Width - 60, 36));
-            string help = "FIX FLOOR\n1. Click Fix Floor.\n2. Put either controller on the real floor.\n3. Hold that controller's trigger for 3 seconds and keep it still.\n\nReleasing early resets the hold. A vibration confirms selection and completion.\n\nCALIBRATE HEIGHT\nComplete the same floor step, then release the trigger and stand upright during the second 3-second countdown. Automatic height makes Fix Floor continue into this phase.";
+            string help = "FIX FLOOR\n1. Click Fix Floor.\n2. Put either controller on the real floor.\n3. Hold trigger + grip together on that controller for 3 seconds and keep it still.\n\nReleasing either control resets the hold. This works with the dashboard open or closed. A vibration confirms selection and completion.\n\nCALIBRATE HEIGHT\nComplete the same floor step, then release both controls and stand upright during the second 3-second countdown. Automatic height makes Fix Floor continue into this phase.";
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 g.DrawString(help, small, Brush(Text), new RectangleF(panel.X + 48, panel.Y + 92, panel.Width - 96, 315), wrap);
             RectangleF close = new RectangleF(panel.X + 210, panel.Bottom - 78, panel.Width - 420, 54);
@@ -617,7 +617,7 @@ namespace OscStats
             Button(g, pill, new RectangleF(right.X + 24, ry, half, 56), "FIX FLOOR", false, "space:fixfloor");
             Button(g, pill, new RectangleF(right.X + 24 + half + 12, ry, half, 56), "CALIBRATE HEIGHT", false, "space:heightcal");
             ry += 62;
-            string floorText = s.SpFloor.Length > 0 ? s.SpFloor : "Click, then hold the floor controller's trigger for 3 seconds";
+            string floorText = s.SpFloor.Length > 0 ? s.SpFloor : "Click, then hold trigger + grip on the floor controller for 3 seconds";
             bool floorBusy = floorText.StartsWith("Put") || floorText.StartsWith("Trigger") || floorText.StartsWith("Keep") || floorText.StartsWith("Floor captured") || floorText.StartsWith("Hold still");
             bool floorError = floorText.StartsWith("Headset") || floorText.StartsWith("No controller") || floorText.StartsWith("SteamVR rejected") || floorText.StartsWith("That's");
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
@@ -625,7 +625,7 @@ namespace OscStats
             ry += 54;
             if (s.SpCalActive)
             {
-                string progressLabel = s.SpStandPhase ? "STAND STRAIGHT" : s.SpTriggerDetected ? "TRIGGER DETECTED" : "WAITING FOR TRIGGER";
+                string progressLabel = s.SpStandPhase ? "STAND STRAIGHT" : s.SpTriggerDetected ? "TRIGGER + GRIP DETECTED" : "WAITING FOR TRIGGER + GRIP";
                 g.DrawString(progressLabel, small, Brush(s.SpTriggerDetected || s.SpStandPhase ? Warn : Muted), right.X + 24, ry);
                 string pct = Math.Max(0, Math.Min(100, s.SpCalProgress)) + "%";
                 SizeF ps = g.MeasureString(pct, small); g.DrawString(pct, small, Brush(Text), right.Right - 24 - ps.Width, ry);

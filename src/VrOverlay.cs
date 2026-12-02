@@ -25,6 +25,7 @@ namespace OscStats
 
         ulong handle;
         ulong actionSet, actToggleOverlay, actToggleChatbox, actCycleAttach, actPauseForChat;
+        ulong actCalibrationTrigger, actCalibrationGrip, sourceLeft, sourceRight;
         readonly ulong[] actCustom = new ulong[6];
         ulong actDiscordMute, actDiscordDeafen, actDiscordPtt, actDiscordPresence;
         public volatile bool DiscordMutePressed, DiscordDeafenPressed, DiscordPttDown, DiscordPresencePressed;
@@ -86,6 +87,10 @@ namespace OscStats
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/ToggleBattery", ref actToggleBattery);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceDragLeft", ref actDragLeft);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceDragRight", ref actDragRight);
+            OpenVR.Input.GetActionHandle("/actions/oscstats/in/CalibrationTrigger", ref actCalibrationTrigger);
+            OpenVR.Input.GetActionHandle("/actions/oscstats/in/CalibrationGrip", ref actCalibrationGrip);
+            OpenVR.Input.GetInputSourceHandle("/user/hand/left", ref sourceLeft);
+            OpenVR.Input.GetInputSourceHandle("/user/hand/right", ref sourceRight);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceReset", ref actSpaceReset);
 
             EVROverlayError oerr = OpenVR.Overlay.CreateOverlay(AppKey + ".stats", "OSC Stats", ref handle);
@@ -246,11 +251,16 @@ namespace OscStats
             // playspace: held while dragging
             DragLeftHeld = IsDown(actDragLeft);
             DragRightHeld = IsDown(actDragRight);
+            CalibrationLeftTriggerHeld = IsDown(actCalibrationTrigger, sourceLeft);
+            CalibrationLeftGripHeld = IsDown(actCalibrationGrip, sourceLeft);
+            CalibrationRightTriggerHeld = IsDown(actCalibrationTrigger, sourceRight);
+            CalibrationRightGripHeld = IsDown(actCalibrationGrip, sourceRight);
             if (Pressed(actSpaceReset)) ResetSpacePressed = true;
         }
 
         ulong actDragLeft, actDragRight, actSpaceReset;
         public volatile bool DragLeftHeld, DragRightHeld, ResetSpacePressed;
+        public volatile bool CalibrationLeftTriggerHeld, CalibrationLeftGripHeld, CalibrationRightTriggerHeld, CalibrationRightGripHeld;
 
         // ---- battery overlay (SteamVR devices' battery %)
         ulong batteryHandle, actToggleBattery;
@@ -301,10 +311,15 @@ namespace OscStats
         // a held button (push-to-talk): true while it's down
         bool IsDown(ulong action)
         {
+            return IsDown(action, OpenVR.k_ulInvalidInputValueHandle);
+        }
+
+        bool IsDown(ulong action, ulong source)
+        {
             if (action == 0) return false;
             InputDigitalActionData_t d = new InputDigitalActionData_t();
             if (OpenVR.Input.GetDigitalActionData(action, ref d, (uint)Marshal.SizeOf(typeof(InputDigitalActionData_t)),
-                                                  OpenVR.k_ulInvalidInputValueHandle) != EVRInputError.None) return false;
+                                                  source) != EVRInputError.None) return false;
             return d.bActive && d.bState;
         }
 

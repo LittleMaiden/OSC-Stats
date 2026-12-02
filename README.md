@@ -151,8 +151,8 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **Reset space**: back to your real space. Also a SteamVR keybind, "Playspace: reset the space".
   - **Gravity** (off by default; strength slider in m/s², Earth = 9.8): after you drag yourself up, you fall back to the floor, never below it.
   - **Height adjustment** (−2 to +2 m, 0.01 m steps): raise or lower yourself on desktop; VR shows the latest calibrated height as a meter.
-  - **Fix floor**: click, put either controller on the floor, then hold that controller's trigger continuously for 3 seconds. A live VR progress bar confirms trigger detection and hold time. The floor height is corrected permanently.
-  - **Calibrate height**: click, hold the floor controller's trigger for 3 seconds, then release it and stand upright during a second 3-second countdown. The progress bar follows both phases, and the floor and measured height are updated together.
+  - **Fix floor**: click, put either controller on the floor, then hold trigger + grip together on that controller continuously for 3 seconds. A live VR progress bar confirms detection and hold time. The SteamVR action gesture works whether the OSC Stats dashboard is open or closed. The floor height is corrected permanently.
+  - **Calibrate height**: click, hold trigger + grip together on the floor controller for 3 seconds, then release both and stand upright during a second 3-second countdown. The progress bar follows both phases, and the floor and measured height are updated together.
   - **Automatic height calibration** (off by default): when enabled, Fix Floor automatically continues into the stand-up height phase. When off, use Calibrate Height separately.
   - **Bed Height** (off by default): sets the game floor to your bed height by lowering the playspace by the mattress height. **Measure bed** uses a controller placed flat on the bed.
   - **Hide the boundary** (off by default): turns SteamVR's boundary walls off. Turning it back off restores your previous setting.
