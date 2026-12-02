@@ -40,7 +40,7 @@ A VRChat companion for Windows. It shows your **fps**, hardware stats and what y
 - **VRChat:**
   - **crash relaunch** straight back into the instance you were in (VR or desktop, like before)
   - **avatar height** (eye height) from VRChat's OSC, as a stat card too, and a native scaling slider from 0.05–10.00 metres
-  - **auto invite**: pick friends from a searchable desktop list or the paged VR dropdown with check marks; they're invited as soon as they request one. Optional reply message for everyone else, and accepting invites from the list (VRChat login with 2FA)
+  - **auto invite**: pick friends from a searchable desktop list or the scrollable VR dropdown with check marks; they're invited as soon as they request one. Optional reply message for everyone else, and accepting invites from the list (VRChat login with 2FA)
 - **Your colors:** pick the accent, background, panel and text colors for the window and the VR panel.
 - **Every tab in VR:** the SteamVR dashboard panel has the same 9 tabs as the window.
 - **Updates:** checks this repo's Releases and asks you before updating. Your settings are always kept.
@@ -184,7 +184,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
     - **Reply to everyone else** (optional): other people's invite requests get your own **reply message**. Click **Save message to VRChat** after changing it; it's stored in one of your 12 VRChat "request invite" reply slots, and VRChat allows a change once an hour.
     - **Accept invites from the whitelist**: if VRChat is closed, OSC Stats starts it straight into their instance; while VRChat is running you get a popup instead (a running game can't be moved from outside).
     - Notifications arrive instantly through VRChat's pipeline, or are checked every 20 s if that can't connect.
-  - The VR panel has a **VRCHAT** tab: relaunch on/off with its status and **REJOIN LAST INSTANCE**, native avatar scaling from 0.05–10.00 m, your account, the three invite switches, and an **Edit invite list** dropdown with check marks and paging.
+  - The VR panel has a **VRCHAT** tab: relaunch on/off with its status and **REJOIN LAST INSTANCE**, native avatar scaling from 0.05–10.00 m, your account, the three invite switches, and a scrollable **Edit invite list** dropdown with check marks and page buttons.
 - **Discord**: real mute / deafen / push-to-talk control through Discord Client Local RPC, VR popups (Vesktop add-on, popup position and test popup), custom emotes and Rich Presence.
 - **Options**: OSC address and port, chatbox update rate, FPS settings, LibreHardwareMonitor sensors, tray behavior, **Updates** (version, check at startup, Check now), and a log.
   - **Colors**: your own **accent**, **background**, **panel** and **text** colors, set with color pickers or 8 quick accent presets, plus **Reset colors**. All other shades are mixed from these four. The SteamVR panel changes right away; this window after **Restart OSC Stats**.

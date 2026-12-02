@@ -114,6 +114,8 @@ namespace OscStats
             if (e != EVROverlayError.None) { Log("Dashboard panel unavailable: " + e); dashMain = dashThumb = 0; return; }
             OpenVR.Overlay.SetOverlayWidthInMeters(dashMain, 2.2f);
             OpenVR.Overlay.SetOverlayInputMethod(dashMain, VROverlayInputMethod.Mouse);
+            OpenVR.Overlay.SetOverlayFlag(dashMain, VROverlayFlags.SendVRDiscreteScrollEvents, true);
+            OpenVR.Overlay.SetOverlayFlag(dashMain, VROverlayFlags.ShowTouchPadScrollWheel, true);
             HmdVector2_t scale = new HmdVector2_t(); scale.v0 = VrDashboard.W; scale.v1 = VrDashboard.H;
             OpenVR.Overlay.SetOverlayMouseScale(dashMain, ref scale);
             using (Bitmap icon = VrDashboard.Thumbnail()) Upload(dashThumb, icon);
@@ -169,6 +171,8 @@ namespace OscStats
                     case EVREventType.VREvent_MouseMove: Dash.MouseMove(x, y); break;
                     case EVREventType.VREvent_MouseButtonDown: Dash.MouseDown(x, y); break;
                     case EVREventType.VREvent_MouseButtonUp: Dash.MouseUp(x, y); break;
+                    case EVREventType.VREvent_ScrollDiscrete: Dash.MouseScroll(ev.data.scroll.ydelta, false); break;
+                    case EVREventType.VREvent_ScrollSmooth: Dash.MouseScroll(ev.data.scroll.ydelta, true); break;
                     case EVREventType.VREvent_FocusLeave: Dash.MouseLeave(); break;
                     case EVREventType.VREvent_OverlayShown: Dash.Dirty = true; break;
                 }

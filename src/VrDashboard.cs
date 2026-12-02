@@ -167,10 +167,10 @@ namespace OscStats
             {
                 string menu = a.Substring(5);
                 if (a == "menu:close" || openMenu == menu) openMenu = null;
-                else { openMenu = menu; if (menu == "friends") friendPage = 0; }
+                else { openMenu = menu; if (menu == "friends") { friendOffset = 0; friendScrollRemainder = 0; } }
             }
-            else if (a == "friendpage:prev" && a == pressed) friendPage = Math.Max(0, friendPage - 1);
-            else if (a == "friendpage:next" && a == pressed) friendPage++;
+            else if (a == "friendpage:prev" && a == pressed) friendOffset = Math.Max(0, friendOffset - 5);
+            else if (a == "friendpage:next" && a == pressed) friendOffset += 5;
             else if (a != null && a == pressed && a.StartsWith("dash:chat:mic:set:")) { openMenu = null; lock (Actions) Actions.Enqueue(a); }
             else if (a != null && a == pressed && a.StartsWith("dash:vrc:friend:")) { lock (Actions) Actions.Enqueue(a); }
             else if (a != null && a == pressed) { if (a == "cal:clear") clearArmedUntil = DateTime.MinValue; lock (Actions) Actions.Enqueue(a); }
@@ -178,11 +178,30 @@ namespace OscStats
         }
         public void MouseLeave() { if (HitAt(mouse) != null) Dirty = true; mouse = new PointF(-1, -1); pressed = null; dragSlider = null; }
 
+        // SteamVR sends controller touchpad/thumbstick scrolling as overlay scroll events.
+        // Move one friend per notch/gesture so the dropdown behaves like a normal scrolling list.
+        public void MouseScroll(float delta, bool smooth)
+        {
+            if (openMenu != "friends" || delta == 0) return;
+            int rows;
+            if (smooth)
+            {
+                friendScrollRemainder += delta;
+                rows = (int)(Math.Abs(friendScrollRemainder) / 0.25f);
+                if (rows == 0) return;
+                delta = friendScrollRemainder;
+                friendScrollRemainder -= Math.Sign(friendScrollRemainder) * rows * 0.25f;
+            }
+            else rows = Math.Max(1, (int)Math.Round(Math.Abs(delta)));
+            friendOffset = Math.Max(0, friendOffset + (delta > 0 ? -rows : rows));
+            Dirty = true;
+        }
+
         // Redraw only if something on the panel changed since the last draw.
         string lastSig;
         public bool Changed(DashState s)
         {
-            string sig = Page + "|" + openMenu + "|" + friendPage + "|" + s.Sig();
+            string sig = Page + "|" + openMenu + "|" + friendOffset + "|" + s.Sig();
             if (sig == lastSig) return false;
             lastSig = sig;
             return true;
@@ -198,7 +217,8 @@ namespace OscStats
         // a dropdown is drawn over the page, so its hits are checked first
         void AddHitTop(RectangleF r, string action) { hits.Insert(0, new KeyValuePair<RectangleF, string>(Screen(r), action)); }
         string openMenu;   // the dropdown that's open ("mic" / "friends"), or null
-        int friendPage;
+        int friendOffset;
+        float friendScrollRemainder;
         public bool FriendsMenuOpen { get { return Page == "vrchat" && openMenu == "friends"; } }
         bool Hover(RectangleF r) { return Screen(r).Contains(mouse); }
 
@@ -723,11 +743,11 @@ namespace OscStats
                 AddHitTop(new RectangleF(0, -ContentY, W, H), "menu:close");
                 const float rowH = 48;
                 const int perPage = 5;
-                int pages = Math.Max(1, (s.VcFriends.Count + perPage - 1) / perPage);
-                friendPage = Math.Max(0, Math.Min(pages - 1, friendPage));
-                int start = friendPage * perPage;
+                int maxStart = Math.Max(0, s.VcFriends.Count - perPage);
+                friendOffset = Math.Max(0, Math.Min(maxStart, friendOffset));
+                int start = friendOffset;
                 int visible = Math.Min(perPage, Math.Max(0, s.VcFriends.Count - start));
-                float footerH = pages > 1 ? 50 : 0;
+                float footerH = s.VcFriends.Count > perPage ? 50 : 0;
                 RectangleF list = new RectangleF(friendField.X, friendField.Bottom + 6, friendField.Width, Math.Max(rowH + 12, visible * rowH + 12 + footerH));
                 using (SolidBrush shadow = new SolidBrush(Color.FromArgb(120, 0, 0, 0))) g.FillRectangle(shadow, list.X + 6, list.Y + 8, list.Width, list.Height);
                 FillRound(g, list, 12, Card, Accent);
@@ -747,14 +767,14 @@ namespace OscStats
                             g.DrawString((on ? "✓  " : "     ") + name, small, Brush(on ? Accent : Text), new RectangleF(row.X + 10, row.Y, row.Width - 20, row.Height), one);
                             AddHitTop(row, "dash:vrc:friend:" + Uri.EscapeDataString(entry));
                         }
-                if (pages > 1)
+                if (s.VcFriends.Count > perPage)
                 {
                     float fy = list.Bottom - 46;
                     RectangleF prev = new RectangleF(list.X + 8, fy, 120, 38);
                     RectangleF next = new RectangleF(list.Right - 128, fy, 120, 38);
-                    if (friendPage > 0) { FillRound(g, prev, 8, CardHover, Border); Center(g, "‹ PREV", pill, Text, prev); AddHitTop(prev, "friendpage:prev"); }
-                    if (friendPage < pages - 1) { FillRound(g, next, 8, CardHover, Border); Center(g, "NEXT ›", pill, Text, next); AddHitTop(next, "friendpage:next"); }
-                    Center(g, (friendPage + 1) + " / " + pages, small, Muted, new RectangleF(prev.Right, fy, next.X - prev.Right, 38));
+                    if (friendOffset > 0) { FillRound(g, prev, 8, CardHover, Border); Center(g, "‹ PREV", pill, Text, prev); AddHitTop(prev, "friendpage:prev"); }
+                    if (friendOffset < maxStart) { FillRound(g, next, 8, CardHover, Border); Center(g, "NEXT ›", pill, Text, next); AddHitTop(next, "friendpage:next"); }
+                    Center(g, (start + 1) + "–" + (start + visible) + " / " + s.VcFriends.Count, small, Muted, new RectangleF(prev.Right, fy, next.X - prev.Right, 38));
                 }
             }
         }
