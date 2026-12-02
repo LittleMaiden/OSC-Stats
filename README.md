@@ -20,25 +20,26 @@ A VRChat companion for Windows. It shows your **fps**, hardware stats and what y
   - mute, deafen and push-to-talk from your controllers (auto push-to-talk in VR)
   - Discord **message and call popups in VR** through Vesktop's XSOverlay add-on, without needing XSOverlay. Popups show profile pictures, emoji and custom emotes, and their position is adjustable.
   - **Rich Presence** with your world, instance and fps
-- **Devices and battery:** the battery of your headset, controllers and trackers, on a **wrist-watch overlay** (left or right hand) with **low-battery popups** at a % you choose (5–25%). Rename or hide each device.
+- **Devices and battery:** the battery of your headset and every controller and tracker (no limit), on a **wrist-watch overlay** (left or right hand) with **low-battery popups** at a % you choose (5–25%). Rename or hide each device.
 - **Tracking:**
   - **Smooth tracking** for the headset, controllers and trackers (three live sliders, using the OpenVR-SmoothTracking driver)
   - **Space calibration** built in, for mixing tracking systems (like Lighthouse trackers with a Quest). It can run **continuously**, check every few seconds, and **recalibrate on its own** when it drifts too far.
   - **Hides the calibration tracker** from VRChat and other games, so it can't be picked in full-body calibration
-  - **Estimates lost trackers** while they're out of view, instead of letting them freeze or fly off
+  - **Estimates lost trackers** while they're out of view, instead of letting them freeze or fly off, with a **strength** slider
 - **Playspace** (like OVR Advanced Settings, made from scratch):
   - **space drag** with a sensitivity slider (up to 12×), and **reset**
-  - **gravity** with a strength slider, a **height adjustment** in meters, and a **bed height** for lying in bed
+  - **gravity** with a strength slider, a **height adjustment** in meters (up or down), and a **bed height** for lying in bed
   - **fix floor**, **height calibration** (controller on the floor, stand up straight), **hide the boundary**, and **mark the center** of your playspace
 - **Chat:**
-  - **speech to text** into the chatbox, with a mic picker and a typing bubble
+  - **speech to text** into the chatbox, with a mic dropdown (in the window and in VR) and a typing bubble
+  - **offline accuracy** tools: mic auto gain, an accuracy filter, your own words and phrases, and Windows voice training
   - a **translator** (MyMemory for free, DeepL or LibreTranslate) with 32 languages
   - a **transcript** of the session
   - **rotating chatbox status messages**
 - **VRChat:**
   - **crash relaunch** straight back into the instance you were in (VR or desktop, like before)
-  - **avatar height** (eye height) from VRChat's OSC, as a stat card too, and a **height slider** for avatars with their own height parameter
-  - **auto invite** for a whitelist, with an optional reply message for everyone else, and accepting invites from the whitelist (VRChat login with 2FA)
+  - **avatar height** (eye height) from VRChat's OSC, as a stat card too, and a **height slider** that drives your avatar's own height parameter (found automatically)
+  - **auto invite**: pick friends from a searchable list with check marks; they're invited as soon as they request one. Optional reply message for everyone else, and accepting invites from the list (VRChat login with 2FA)
 - **Your colors:** pick the accent, background, panel and text colors for the window and the VR panel.
 - **Every tab in VR:** the SteamVR dashboard panel has the same 9 tabs as the window.
 - **Updates:** checks this repo's Releases and asks you before updating. Your settings are always kept.
@@ -101,27 +102,20 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **STATS:** send to the chatbox, Chatbox / Overlay / Both, pause stats, the chatbox preview, and each stat on or off
   - **OVERLAY:** show the stats overlay, Head / L hand / R hand, fit to text, invisible from the back, opacity and size − / +, and what the overlay shows
   - **DEVICES:** every device's battery, plus the battery overlay switch, the wrist (left / right), invisible from the back, the low battery popup and its % − / +
-  - **CHAT:** speech to text (listen, send to chatbox, translate, target language), what you're saying and the last lines, and the chatbox status messages
+  - **CHAT:** speech to text (listen, the **MIC** dropdown, send to chatbox, translate, target language), what you're saying and the last lines, the chatbox status messages, and the speech accuracy filter
   - **TRACKING:** the smoothing sliders (drag them), Estimate lost trackers with its strength slider, and the space calibration controls: **CHANGE** devices, **CALIBRATE (15 S)**, the switches, **CHECK** / **LIMIT**, and **CLEAR CALIBRATION** (click twice)
   - **PLAYSPACE:** space drag and its sensitivity, gravity and its strength, height, **RESET SPACE**, **FIX FLOOR**, **CALIBRATE HEIGHT**, lying in bed with the bed height and **MEASURE**, hide the boundary and mark the center
-  - **VRCHAT:** crash relaunch and **REJOIN LAST INSTANCE**, avatar height, and auto invite / reply / accept invites
+  - **VRCHAT:** crash relaunch and **REJOIN LAST INSTANCE**, avatar height with the **height slider**, and auto invite / reply / accept invites
   - **DISCORD:** **MUTE** / **DEAFEN**, push-to-talk, auto push-to-talk in VR, Discord popups, custom emotes, Rich Presence, and a test popup
   - **OPTIONS:** start with SteamVR, check for updates, SteamVR keybinds, the version, and accent colors (8 presets plus reset)
 
-  Changes made in VR are saved and show in the desktop window too. Older notes on the controls:
-  - turn chatbox sending and the stats overlay on or off
-  - turn Start with SteamVR on or off
-  - pick Chatbox / Overlay / Both
-  - Pause for chatting
-  - move the overlay
-  - turn each stat on or off
-  - see the chatbox preview
+  Changes made in VR are saved and show in the desktop window too.
 - **Start with SteamVR:** this switch (on the Overlay tab, or in the panel) is the same setting as SteamVR Settings → Startup / Shutdown → **Choose startup overlay apps** → OSC Stats. Changing it in either place updates the other.
   - When SteamVR starts OSC Stats, it goes straight to the tray without opening a window.
 
 ## The window
 
-- **Stats**: one card per stat (FPS, CPU, GPU, RAM, VRAM, SteamVR, Clock, plus your own custom lines).
+- **Stats**: one card per stat (FPS, CPU, GPU, RAM, VRAM, VRChat, SteamVR, music, instance, video, avatar height, status message, Clock, plus your own custom lines).
   - The switch turns a stat on or off.
   - The **CHATBOX** / **OVERLAY** pills choose where it appears.
   - **▲ ▼** change the order.
@@ -377,6 +371,9 @@ Keybinds are **SteamVR controller buttons**, set in SteamVR's keybinds.
   - pause for chatting
   - Custom toggle 1–6
   - Discord mute, deafen, push to talk (hold) and Rich Presence on / off
+  - show / hide the battery overlay
+  - Playspace: drag the space (hold, left or right hand) and reset the space
+
 **Default controller bindings:**
 - **Left thumbstick click:** turns chatbox stats on/off.
 - **Right thumbstick click:** shows or hides the stats overlay.
@@ -394,6 +391,9 @@ Keybinds are **SteamVR controller buttons**, set in SteamVR's keybinds.
    - **Move overlay (head > left hand > right hand)**
    - **Pause stats (I'm chatting) / resume**
    - **Custom toggle 1–6**: these switch the stat cards you picked in their Customize panels on and off
+   - **Discord: mute / unmute**, **deafen / undeafen**, **push to talk (hold)** and **Rich Presence on / off**
+   - **Show / hide battery overlay**
+   - **Playspace: drag the space (hold, left / right hand)** and **Playspace: reset the space**
 
 ## Updates
 
