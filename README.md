@@ -43,7 +43,7 @@ A VRChat companion for Windows. It shows your **fps**, hardware stats and what y
   - **auto invite**: pick friends from a searchable desktop list or the scrollable VR dropdown with check marks; they're invited as soon as they request one. Optional reply message for everyone else, and accepting invites from the list (VRChat login with 2FA)
 - **Your colors:** pick the accent, background, panel and text colors for the window and the VR panel.
 - **Every tab in VR:** the SteamVR dashboard panel has the same 9 tabs as the window.
-- **Updates:** checks this repo's Releases and asks you before updating. Your settings are always kept.
+- **Updates:** automatically checks this repo's Releases and opens the same Accept / Decline prompt on desktop and in the SteamVR dashboard. Your settings are always kept.
 
 ## Screenshots
 
@@ -108,7 +108,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **PLAYSPACE:** space drag and sensitivity, gravity and strength, **RESET SPACE**, **FIX FLOOR**, **CALIBRATE HEIGHT**, calibrated-height meter, **Bed Height** and **MEASURE**, hide the boundary and mark the center
   - **VRCHAT:** crash relaunch and **REJOIN LAST INSTANCE**, avatar height with the **height slider**, and auto invite / reply / accept invites
   - **DISCORD:** **MUTE** / **DEAFEN**, push-to-talk, auto push-to-talk in VR, Discord popups, custom emotes, Rich Presence, and a test popup
-  - **OPTIONS:** start with SteamVR, automatic update checking with an explanation and **Check for updates now**, SteamVR keybinds, version, and accent colors (8 presets plus reset)
+  - **OPTIONS:** start with SteamVR, **Automatic updates** with an explanation and **Check for updates now**, SteamVR keybinds, version, and the accent color wheel
 
   Changes made in VR are saved and show in the desktop window too.
 - **Start with SteamVR:** this switch (on the Overlay tab, or in the panel) is the same setting as SteamVR Settings → Startup / Shutdown → **Choose startup overlay apps** → OSC Stats. Changing it in either place updates the other.
@@ -150,7 +150,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **Space drag**: hold the button you bind in SteamVR ("Playspace: drag the space (hold, left / right hand)", for example the grip) and pull the world, to move up, down or anywhere without walking. **Drag sensitivity** slider (0.1× to 12×): 1 = the world moves exactly with your hand. Your real boundary stays where it really is.
   - **Reset space**: back to your real space. Also a SteamVR keybind, "Playspace: reset the space".
   - **Gravity** (off by default; strength slider in m/s², Earth = 9.8): after you drag yourself up, you fall back to the floor, never below it.
-  - **Height adjustment** (−2 to +2 m, 0.01 m steps): raise or lower yourself; the VR slider also shows the latest calibrated height.
+  - **Height adjustment** (−2 to +2 m, 0.01 m steps): raise or lower yourself on desktop; VR shows the latest calibrated height as a meter.
   - **Fix floor**: click, put either controller on the floor, then hold that controller's trigger continuously for 3 seconds. The floor height is corrected permanently.
   - **Calibrate height**: click, hold the floor controller's trigger for 3 seconds, then release it and stand upright during a second 3-second countdown. The floor and your measured height are updated together.
   - **Bed Height** (off by default): sets the game floor to your bed height by lowering the playspace by the mattress height. **Measure bed** uses a controller placed flat on the bed.
@@ -188,8 +188,8 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
     - Notifications arrive instantly through VRChat's pipeline, or are checked every 20 s if that can't connect.
   - The VR panel has a **VRCHAT** tab: relaunch on/off with its status and **REJOIN LAST INSTANCE**, native avatar scaling from 0.05–10.00 m, your account, the three invite switches, and a scrollable **Edit invite list** dropdown with check marks and page buttons.
 - **Discord**: real mute / deafen / push-to-talk control through Discord Client Local RPC, VR popups (Vesktop add-on, popup position and test popup), custom emotes and Rich Presence.
-- **Options**: OSC address and port, chatbox update rate, FPS settings, LibreHardwareMonitor sensors, tray behavior, **Updates** (version, check at startup, Check now), and a log.
-  - **Colors**: your own **accent**, **background**, **panel** and **text** colors, set with color pickers or 8 quick accent presets, plus **Reset colors**. All other shades are mixed from these four. The SteamVR panel changes right away; this window after **Restart OSC Stats**.
+- **Options**: OSC address and port, chatbox update rate, FPS settings, LibreHardwareMonitor sensors, tray behavior, **Updates** (version, Automatic updates, Check now), and a log.
+  - **Colors**: your own **accent**, **background**, **panel** and **text** colors, set with the full color picker and VR accent wheel, plus **Reset colors**. All other shades are mixed from these four. The SteamVR panel changes right away; this window after **Restart OSC Stats**.
 - **Right panel**: a live chatbox preview with the x/144 character count, an overlay preview, the overlay on/off switch, and status for VRChat, SteamVR, LibreHardwareMonitor and desktop FPS.
 
 Changes save to `config.json` right away and apply live. You can still edit `config.json` by hand.
@@ -401,13 +401,12 @@ Keybinds are **SteamVR controller buttons**, set in SteamVR's keybinds.
 
 ## Updates
 
-A few seconds after it starts, OSC Stats checks this repo's [Releases](https://github.com/LittleMaiden/OSC-Stats/releases) for a newer version. If there is one, it asks you:
+A few seconds after it starts, OSC Stats checks this repo's [Releases](https://github.com/LittleMaiden/OSC-Stats/releases) for a newer version when **Automatic updates** is enabled (the default). If one is found, the same prompt appears in the desktop UI and the SteamVR dashboard:
 
-- **Update**: downloads the release zip, closes, copies the new files in and starts again. Your `config.json` is never touched.
-- **Not now**: asks again next start.
-- **Skip this version**: doesn't ask about that version again. A newer one will still be offered.
+- **Update now**: downloads the release zip, closes, copies the new files in and starts again. Your `config.json` is never touched.
+- **Decline**: dismisses that version. A newer version will still be offered.
 
-Nothing is downloaded unless you choose Update. If OSC Stats is in the tray, you get a tray notice and a popup in VR, and it asks when you open the window. Turn the check off, or check by hand, on the **Options** tab under **Updates**.
+Accepting or declining in either UI closes the prompt in both. Nothing is downloaded unless you choose **Update now**. Turn automatic checks off, or check manually, on the **Options** tab under **Updates**.
 
 ## License
 

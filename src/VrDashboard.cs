@@ -53,7 +53,7 @@ namespace OscStats
         public List<string> VcWhitelist = new List<string>();
         public string VcFriendsStatus = "";
         // Options
-        public bool CheckUpdates; public string Version = "", UpdateStatus = "";
+        public bool CheckUpdates, UpdatePrompt; public string Version = "", UpdateStatus = "", UpdateTag = "", UpdateNotes = "";
 
         public string Sig()
         {
@@ -63,7 +63,7 @@ namespace OscStats
                 OvFit, OvOpacity, OvWidth, OverlayPreview, BatShow, BatRight, BatLow, BatWarn,
                 SmoothOn, SmoothHmd, SmoothCtrl, SmoothTrk, SmoothStatus, CalStatus, CalRef, CalTarget, CalBusy, CalEnabled, CalContinuous, CalHide,
                 CalCheck, CalMm, LossOn, LossStatus, LossStrength, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcEmotes, DcRpc, DcPopupStatus, DcVoiceStatus,
-                CheckUpdates, Version, UpdateStatus, ChatListen, ChatToChatbox, ChatTranslate, StatusOn, ChatTo, ChatSpeechStatus, ChatPartial, StatusNow, ChatProvider, ChatMic,
+                CheckUpdates, Version, UpdateStatus, UpdatePrompt, UpdateTag, UpdateNotes, ChatListen, ChatToChatbox, ChatTranslate, StatusOn, ChatTo, ChatSpeechStatus, ChatPartial, StatusNow, ChatProvider, ChatMic,
                 string.Join("¦", ChatLines.ToArray()), string.Join("¦", ChatMics.ToArray()), StatusSeconds, StatusCount, SpeechConf, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpStatus, SpFloor, SpMeasuredHeight, SpBed, SpBedH,
                 VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcReply, VcAccept, VcEye, VcWhitelistCount, VcRelaunchStatus, VcLastWorld, VcAvatarStatus, VcAccount, VcInviteStatus, VcHeightOn, VcHeightMeters,
                 string.Join("¦", VcFriends.ToArray()), string.Join("¦", VcWhitelist.ToArray()), VcFriendsStatus })
@@ -307,6 +307,7 @@ namespace OscStats
                 }
                 g.ResetTransform();
                 oy = 0;
+                if (s.UpdatePrompt) RenderUpdatePrompt(g, s, section, body, small, pill);
             }
             Dirty = false;
             return bmp;
@@ -314,6 +315,26 @@ namespace OscStats
 
         static RectangleF LeftCard { get { return new RectangleF(36, 104, 600, 620); } }
         static RectangleF RightCard { get { return new RectangleF(660, 104, 584, 620); } }
+
+        void RenderUpdatePrompt(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
+        {
+            using (SolidBrush shade = new SolidBrush(Color.FromArgb(210, 0, 0, 0))) g.FillRectangle(shade, 0, 0, W, H);
+            RectangleF panel = new RectangleF(230, 150, 820, 510);
+            FillRound(g, panel, 22, Card, Accent);
+            Center(g, "UPDATE AVAILABLE", section, Accent, new RectangleF(panel.X + 30, panel.Y + 28, panel.Width - 60, 36));
+            Center(g, "OSC Stats " + s.UpdateTag + " is ready", body, Text, new RectangleF(panel.X + 30, panel.Y + 78, panel.Width - 60, 42));
+            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+                g.DrawString(string.IsNullOrWhiteSpace(s.UpdateNotes) ? "A newer version is available." : s.UpdateNotes, small, Brush(Muted),
+                    new RectangleF(panel.X + 48, panel.Y + 140, panel.Width - 96, 205), wrap);
+            g.DrawString("Updating closes OSC Stats, installs the new version, and starts it again. Your settings are kept.", small, Brush(Text),
+                new RectangleF(panel.X + 48, panel.Y + 356, panel.Width - 96, 58));
+            RectangleF no = new RectangleF(panel.X + 48, panel.Bottom - 78, 300, 54);
+            RectangleF yes = new RectangleF(panel.Right - 348, panel.Bottom - 78, 300, 54);
+            Button(g, pill, no, "DECLINE", false, "dash:update:decline");
+            Button(g, pill, yes, "UPDATE NOW", true, "dash:update:accept");
+            AddHitTop(new RectangleF(0, 0, W, H), "dash:update:block");
+            AddHitTop(no, "dash:update:decline"); AddHitTop(yes, "dash:update:accept");
+        }
 
         // ---- STATS: chatbox controls + preview (left), each stat on/off (right)
         void RenderStats(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
@@ -841,9 +862,9 @@ namespace OscStats
             float y = left.Y + 18;
             g.DrawString("APP", section, Brush(Muted), left.X + 24, y); y += 44;
             y = SwitchRow(g, body, left, y, "Start with SteamVR", s.AutoLaunch, "autolaunch");
-            y = SwitchRow(g, body, left, y, "Check for updates at startup", s.CheckUpdates, "dash:opt:updates");
+            y = SwitchRow(g, body, left, y, "Automatic updates", s.CheckUpdates, "dash:opt:updates");
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                g.DrawString("Looks for a newer OSC Stats version on GitHub. You choose before anything is installed.", small, Brush(Muted), new RectangleF(left.X + 24, y, left.Width - 48, 48), wrap);
+                g.DrawString("Automatically checks for new versions and prompts in desktop and VR. Nothing installs until you accept.", small, Brush(Muted), new RectangleF(left.X + 24, y, left.Width - 48, 48), wrap);
             y += 52;
             Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 54), "CHECK FOR UPDATES NOW", false, "dash:opt:checknow");
             y += 64;

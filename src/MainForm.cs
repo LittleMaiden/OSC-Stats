@@ -1305,7 +1305,7 @@ namespace OscStats
             SettingsSection up = new SettingsSection("Updates",
                 "New versions come from the GitHub Releases of " + Updater.Repo + ". You're always asked first; nothing is downloaded unless you choose Update. Your settings are kept.");
             up.Row("Version", null, Ui.Label(Updater.CurrentText, Theme.Body, Theme.Muted));
-            BoolSetting(up, "Check for updates at startup", "Asks you before updating", "ui.checkUpdates", true);
+            BoolSetting(up, "Automatic updates", "Checks automatically and prompts in both desktop and VR before installing", "ui.autoUpdates", store.GetBool("ui.checkUpdates", true));
             updateStatus = Ui.Label("", Theme.Small, Theme.Muted);
             up.Row("Status", null, updateStatus);
             FlatButton checkNow = new FlatButton("Check now", false);
@@ -1381,6 +1381,8 @@ namespace OscStats
         // ------------------------------------------------------------ updates (GitHub Releases)
         Label updateStatus;
         UpdateInfo pendingUpdate;
+        PromptDialog updatePrompt;
+        bool closingUpdatePrompt;
         bool checkingUpdates, updating;
 
         void SetUpdateStatus(string s)
@@ -1415,17 +1417,7 @@ namespace OscStats
                         SetUpdateStatus(u.Tag + " is available");
                         if (!manual && store.GetStr("ui.skipVersion", "") == u.Tag) return;   // they chose "Skip this version"
                         pendingUpdate = u;
-                        if (Visible) OfferUpdate();
-                        else
-                        {
-                            // in the tray (or started by SteamVR): tell them, ask when the window opens
-                            tray.BalloonTipTitle = "OSC Stats " + u.Tag + " is available";
-                            tray.BalloonTipText = "Click to see what's new and choose whether to update.";
-                            tray.ShowBalloonTip(8000);
-                            if (engine.VrConnected)
-                                lock (engine.Popups.Incoming) engine.Popups.Incoming.Enqueue(new Popup {
-                                    Title = "OSC Stats update", Content = "Version " + u.Tag + " is out. Open OSC Stats on your desktop to choose whether to update.", Seconds = 6 });
-                        }
+                        ShowUpdatePrompt();
                     });
                 }
                 catch { }
@@ -1433,20 +1425,48 @@ namespace OscStats
             t.IsBackground = true; t.Start();
         }
 
-        // Asks: Update / Not now / Skip this version. Nothing changes unless they pick Update.
-        void OfferUpdate()
+        // One non-modal decision shared by the desktop popup and the SteamVR dashboard popup.
+        void ShowUpdatePrompt()
         {
             UpdateInfo u = pendingUpdate;
             if (u == null || updating) return;
-            pendingUpdate = null;
             string notes = System.Text.RegularExpressions.Regex.Replace(u.Notes ?? "", @"(?m)^#+\s*|\*\*|`", "").Trim();
             if (notes.Length > 600) notes = notes.Substring(0, 600).TrimEnd() + "…";
-            int c = PromptDialog.Ask(this, "Update available",
+            engine.UpdatePromptTag = u.Tag; engine.UpdatePromptNotes = notes; engine.UpdatePromptVisible = true;
+            if (updatePrompt != null && !updatePrompt.IsDisposed) return;
+            PromptDialog d = new PromptDialog("Update available",
                 "OSC Stats " + u.Tag + " is out (you have " + Updater.CurrentText + ")." + (notes.Length > 0 ? "\n\nWhat's new:\n" + notes : "") +
-                "\n\nUpdate now? OSC Stats closes, installs it and starts again. Your settings are kept.",
-                "Update", "Not now", "Skip this version");
-            if (c == 2) { store.Set("ui.skipVersion", u.Tag); ScheduleSave(); SetUpdateStatus(u.Tag + " skipped"); Engine.Log("Update " + u.Tag + " skipped."); return; }
-            if (c != 0) { SetUpdateStatus(u.Tag + " is available (not installed)"); return; }
+                "\n\nUpdate now? OSC Stats closes, installs it and starts again. Your settings are kept.", new[] { "Update now", "Decline" });
+            updatePrompt = d;
+            d.FormClosed += delegate
+            {
+                if (updatePrompt == d) updatePrompt = null;
+                if (!closingUpdatePrompt) ResolveUpdate(d.Choice == 0);
+            };
+            d.Show(); d.Activate();
+        }
+
+        void ResolveUpdate(bool accept)
+        {
+            UpdateInfo u = pendingUpdate;
+            pendingUpdate = null;
+            engine.UpdatePromptVisible = false; engine.UpdatePromptTag = engine.UpdatePromptNotes = "";
+            if (updatePrompt != null && !updatePrompt.IsDisposed)
+            {
+                closingUpdatePrompt = true; updatePrompt.Close(); closingUpdatePrompt = false; updatePrompt = null;
+            }
+            if (u == null || updating) return;
+            if (!accept)
+            {
+                store.Set("ui.skipVersion", u.Tag); ScheduleSave();
+                SetUpdateStatus(u.Tag + " declined"); Engine.Log("Update " + u.Tag + " declined.");
+                return;
+            }
+            StartUpdate(u);
+        }
+
+        void StartUpdate(UpdateInfo u)
+        {
             updating = true;
             Engine.Log("Updating to " + u.Tag + "…");
             System.Threading.Thread t = new System.Threading.Thread(delegate ()
@@ -2237,7 +2257,7 @@ namespace OscStats
                 new[] { "dc:ptt", "discord.pushToTalk", "0" }, new[] { "dc:autoptt", "discord.autoPushToTalk", "1" },
                 new[] { "dc:pttfollowsvr", "discord.pushToTalkFollowsSteamVr", "0" },
                 new[] { "dc:popups", "discord.popups", "1" }, new[] { "dc:emotes", "discord.customEmotes7tv", "1" },
-                new[] { "opt:updates", "ui.checkUpdates", "1" },
+                new[] { "opt:updates", "ui.autoUpdates", "1" },
                 new[] { "chat:listen", "chat.listen", "0" }, new[] { "chat:tochat", "chat.toChatbox", "1" },
                 new[] { "chat:translate", "chat.translate", "0" }, new[] { "chat:status", "chat.status.enabled", "1" },
                 new[] { "space:drag", "playspace.drag", "1" }, new[] { "space:gravity", "playspace.gravity", "0" },
@@ -2254,7 +2274,9 @@ namespace OscStats
                     return;
                 }
             if (a == "dc:rpc") { TogglePresence(); return; }
-            if (a == "opt:checknow") { CheckForUpdates(false); return; }
+            if (a == "opt:checknow") { CheckForUpdates(true); return; }
+            if (a == "update:accept") { ResolveUpdate(true); return; }
+            if (a == "update:decline") { ResolveUpdate(false); return; }
             if (a.StartsWith("device:toggle:"))
             {
                 string key; try { key = Uri.UnescapeDataString(a.Substring(14)); } catch { return; }
@@ -2630,7 +2652,7 @@ namespace OscStats
         void ShowFromTray()
         {
             Show(); if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate();
-            if (pendingUpdate != null) BeginInvoke((Action)OfferUpdate);   // an update was found while it was in the tray
+            if (pendingUpdate != null) BeginInvoke((Action)ShowUpdatePrompt);
         }
 
         protected override void OnShown(EventArgs e)
@@ -2649,7 +2671,7 @@ namespace OscStats
             lhmCheck.Tick += delegate { lhmCheck.Stop(); lhmCheck.Dispose(); CheckLhm(false); };
             lhmCheck.Start();
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "--updated") >= 0) Engine.Log("Updated to " + Updater.CurrentText + ".");
-            if (store.GetBool("ui.checkUpdates", true))
+            if (store.GetBool("ui.autoUpdates", store.GetBool("ui.checkUpdates", true)))
             {
                 Timer upCheck = new Timer(); upCheck.Interval = 6000;   // a few seconds after start, so it doesn't slow startup
                 upCheck.Tick += delegate { upCheck.Stop(); upCheck.Dispose(); CheckForUpdates(false); };
@@ -2667,6 +2689,7 @@ namespace OscStats
             }
             if (saveTimer.Enabled) { saveTimer.Stop(); SaveNow(); }
             uiTimer.Stop();
+            if (updatePrompt != null && !updatePrompt.IsDisposed) { closingUpdatePrompt = true; updatePrompt.Close(); updatePrompt = null; }
             try { Hotkeys.UnregisterAll(Handle); } catch { }
             if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
             if (themedTrayIcon != null) { themedTrayIcon.Dispose(); themedTrayIcon = null; }

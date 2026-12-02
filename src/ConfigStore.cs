@@ -117,7 +117,7 @@ namespace OscStats
     ""calibration"": { ""enabled"": false, ""continuous"": false, ""hideTargetFromGames"": true,
       ""checkEverySeconds"": 5, ""recalibrateAboveMm"": 5, ""recalibrateAboveDegrees"": 1.0, ""referenceDevice"": """", ""targetDevice"": """" } },
   ""chatPause"": { ""enabled"": true, ""openKey"": ""Y"", ""keepMessageSeconds"": 15, ""maxPauseSeconds"": 120 },
-  ""ui"": { ""closeToTray"": true, ""startMinimized"": false, ""askInstallLhm"": true, ""checkUpdates"": true,
+  ""ui"": { ""closeToTray"": true, ""startMinimized"": false, ""askInstallLhm"": true, ""autoUpdates"": true,
     ""colors"": { ""accent"": ""#2DD4BF"", ""background"": ""#0E1316"", ""panels"": ""#19242C"", ""text"": ""#E6EEF2"" } },
   ""overlay"": {
     ""startVisible"": true, ""updateSeconds"": 1, ""attachTo"": ""hmd"", ""autoLaunchWithSteamVR"": false,
@@ -140,6 +140,17 @@ namespace OscStats
             try { Root = js.Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8)); }
             catch { Root = null; }
             if (Root == null) Root = def;
+            else
+            {
+                object oldUi;
+                if (Root.TryGetValue("ui", out oldUi) && oldUi is Dictionary<string, object>)
+                {
+                    Dictionary<string, object> ui = (Dictionary<string, object>)oldUi;
+                    object oldCheck;
+                    if (!ui.ContainsKey("autoUpdates") && ui.TryGetValue("checkUpdates", out oldCheck) && oldCheck is bool) ui["autoUpdates"] = oldCheck;
+                    ui.Remove("checkUpdates");
+                }
+            }
             // fill anything missing (e.g. older config without "modules") from the defaults
             Merge(Root, def);
             if (!(Root["modules"] is ArrayList)) Root["modules"] = def["modules"];

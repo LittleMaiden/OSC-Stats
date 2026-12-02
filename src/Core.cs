@@ -68,7 +68,7 @@ namespace OscStats
         public int LossStrength = 100;   // 0 = lost trackers stay where they were, 100 = they fully follow you                   // estimate where trackers are while they've lost tracking
         // colors (window + SteamVR panel)
         public string ColAccent = Theme.DefAccent, ColBg = Theme.DefBg, ColCard = Theme.DefCard, ColText = Theme.DefText;
-        public bool CheckUpdates = true;
+        public bool AutoUpdates = true;
         // Chat tab: speech to text, translator, status messages
         public bool ChatListen = false, ChatToChatbox = true, Translate = false, StatusOn = true;
         public string ChatEngine = "online", ChatLanguage = "en-US", ChatOutput = "both";
@@ -298,7 +298,7 @@ namespace OscStats
             if (d.TryGetValue("ui", out o) && o is Dictionary<string, object>)
             {
                 Dictionary<string, object> ui = (Dictionary<string, object>)o;
-                c.CheckUpdates = Bool(ui, "checkUpdates", c.CheckUpdates);
+                c.AutoUpdates = ui.ContainsKey("autoUpdates") ? Bool(ui, "autoUpdates", c.AutoUpdates) : Bool(ui, "checkUpdates", c.AutoUpdates);
                 object co2;
                 if (ui.TryGetValue("colors", out co2) && co2 is Dictionary<string, object>)
                 {

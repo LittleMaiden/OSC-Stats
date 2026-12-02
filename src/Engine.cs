@@ -33,6 +33,8 @@ namespace OscStats
         public volatile List<VrDevice> DeviceList = new List<VrDevice>();
         public volatile bool BatteryOverlayShown;
         public volatile string UpdateStatus = "Checks GitHub for a newer OSC Stats version";
+        public volatile bool UpdatePromptVisible;
+        public volatile string UpdatePromptTag = "", UpdatePromptNotes = "";
         volatile bool batteryToggleRequest;
         public void ToggleBatteryOverlay() { batteryToggleRequest = true; }
         DateTime nextBattery = DateTime.MinValue;
@@ -759,7 +761,8 @@ namespace OscStats
             }
             s.VcFriendsStatus = s.VcLoggedIn ? dashFriendsStatus : "Log in on the desktop VRChat tab to load friends";
             // Options
-            s.CheckUpdates = cfg.CheckUpdates; s.Version = Updater.CurrentText; s.UpdateStatus = UpdateStatus ?? "";
+            s.CheckUpdates = cfg.AutoUpdates; s.Version = Updater.CurrentText; s.UpdateStatus = UpdateStatus ?? "";
+            s.UpdatePrompt = UpdatePromptVisible; s.UpdateTag = UpdatePromptTag ?? ""; s.UpdateNotes = UpdatePromptNotes ?? "";
             s.LossOn = cfg.LossPrediction; s.LossStrength = cfg.LossStrength; s.LossStatus = Calibration.DriverFound ? (Calibration.LossStatus ?? "") : "Needs Space Calibrator's driver";
             foreach (CalDevice d in Calibration.Devices)
             {
