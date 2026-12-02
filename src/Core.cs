@@ -57,7 +57,6 @@ namespace OscStats
         public int BatteryLowWarning = 20;   // % for a "low battery" popup; 0 = off
         public int BatteryWarnPercent = 20;  // the % chosen (also while the popup is off)
         public bool BatteryShowHeadset = true;
-        public bool BatteryHideBack = true;   // fully see-through when seen from behind
 
         // Tracking tab: OpenVR-SmoothTracking strength per device type (0-100)
         public bool SmoothingOn = true;
@@ -75,7 +74,7 @@ namespace OscStats
         public string ChatEngine = "online", ChatLanguage = "en-US", ChatOutput = "both";
         public string ChatMic = "";   // "" = Windows' default microphone
         // Playspace tab
-        public bool DragEnabled = true, GravityOn = true, HideBoundary = false, MarkCenter = false;
+        public bool DragEnabled = true, GravityOn = false, HideBoundary = false, MarkCenter = false;
         public double DragSensitivity = 1.0, Gravity = 9.8, BoundaryFadeBefore = 0.7;
         public double SpaceHeight = 0;   // metres you're raised (negative = lowered)
         public bool BedOn = false;       // lying in bed: you're lowered by the bed's height, so the bed is the game's floor
@@ -92,7 +91,7 @@ namespace OscStats
         public string TransProvider = "mymemory", TransKey = "", TransServer = "", TransFrom = "auto", TransTo = "en";
         public int StatusSeconds = 10;
         public List<string> StatusMessages = new List<string>();
-        public double CalRecalMm = 10, CalRecalDeg = 1.0;     // continuous: recalibrate when it's further off than this
+        public double CalRecalMm = 5, CalRecalDeg = 1.0;     // continuous: recalibrate when it's further off than this
         public string CalRefSerial = "", CalTargetSerial = "", CalTargetSystem = "";
         public double[] CalT, CalQ;   // translation (m), rotation quaternion w,x,y,z; null = not calibrated
         // per device (by serial): shown on the battery overlay, and your own name for it
@@ -127,7 +126,6 @@ namespace OscStats
         public string BackgroundColor = "#B4101018";
         public int PixelWidth = 640;
         public bool OverlayFitToText = true;
-        public bool OverlayHideBack = true;   // invisible when seen from behind
         public int OverlayPadding = -1;   // -1 = automatic (60% of the font size)
         public bool SteamVRAutoLaunch = false;
         public int AutoLaunchSynced = -1; // last "start with SteamVR" value seen in SteamVR: -1 never, 0 off, 1 on
@@ -216,7 +214,6 @@ namespace OscStats
                 c.BatteryWarnPercent = c.BatteryLowWarning;
                 if (!Bool(bt, "lowWarning", true)) c.BatteryLowWarning = 0;   // 0 = off
                 c.BatteryShowHeadset = Bool(bt, "showHeadset", c.BatteryShowHeadset);
-                c.BatteryHideBack = Bool(bt, "hideBack", c.BatteryHideBack);
                 object devs;
                 if (bt.TryGetValue("devices", out devs) && devs is Dictionary<string, object>)
                     foreach (KeyValuePair<string, object> kv in (Dictionary<string, object>)devs)
@@ -408,7 +405,6 @@ namespace OscStats
                 c.BackgroundColor = Str(ov, "backgroundColor", c.BackgroundColor);
                 c.PixelWidth = Math.Max(128, (int)Num(ov, "pixelWidth", c.PixelWidth));
                 c.OverlayFitToText = Bool(ov, "fitToText", c.OverlayFitToText);
-                c.OverlayHideBack = Bool(ov, "hideBack", c.OverlayHideBack);
                 c.OverlayPadding = (int)Num(ov, "padding", c.OverlayPadding);
                 c.SteamVRAutoLaunch = Bool(ov, "autoLaunchWithSteamVR", c.SteamVRAutoLaunch);
                 object syn;

@@ -22,15 +22,15 @@ namespace OscStats
         public List<string> ModuleTitles = new List<string>();
         public List<bool> ModuleEnabled = new List<bool>();
         // Overlay
-        public bool OvFit, OvHideBack; public int OvOpacity = 100; public double OvWidth = 0.17; public string OverlayPreview = "";
+        public bool OvFit; public int OvOpacity = 100; public double OvWidth = 0.17; public string OverlayPreview = "";
         // Devices
         public List<VrDevice> Devices = new List<VrDevice>();
-        public bool BatShow, BatRight, BatHideBack, BatLow; public int BatWarn = 20;
+        public bool BatShow, BatRight, BatLow; public int BatWarn = 20;
         // Tracking
         public bool SmoothOn; public int SmoothHmd, SmoothCtrl, SmoothTrk; public string SmoothStatus = "";
         public string CalStatus = "", CalRef = "", CalTarget = "";
         public bool CalBusy, CalEnabled, CalContinuous, CalHide;
-        public int CalCheck = 5; public double CalMm = 10;
+        public int CalCheck = 5; public double CalMm = 5;
         public bool LossOn; public string LossStatus = ""; public int LossStrength = 100;
         // Discord
         public bool DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcEmotes, DcRpc;
@@ -43,7 +43,7 @@ namespace OscStats
         public int StatusSeconds = 10, StatusCount, SpeechConf = 50;
         // Playspace
         public bool SpDrag, SpGravity, SpHideBoundary, SpCenter; public double SpSens = 1, SpGrav = 9.8, SpHeight, SpBedH = 0.6; public bool SpBed;
-        public string SpStatus = "", SpFloor = "";
+        public string SpStatus = "", SpFloor = "", SpMeasuredHeight = "";
         // VRChat
         public bool VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcReply, VcAccept; public double VcEye = double.NaN; public int VcWhitelistCount;
         public string VcRelaunchStatus = "", VcLastWorld = "", VcAvatarStatus = "", VcAccount = "", VcInviteStatus = "";
@@ -52,18 +52,18 @@ namespace OscStats
         public List<string> VcWhitelist = new List<string>();
         public string VcFriendsStatus = "";
         // Options
-        public bool CheckUpdates; public string Version = "";
+        public bool CheckUpdates; public string Version = "", UpdateStatus = "";
 
         public string Sig()
         {
             System.Text.StringBuilder b = new System.Text.StringBuilder();
             foreach (object o in new object[] { ColAccent, ColBg, ColCard, ColText, ChatboxOn, OverlayVisible, Paused, AutoLaunch, OutputMode, Attach,
                 ChatboxPreview, StatusLine, string.Join(",", ModuleTitles.ToArray()), string.Join(",", ModuleEnabled.ConvertAll(x => x ? "1" : "0").ToArray()),
-                OvFit, OvHideBack, OvOpacity, OvWidth, OverlayPreview, BatShow, BatRight, BatHideBack, BatLow, BatWarn,
+                OvFit, OvOpacity, OvWidth, OverlayPreview, BatShow, BatRight, BatLow, BatWarn,
                 SmoothOn, SmoothHmd, SmoothCtrl, SmoothTrk, SmoothStatus, CalStatus, CalRef, CalTarget, CalBusy, CalEnabled, CalContinuous, CalHide,
                 CalCheck, CalMm, LossOn, LossStatus, LossStrength, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcEmotes, DcRpc, DcPopupStatus, DcVoiceStatus,
-                CheckUpdates, Version, ChatListen, ChatToChatbox, ChatTranslate, StatusOn, ChatTo, ChatSpeechStatus, ChatPartial, StatusNow, ChatProvider, ChatMic,
-                string.Join("¦", ChatLines.ToArray()), string.Join("¦", ChatMics.ToArray()), StatusSeconds, StatusCount, SpeechConf, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpHeight, SpStatus, SpFloor, SpBed, SpBedH,
+                CheckUpdates, Version, UpdateStatus, ChatListen, ChatToChatbox, ChatTranslate, StatusOn, ChatTo, ChatSpeechStatus, ChatPartial, StatusNow, ChatProvider, ChatMic,
+                string.Join("¦", ChatLines.ToArray()), string.Join("¦", ChatMics.ToArray()), StatusSeconds, StatusCount, SpeechConf, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpHeight, SpStatus, SpFloor, SpMeasuredHeight, SpBed, SpBedH,
                 VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcReply, VcAccept, VcEye, VcWhitelistCount, VcRelaunchStatus, VcLastWorld, VcAvatarStatus, VcAccount, VcInviteStatus, VcHeightOn, VcHeightMeters,
                 string.Join("¦", VcFriends.ToArray()), string.Join("¦", VcWhitelist.ToArray()), VcFriendsStatus })
                 b.Append(o).Append('|');
@@ -126,12 +126,12 @@ namespace OscStats
         {
             RectangleF r;
             if (dragSlider == null || !sliderRects.TryGetValue(dragSlider, out r)) return;
-            int steps = dragSlider == "vrcheight" ? 199 : 100;   // 0.05..10.00 m in exact 0.05 m steps
+            int steps = dragSlider == "vrcheight" ? 995 : dragSlider == "spaceheight" ? 400 : 100;
             int v = (int)Math.Round(Math.Max(0, Math.Min(1, (x - r.X) / r.Width)) * steps);
             KeyValuePair<int, DateTime> cur;
             if (sliderOverride.TryGetValue(dragSlider, out cur) && cur.Key == v) return;
             sliderOverride[dragSlider] = new KeyValuePair<int, DateTime>(v, DateTime.Now);
-            lock (Actions) Actions.Enqueue(dragSlider == "vrcheight" ? "dash:vrc:heightset:" + v : dragSlider == "lossstr" ? "dash:loss:strset:" + v : "dash:smooth:" + dragSlider + ":" + v);
+            lock (Actions) Actions.Enqueue(dragSlider == "vrcheight" ? "dash:vrc:heightset:" + v : dragSlider == "spaceheight" ? "dash:space:heightset:" + v : dragSlider == "lossstr" ? "dash:loss:strset:" + v : "dash:smooth:" + dragSlider + ":" + v);
             Dirty = true;
         }
         int SliderValue(string name, int saved)
@@ -368,7 +368,6 @@ namespace OscStats
             }
             y += 72;
             y = SwitchRow(g, body, left, y, "Fit background to text", s.OvFit, "dash:ov:fit");
-            y = SwitchRow(g, body, left, y, "Invisible from the back", s.OvHideBack, "dash:ov:hideback");
             float half = (left.Width - 48 - 12) / 2;
             Stepper(g, small, pill, new RectangleF(left.X + 24, y + 6, half, 52), "OPACITY", s.OvOpacity + " %", "dash:ov:opacity:-10", "dash:ov:opacity:10");
             Stepper(g, small, pill, new RectangleF(left.X + 36 + half, y + 6, half, 52), "SIZE", (s.OvWidth * 100).ToString("0") + " cm", "dash:ov:width:" + s.Attach + ":-1", "dash:ov:width:" + s.Attach + ":1");
@@ -402,14 +401,17 @@ namespace OscStats
                 foreach (VrDevice d in s.Devices)
                 {
                     RectangleF row = new RectangleF(left.X + 24, y, left.Width - 48, rowH - 6);
-                    g.DrawString(d.Name + (d.Show ? "" : "  (hidden)"), nf, Brush(d.Show ? Text : Muted), new RectangleF(row.X, row.Y, 280, row.Height), one);
+                    if (Hover(row)) FillRound(g, row, 8, CardHover, CardHover);
+                    g.DrawString(d.Name, nf, Brush(d.Show ? Text : Muted), new RectangleF(row.X, row.Y, 220, row.Height), one);
                     Color lc = Devices.LevelColor(d);
-                    RectangleF bar = new RectangleF(row.X + 300, row.Y + row.Height / 2 - 7, 170, 14);
+                    RectangleF bar = new RectangleF(row.X + 230, row.Y + row.Height / 2 - 7, 120, 14);
                     FillRound(g, bar, 7, Off, Off);
                     if (d.HasBattery && d.Battery > 0.01f) FillRound(g, new RectangleF(bar.X, bar.Y, Math.Max(14, bar.Width * d.Battery), bar.Height), 7, lc, lc);
                     string pct = d.HasBattery ? d.Percent + "%" + (d.Charging ? " ⚡" : "") : "—";
                     using (StringFormat rt = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center })
-                        g.DrawString(pct, nf, Brush(d.HasBattery ? lc : Muted), new RectangleF(bar.Right + 6, row.Y, row.Right - bar.Right - 6, row.Height), rt);
+                        g.DrawString(pct, nf, Brush(d.HasBattery ? lc : Muted), new RectangleF(bar.Right + 6, row.Y, row.Right - bar.Right - 82, row.Height), rt);
+                    DrawSwitch(g, new RectangleF(row.Right - 66, row.Y + (row.Height - 32) / 2, 58, 32), d.Show);
+                    AddHit(row, "dash:device:toggle:" + Uri.EscapeDataString(d.Key));
                     y += rowH;
                 }
 
@@ -423,12 +425,11 @@ namespace OscStats
             Chip(g, pill, new RectangleF(right.Right - 24 - half * 2 - 8, ry + 8, half, 44), "LEFT", !s.BatRight, "dash:bat:hand:left");
             Chip(g, pill, new RectangleF(right.Right - 24 - half, ry + 8, half, 44), "RIGHT", s.BatRight, "dash:bat:hand:right");
             ry += 72;
-            ry = SwitchRow(g, body, right, ry, "Invisible from the back", s.BatHideBack, "dash:bat:hideback");
             ry = SwitchRow(g, body, right, ry, "Low battery popup", s.BatLow, "dash:bat:low");
             Stepper(g, small, pill, new RectangleF(right.X + 24, ry + 6, right.Width - 48, 52), "WARN AT", s.BatWarn + " %", "dash:bat:warn:-1", "dash:bat:warn:1");
             ry += 72;
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                g.DrawString("Rename devices or hide them from the overlay: desktop window → Devices.", small, Brush(Muted),
+                g.DrawString("Click any device on the left to show or hide it. Rename devices in the desktop window.", small, Brush(Muted),
                     new RectangleF(right.X + 24, ry, right.Width - 48, right.Bottom - ry - 12), wrap);
         }
 
@@ -464,7 +465,11 @@ namespace OscStats
             Button(g, pill, new RectangleF(left.X + 24, y + 4, 300, 52), "RESET  10 / 10 / 30", false, "dash:smooth:reset");
             y += 62;
             int lv = SliderValue("lossstr", s.LossStrength);
-            y = SwitchRow(g, body, left, y, "Estimate lost trackers  " + lv + "%", s.LossOn, "dash:loss", 52);
+            float lossRowY = y;
+            y = SwitchRow(g, body, left, y, "Tracking Estimation  " + lv + "%", s.LossOn, "dash:loss", 52);
+            RectangleF lossInfo = new RectangleF(left.X + 400, lossRowY + 10, 32, 32);
+            using (Pen ip = new Pen(Muted, 2)) g.DrawEllipse(ip, lossInfo);
+            Center(g, "?", pill, Muted, lossInfo);
             // estimation strength: drag slider, like the smoothing ones
             {
                 RectangleF hit = new RectangleF(left.X + 24, y - 6, left.Width - 48, 44);
@@ -480,7 +485,8 @@ namespace OscStats
             }
             y += 46;
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                g.DrawString(s.LossStatus, small, Brush(s.LossStatus.StartsWith("Estimating") ? Warn : Muted), new RectangleF(left.X + 24, y, left.Width - 48, left.Bottom - y - 8), wrap);
+                g.DrawString(Hover(lossInfo) ? "If trackers lose tracking, OSC Stats estimates where they move until tracking returns." : s.LossStatus, small,
+                    Brush(s.LossStatus.StartsWith("Estimating") ? Warn : Muted), new RectangleF(left.X + 24, y, left.Width - 48, left.Bottom - y - 8), wrap);
 
             RectangleF right = RightCard;
             FillRound(g, right, 18, Card, Border);
@@ -511,6 +517,7 @@ namespace OscStats
         // ---- PLAYSPACE: space drag (left), gravity + space fix (right)
         void RenderPlayspace(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
         {
+            sliderRects.Clear();
             RectangleF left = LeftCard;
             FillRound(g, left, 18, Card, Border);
             float y = left.Y + 18;
@@ -524,10 +531,10 @@ namespace OscStats
             Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 52), "STEAMVR KEYBINDS", false, "bindings");
             y += 70;
             // bed: lowered by the bed's height so lying on it puts you on the game's floor
-            g.DrawString("BED", section, Brush(Muted), left.X + 24, y); y += 40;
-            y = SwitchRow(g, body, left, y, "Lying in bed", s.SpBed, "dash:space:bed", 56);
+            g.DrawString("BED HEIGHT", section, Brush(Muted), left.X + 24, y); y += 40;
+            y = SwitchRow(g, body, left, y, "Use bed height", s.SpBed, "dash:space:bed", 56);
             float bh = (left.Width - 48 - 12) / 2;
-            Stepper(g, small, pill, new RectangleF(left.X + 24, y + 4, bh + 40, 52), "HEIGHT", s.SpBedH.ToString("0.00") + " m", "dash:space:bedh:-0.05", "dash:space:bedh:0.05");
+            Stepper(g, small, pill, new RectangleF(left.X + 24, y + 4, bh + 40, 52), "FLOOR AT", s.SpBedH.ToString("0.00") + " m", "dash:space:bedh:-0.01", "dash:space:bedh:0.01");
             Button(g, pill, new RectangleF(left.X + 24 + bh + 52, y + 4, bh - 40, 52), "MEASURE", false, "space:bedmeasure");
 
             RectangleF right = RightCard;
@@ -548,7 +555,18 @@ namespace OscStats
             ry += 30;
             ry = SwitchRow(g, body, right, ry, "Hide the boundary", s.SpHideBoundary, "dash:space:hideboundary", 56);
             ry = SwitchRow(g, body, right, ry, "Mark the center", s.SpCenter, "dash:space:center", 56);
-            Stepper(g, small, pill, new RectangleF(right.X + 24, ry + 4, right.Width - 48, 52), "HEIGHT", (s.SpHeight >= 0 ? "+" : "") + s.SpHeight.ToString("0.00") + " m", "dash:space:height:-0.05", "dash:space:height:0.05");
+            int sh = SliderValue("spaceheight", (int)Math.Round((s.SpHeight + 2) * 100));
+            double shownHeight = Math.Round(-2 + Math.Max(0, Math.Min(400, sh)) * 0.01, 2);
+            g.DrawString("HEIGHT  ·  calibrated " + (s.SpMeasuredHeight.Length > 0 ? s.SpMeasuredHeight : "--"), small, Brush(Muted), right.X + 24, ry + 2);
+            string sv = (shownHeight >= 0 ? "+" : "") + shownHeight.ToString("0.00") + " m";
+            SizeF svs = g.MeasureString(sv, body); g.DrawString(sv, body, Brush(Accent), right.Right - 24 - svs.Width, ry - 2);
+            RectangleF shHit = new RectangleF(right.X + 24, ry + 30, right.Width - 48, 42);
+            RectangleF strack = new RectangleF(shHit.X + 14, shHit.Y + shHit.Height / 2 - 6, shHit.Width - 28, 12);
+            FillRound(g, strack, 6, Off, Off);
+            float sfx = strack.X + strack.Width * sh / 400f;
+            if (sh > 0) FillRound(g, new RectangleF(strack.X, strack.Y, Math.Max(12, sfx - strack.X), strack.Height), 6, Accent, Accent);
+            using (SolidBrush sb = new SolidBrush(Text)) g.FillEllipse(sb, sfx - 15, strack.Y + strack.Height / 2 - 15, 30, 30);
+            sliderRects["spaceheight"] = strack; AddHit(shHit, "slider:spaceheight");
         }
 
         // ---- CHAT: speech to text + translator (left), status messages (right)
@@ -701,14 +719,14 @@ namespace OscStats
                 g.DrawString("eye height · " + s.VcAvatarStatus, small, Brush(Muted), new RectangleF(left.X + 24, y + 58, left.Width - 48, 26), one);
             y += 92;
             // VRChat's native OSC endpoint uses target eye height in metres.
-            int hv = SliderValue("vrcheight", (int)Math.Round((s.VcHeightMeters - 0.05) / 0.05));
-            double shownMetres = Math.Round(0.05 + Math.Max(0, Math.Min(199, hv)) * 0.05, 2);
+            int hv = SliderValue("vrcheight", (int)Math.Round((s.VcHeightMeters - 0.05) / 0.01));
+            double shownMetres = Math.Round(0.05 + Math.Max(0, Math.Min(995, hv)) * 0.01, 2);
             y = SwitchRow(g, body, left, y, "Set avatar height  " + shownMetres.ToString("0.00") + " m", s.VcHeightOn, "dash:vrc:heighton", 52);
             // drag slider, like the Tracking page's
             RectangleF hit = new RectangleF(left.X + 24, y - 4, left.Width - 48, 48);
             RectangleF track = new RectangleF(hit.X + 14, hit.Y + hit.Height / 2 - 6, hit.Width - 28, 12);
             FillRound(g, track, 6, Off, Off);
-            float fx = track.X + track.Width * hv / 199f;
+            float fx = track.X + track.Width * hv / 995f;
             Color hc = s.VcHeightOn ? Accent : Muted;
             if (hv > 0) FillRound(g, new RectangleF(track.X, track.Y, Math.Max(12, fx - track.X), track.Height), 6, hc, hc);
             float kk = Hover(hit) || dragSlider == "vrcheight" ? 34 : 30;
@@ -798,8 +816,14 @@ namespace OscStats
             g.DrawString("APP", section, Brush(Muted), left.X + 24, y); y += 44;
             y = SwitchRow(g, body, left, y, "Start with SteamVR", s.AutoLaunch, "autolaunch");
             y = SwitchRow(g, body, left, y, "Check for updates at startup", s.CheckUpdates, "dash:opt:updates");
-            Button(g, pill, new RectangleF(left.X + 24, y + 6, left.Width - 48, 58), "STEAMVR KEYBINDS", false, "bindings");
-            y += 80;
+            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+                g.DrawString("Looks for a newer OSC Stats version on GitHub. You choose before anything is installed.", small, Brush(Muted), new RectangleF(left.X + 24, y, left.Width - 48, 48), wrap);
+            y += 52;
+            Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 54), "CHECK FOR UPDATES NOW", false, "dash:opt:checknow");
+            y += 64;
+            g.DrawString(s.UpdateStatus, small, Brush(Muted), new RectangleF(left.X + 24, y, left.Width - 48, 30)); y += 36;
+            Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 54), "STEAMVR KEYBINDS", false, "bindings");
+            y += 70;
             g.DrawString("OSC Stats " + s.Version, body, Brush(Text), left.X + 24, y + 4);
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 g.DrawString("Everything else (OSC, FPS, sensors, the log) is on the desktop window's Options tab.", small, Brush(Muted),

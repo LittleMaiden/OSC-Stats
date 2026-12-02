@@ -32,6 +32,7 @@ namespace OscStats
         // ---- SteamVR devices' battery: the Devices tab list, the battery overlay and low-battery popups
         public volatile List<VrDevice> DeviceList = new List<VrDevice>();
         public volatile bool BatteryOverlayShown;
+        public volatile string UpdateStatus = "Checks GitHub for a newer OSC Stats version";
         volatile bool batteryToggleRequest;
         public void ToggleBatteryOverlay() { batteryToggleRequest = true; }
         DateTime nextBattery = DateTime.MinValue;
@@ -53,9 +54,9 @@ namespace OscStats
                 d.Show = c.BatteryDeviceShow.TryGetValue(d.Key, out on) ? on : (c.BatteryShowHeadset || d.Kind != "headset");
             }
             DeviceList = all;
-            List<VrDevice> shown = all.FindAll(delegate (VrDevice d) { return d.Show; });
+            List<VrDevice> shown = all.FindAll(delegate (VrDevice d) { return d.Show && d.HasBattery; });
             try { vr.UpdateBattery(shown); } catch (Exception e) { Log("Battery overlay: " + e.Message); }
-            BatteryOverlayShown = vr.BatteryVisible;
+            BatteryOverlayShown = vr.BatteryVisible && shown.Count > 0;
             // low battery: one popup per device until it's charged again
             if (c.BatteryLowWarning <= 0) return;
             foreach (VrDevice d in all)
@@ -684,14 +685,14 @@ namespace OscStats
             // colors
             s.ColAccent = cfg.ColAccent; s.ColBg = cfg.ColBg; s.ColCard = cfg.ColCard; s.ColText = cfg.ColText;
             // Overlay
-            s.OvFit = cfg.OverlayFitToText; s.OvHideBack = cfg.OverlayHideBack;
+            s.OvFit = cfg.OverlayFitToText;
             s.OvOpacity = (int)Math.Round(cfg.OverlayOpacity * 100);
             Config.Placement pl;
             s.OvWidth = cfg.Placements.TryGetValue(vr.Attach, out pl) ? pl.Width : 0.17;
             s.OverlayPreview = OverlayPreview ?? "";
             // Devices
             s.Devices = DeviceList;
-            s.BatShow = cfg.BatteryOverlay; s.BatRight = cfg.BatteryAttach == "rightHand"; s.BatHideBack = cfg.BatteryHideBack;
+            s.BatShow = cfg.BatteryOverlay; s.BatRight = cfg.BatteryAttach == "rightHand";
             s.BatLow = cfg.BatteryLowWarning > 0; s.BatWarn = cfg.BatteryWarnPercent;
             // Discord
             s.DcMuted = Discord.Muted; s.DcDeafened = Discord.Deafened; s.DcPttActive = Discord.PttActive; s.DcTalking = Discord.Talking;
@@ -713,7 +714,7 @@ namespace OscStats
             s.StatusCount = cfg.StatusMessages.FindAll(m => m.Trim().Length > 0).Count;
             // Playspace
             s.SpDrag = cfg.DragEnabled; s.SpGravity = cfg.GravityOn; s.SpHideBoundary = cfg.HideBoundary; s.SpCenter = cfg.MarkCenter;
-            s.SpSens = cfg.DragSensitivity; s.SpGrav = cfg.Gravity; s.SpHeight = cfg.SpaceHeight; s.SpBed = cfg.BedOn; s.SpBedH = cfg.BedHeight;s.SpStatus = Space.Status ?? ""; s.SpFloor = Space.FixFloorStatus ?? "";
+            s.SpSens = cfg.DragSensitivity; s.SpGrav = cfg.Gravity; s.SpHeight = cfg.SpaceHeight; s.SpBed = cfg.BedOn; s.SpBedH = cfg.BedHeight;s.SpStatus = Space.Status ?? ""; s.SpFloor = Space.FixFloorStatus ?? ""; s.SpMeasuredHeight = Space.MeasuredHeight ?? "";
             // VRChat
             s.VcRelaunch = cfg.VrcRelaunch; s.VcRelaunchStatus = Vrc.RelaunchStatus ?? ""; s.VcLastWorld = Vrc.LastWorld ?? "";
             s.VcHeightOn = cfg.VrcHeightOn; s.VcHeightMeters = cfg.VrcHeightMeters;
@@ -757,7 +758,7 @@ namespace OscStats
             }
             s.VcFriendsStatus = s.VcLoggedIn ? dashFriendsStatus : "Log in on the desktop VRChat tab to load friends";
             // Options
-            s.CheckUpdates = cfg.CheckUpdates; s.Version = Updater.CurrentText;
+            s.CheckUpdates = cfg.CheckUpdates; s.Version = Updater.CurrentText; s.UpdateStatus = UpdateStatus ?? "";
             s.LossOn = cfg.LossPrediction; s.LossStrength = cfg.LossStrength; s.LossStatus = Calibration.DriverFound ? (Calibration.LossStatus ?? "") : "Needs Space Calibrator's driver";
             foreach (CalDevice d in Calibration.Devices)
             {

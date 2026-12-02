@@ -565,7 +565,7 @@ namespace OscStats
             {
                 Dictionary<string, object> m = new Dictionary<string, object>();
                 string id = "custom-" + DateTime.Now.Ticks.ToString(CultureInfo.InvariantCulture);
-                m["id"] = id; m["title"] = "Custom line"; m["enabled"] = true; m["chatbox"] = true; m["overlay"] = true;
+                m["id"] = id; m["title"] = "Custom line"; m["enabled"] = true; m["chatbox"] = false; m["overlay"] = true;
                 m["format"] = "Hello from OSC Stats!"; m["overlayFormat"] = "";
                 store.Modules.Add(m);
                 expanded.Add(id);
@@ -650,7 +650,7 @@ namespace OscStats
             sw.Location = new Point(c.Width - Theme.S(18) - sw.Width, Theme.S(16));
             Pill pOv = new Pill("OVERLAY"); pOv.Checked = B(m, "overlay", true);
             pOv.Location = new Point(sw.Left - Theme.S(12) - pOv.Width, Theme.S(16));
-            Pill pCb = new Pill("CHATBOX"); pCb.Checked = B(m, "chatbox", true);
+            Pill pCb = new Pill("CHATBOX"); pCb.Checked = B(m, "chatbox", false);
             pCb.Location = new Point(pOv.Left - Theme.S(6) - pCb.Width, Theme.S(16));
             FlatButton cust = new FlatButton(expanded.Contains(id) ? "CUSTOMIZE  ▾" : "CUSTOMIZE  ▸", false);
             cust.Font = Theme.SmallBold; cust.Height = Theme.S(24);
@@ -922,7 +922,6 @@ namespace OscStats
             op.ValueChanged += delegate { store.Set("overlay.opacity", (double)op.Value / 100.0); ScheduleSave(); };
             l.Row("Overlay opacity", "% for the whole panel", op);
             BoolSetting(l, "Fit background to text", "Shrinks the background to the longest line", "overlay.fitToText", true);
-            BoolSetting(l, "Invisible from the back", "Hides the overlay while you look at its back (hand positions)", "overlay.hideBack", true);
             NumSetting(l, "Padding", "Space around the text, in pixels", "overlay.padding", 18, 0, 80, 2, 0);
             NumSetting(l, "Max texture width", "pixels; the background never gets wider than this", "overlay.pixelWidth", 640, 256, 2048, 32, 0);
             page.Controls.Add(l.Finish());
@@ -1401,6 +1400,7 @@ namespace OscStats
 
         void SetUpdateStatus(string s)
         {
+            engine.UpdateStatus = s;
             if (updateStatus == null) return;
             updateStatus.Text = s; updateStatus.Size = updateStatus.PreferredSize;
             if (updateStatus.Parent != null) updateStatus.Left = updateStatus.Parent.Width - Theme.S(18) - updateStatus.Width;
@@ -1528,7 +1528,6 @@ namespace OscStats
             BoolSetting(o, "Show battery overlay", "Also a SteamVR keybind: “Show / hide battery overlay”", "battery.overlay", true);
             batteryState = Ui.Label("", Theme.Small, Theme.Muted);
             o.Row("Right now", null, batteryState);
-            BoolSetting(o, "Invisible from the back", "Fully see-through while you look at its back", "battery.hideBack", true);
             NumSetting(o, "Update every", "seconds", "battery.updateSeconds", 5, 1, 60, 1, 0);
             BoolSetting(o, "Low battery popup", "A popup in your headset, once per device until it's charged", "battery.lowWarning", true);
             ValueSlider low = new ValueSlider(5, 25, 1, 0, Math.Max(5, Math.Min(25, store.GetNum("battery.lowWarningPercent", 20))));
@@ -1649,7 +1648,7 @@ namespace OscStats
 
             SettingsSection g = new SettingsSection("Gravity",
                 "After you drag yourself up, gravity pulls you back down to the floor (you never fall below it).");
-            BoolSetting(g, "Gravity", null, "playspace.gravity", true);
+            BoolSetting(g, "Gravity", "Off by default; when enabled, pulls an elevated playspace back toward its floor", "playspace.gravity", false);
             gravSlider = new ValueSlider(0.5, 30, 0.1, 1, store.GetNum("playspace.gravityStrength", 9.8));
             gravSlider.ValueChanged += delegate { store.Set("playspace.gravityStrength", Math.Round(gravSlider.Value, 1)); ScheduleSave(); };
             g.Row("Gravity strength", "m/s² (Earth = 9.8; lower = floatier)", gravSlider);
@@ -1662,9 +1661,9 @@ namespace OscStats
             h.Row("Height adjustment", "meters up (+) or down (−); 0 = your real height; double-click for 0", spaceHeight);
             page.Controls.Add(h.Finish());
 
-            SettingsSection bed = new SettingsSection("Bed",
-                "For lying in bed in VR: lowers you by the bed's height, so lying on your bed puts you on the game's floor instead of floating above it. Turn it off when you get up.");
-            BoolSetting(bed, "Lying in bed", "Also on the VR panel's PLAYSPACE tab", "playspace.bed", false);
+            SettingsSection bed = new SettingsSection("Bed Height",
+                "Sets your game floor to the height of your bed by lowering the playspace by the mattress height. Turn it off when you get up.");
+            BoolSetting(bed, "Use bed height", "Sets your floor height to your bed height; also on the VR PLAYSPACE tab", "playspace.bed", false);
             bedHeight = new ValueSlider(0, 1.5, 0.01, 2, store.GetNum("playspace.bedHeight", 0.6));
             bedHeight.ValueChanged += delegate { store.Set("playspace.bedHeight", Math.Round(bedHeight.Value, 2)); ScheduleSave(); };
             bed.Row("Bed height", "meters from the floor to the top of your mattress", bedHeight);
@@ -1729,7 +1728,7 @@ namespace OscStats
             av.Wide(vrcAvatarLabel);
             av.Text("Change your avatar's target eye height through VRChat's native OSC scaling endpoint. A world can still disable or enforce avatar scaling.");
             BoolSetting(av, "Set avatar height", "Also on the VR panel's VRCHAT tab", "vrchat.heightParamOn", false);
-            vrcHeightSlider = new ValueSlider(0.05, 10, 0.05, 2, store.GetNum("vrchat.heightValueMeters", 1.6));
+            vrcHeightSlider = new ValueSlider(0.05, 10, 0.01, 2, store.GetNum("vrchat.heightValueMeters", 1.6));
             vrcHeightSlider.ValueChanged += delegate { store.Set("vrchat.heightValueMeters", Math.Round(vrcHeightSlider.Value, 2)); ScheduleSave(); };
             av.Row("Target eye height", "metres (0.05 m minimum, 10.00 m maximum)", vrcHeightSlider);
             vrcHeightStatus = Ui.Label("", Theme.Small, Theme.Muted);
@@ -2177,9 +2176,9 @@ namespace OscStats
             s.Row("Reset", "Headset 10, controllers 10, trackers 30", reset);
             page.Controls.Add(s.Finish());
 
-            SettingsSection lo = new SettingsSection("Tracking loss",
+            SettingsSection lo = new SettingsSection("Tracking Estimation",
                 "When a tracker loses tracking (blocked from the base stations), OSC Stats estimates where it is: it keeps it in the same spot relative to you (it turns with your body) and uses the tracker's own rotation if that still works, instead of letting it freeze or fly off. Needs Space Calibrator's SteamVR driver.");
-            lossSwitch = BoolSetting(lo, "Estimate lost trackers", "Games see the estimate until tracking comes back", "tracking.estimateLostTrackers", false);
+            lossSwitch = BoolSetting(lo, "Tracking Estimation", "If trackers lose tracking, OSC Stats estimates where they move until tracking returns", "tracking.estimateLostTrackers", false);
             lossStrength = new ValueSlider(0, 100, 1, 0, store.GetNum("tracking.lossStrength", 100));
             lossStrength.ValueChanged += delegate { store.Set("tracking.lossStrength", (int)Math.Round(lossStrength.Value)); ScheduleSave(); };
             lo.Row("Estimation strength", "% of your movement a lost tracker follows: 100 = fully with you, 50 = half way, 0 = stays where it lost tracking", lossStrength);
@@ -2214,7 +2213,7 @@ namespace OscStats
             calCheck = new ValueSlider(1, 60, 1, 0, store.GetNum("tracking.calibration.checkEverySeconds", 5));
             calCheck.ValueChanged += delegate { store.Set("tracking.calibration.checkEverySeconds", (int)calCheck.Value); ScheduleSave(); };
             c.Row("Check every", "Continuous: seconds between alignment checks", calCheck);
-            calMm = new ValueSlider(1, 50, 1, 0, store.GetNum("tracking.calibration.recalibrateAboveMm", 10));
+            calMm = new ValueSlider(1, 50, 1, 0, store.GetNum("tracking.calibration.recalibrateAboveMm", 5));
             calMm.ValueChanged += delegate { store.Set("tracking.calibration.recalibrateAboveMm", (int)calMm.Value); ScheduleSave(); };
             c.Row("Recalibrate when off by", "Continuous: millimetres of drift before it re-aligns", calMm);
             calDeg = new ValueSlider(0.1, 5, 0.1, 1, store.GetNum("tracking.calibration.recalibrateAboveDegrees", 1.0));
@@ -2252,15 +2251,15 @@ namespace OscStats
             int[] defs = { 10, 10, 30 };
             // on/off settings from the other VR tabs
             string[][] flips = {
-                new[] { "ov:fit", "overlay.fitToText", "1" }, new[] { "ov:hideback", "overlay.hideBack", "1" },
-                new[] { "bat:show", "battery.overlay", "1" }, new[] { "bat:hideback", "battery.hideBack", "1" }, new[] { "bat:low", "battery.lowWarning", "1" },
+                new[] { "ov:fit", "overlay.fitToText", "1" },
+                new[] { "bat:show", "battery.overlay", "1" }, new[] { "bat:low", "battery.lowWarning", "1" },
                 new[] { "dc:ptt", "discord.pushToTalk", "0" }, new[] { "dc:autoptt", "discord.autoPushToTalk", "1" },
                 new[] { "dc:pttfollowsvr", "discord.pushToTalkFollowsSteamVr", "0" },
                 new[] { "dc:popups", "discord.popups", "1" }, new[] { "dc:emotes", "discord.customEmotes7tv", "1" },
                 new[] { "opt:updates", "ui.checkUpdates", "1" },
                 new[] { "chat:listen", "chat.listen", "0" }, new[] { "chat:tochat", "chat.toChatbox", "1" },
                 new[] { "chat:translate", "chat.translate", "0" }, new[] { "chat:status", "chat.status.enabled", "1" },
-                new[] { "space:drag", "playspace.drag", "1" }, new[] { "space:gravity", "playspace.gravity", "1" },
+                new[] { "space:drag", "playspace.drag", "1" }, new[] { "space:gravity", "playspace.gravity", "0" },
                 new[] { "space:hideboundary", "playspace.hideBoundary", "0" }, new[] { "space:center", "playspace.markCenter", "0" },
                 new[] { "space:bed", "playspace.bed", "0" },
                 new[] { "vrc:relaunch", "vrchat.relaunch", "1" }, new[] { "vrc:avatar", "vrchat.avatarHeight", "1" },
@@ -2274,6 +2273,14 @@ namespace OscStats
                     return;
                 }
             if (a == "dc:rpc") { TogglePresence(); return; }
+            if (a == "opt:checknow") { CheckForUpdates(false); return; }
+            if (a.StartsWith("device:toggle:"))
+            {
+                string key; try { key = Uri.UnescapeDataString(a.Substring(14)); } catch { return; }
+                VrDevice d = engine.DeviceList.Find(x => x.Key == key);
+                if (d == null) return;
+                store.Set("battery.devices." + key + ".show", !d.Show); ScheduleSave(); return;
+            }
             if (a.StartsWith("vrc:friend:"))
             {
                 string entry;
@@ -2295,11 +2302,18 @@ namespace OscStats
                 store.Set("playspace.height", v); if (spaceHeight != null) spaceHeight.SetSilently(v);
                 ScheduleSave(); return;
             }
-            if (a.StartsWith("vrc:heightset:"))   // the VR panel's slider: 0..199 => 0.05..10.00 m in 0.05 m steps
+            if (a.StartsWith("vrc:heightset:"))   // the VR panel's slider: 0..995 => 0.05..10.00 m in 0.01 m steps
             {
                 int step; if (!int.TryParse(a.Substring(14), out step)) return;
-                double v = Math.Round(0.05 + Math.Max(0, Math.Min(199, step)) * 0.05, 2);
+                double v = Math.Round(0.05 + Math.Max(0, Math.Min(995, step)) * 0.01, 2);
                 store.Set("vrchat.heightValueMeters", v); if (vrcHeightSlider != null) vrcHeightSlider.SetSilently(v);
+                ScheduleSave(); return;
+            }
+            if (a.StartsWith("space:heightset:"))
+            {
+                int step; if (!int.TryParse(a.Substring(16), out step)) return;
+                double v = Math.Round(-2 + Math.Max(0, Math.Min(400, step)) * 0.01, 2);
+                store.Set("playspace.height", v); if (spaceHeight != null) spaceHeight.SetSilently(v);
                 ScheduleSave(); return;
             }
             if (a.StartsWith("vrc:height:"))
@@ -2436,7 +2450,7 @@ namespace OscStats
                 bool check = a.StartsWith("cal:check:");
                 int step; if (!int.TryParse(a.Substring(check ? 10 : 7), out step)) return;
                 string path = check ? "tracking.calibration.checkEverySeconds" : "tracking.calibration.recalibrateAboveMm";
-                int v = (int)store.GetNum(path, check ? 5 : 10) + step;
+                int v = (int)store.GetNum(path, 5) + step;
                 v = check ? Math.Max(1, Math.Min(60, v)) : Math.Max(1, Math.Min(50, v));
                 store.Set(path, v);
                 ValueSlider vs = check ? calCheck : calMm; if (vs != null) vs.SetSilently(v);

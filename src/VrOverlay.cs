@@ -250,7 +250,7 @@ namespace OscStats
         public void UpdateBattery(System.Collections.Generic.List<VrDevice> devices)
         {
             if (!Connected || batteryHandle == 0 || cfg == null) return;
-            if (!BatteryVisible)
+            if (!BatteryVisible || devices.Count == 0)
             {
                 if (lastBattery != "hidden") { OpenVR.Overlay.HideOverlay(batteryHandle); lastBattery = "hidden"; }
                 return;
@@ -339,7 +339,7 @@ namespace OscStats
             if (handle != 0)
             {
                 bool wantHide = false;
-                if (Visible && cfg.OverlayHideBack && attachedDevice != OpenVR.k_unTrackedDeviceIndex_Hmd)
+                if (Visible && attachedDevice != OpenVR.k_unTrackedDeviceIndex_Hmd)
                 {
                     OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseStanding, 0, poses); posesRead = true;
                     Config.Placement p;
@@ -356,7 +356,7 @@ namespace OscStats
             if (batteryHandle != 0)
             {
                 bool wantHide = false;
-                if (BatteryVisible && cfg.BatteryHideBack)
+                if (BatteryVisible)
                 {
                     uint dev = OpenVR.System.GetTrackedDeviceIndexForControllerRole(cfg.BatteryAttach == "rightHand" ? ETrackedControllerRole.RightHand : ETrackedControllerRole.LeftHand);
                     if (dev != OpenVR.k_unTrackedDeviceIndexInvalid)

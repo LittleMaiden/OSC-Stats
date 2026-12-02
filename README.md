@@ -11,7 +11,7 @@ A VRChat companion for Windows. It shows your **fps**, hardware stats and what y
   - **Now playing:** Spotify, YouTube, SoundCloud, TIDAL and other music apps, plus the title of the video playing in VRChat's video player
   - **Virtual Desktop latency** (optional), the clock, and your own custom lines
   - **Your own messages come first:** stats pause while you type in the chatbox
-- **SteamVR overlay:** on your head or either hand, with sliders for position, rotation and size. It can fit to its text and turn invisible from behind, and the hand positions can be kept mirrored.
+- **SteamVR overlay:** on your head or either hand, with sliders for position, rotation and size. It can fit to its text, is automatically invisible from behind, and the hand positions can be kept mirrored.
 - **In VR:**
   - an OSC Stats panel in the SteamVR dashboard
   - SteamVR keybinds for every action
@@ -21,12 +21,12 @@ A VRChat companion for Windows. It shows your **fps**, hardware stats and what y
   - Discord **message and call popups in VR** through Vesktop's XSOverlay add-on, without needing XSOverlay. Popups show profile pictures, emoji and custom emotes, and their position is adjustable.
   - When media changes, an OVR Toolkit-style **now-playing popup** briefly shows its album art, title, artist and player in the same adjustable popup position.
   - **Rich Presence** with your world, instance and fps
-- **Devices and battery:** the battery of your headset and every controller and tracker (no limit), on a **wrist-watch overlay** (left or right hand) with **low-battery popups** at a % you choose (5–25%). Rename or hide each device.
+- **Devices and battery:** the battery of your headset and every controller and tracker (no limit), on a **wrist-watch overlay** (left or right hand) with **low-battery popups** at a % you choose (5–25%). Rename or hide each device from desktop or VR; the overlay stays hidden when no enabled device has battery data.
 - **Tracking:**
   - **Smooth tracking** for the headset, controllers and trackers (three live sliders, using the OpenVR-SmoothTracking driver)
   - **Space calibration** built in, for mixing tracking systems (like Lighthouse trackers with a Quest). It can run **continuously**, check every few seconds, and **recalibrate on its own** when it drifts too far.
   - **Hides the calibration tracker** from VRChat and other games, so it can't be picked in full-body calibration
-  - **Estimates lost trackers** while they're out of view, instead of letting them freeze or fly off, with a **strength** slider
+  - **Tracking Estimation** estimates where trackers move while tracking is lost, instead of letting them freeze or fly off, with a **strength** slider
 - **Playspace** (like OVR Advanced Settings, made from scratch):
   - **space drag** with a sensitivity slider (up to 12×), and **reset**
   - **gravity** with a strength slider, a **height adjustment** in meters (up or down), and a **bed height** for lying in bed
@@ -39,7 +39,7 @@ A VRChat companion for Windows. It shows your **fps**, hardware stats and what y
   - **rotating chatbox status messages**
 - **VRChat:**
   - **crash relaunch** straight back into the instance you were in (VR or desktop, like before)
-  - **avatar height** (eye height) from VRChat's OSC, as a stat card too, and a native scaling slider from 0.05–10.00 metres
+  - **avatar height** (eye height) from VRChat's OSC, as a stat card too, and a native scaling slider from 0.05–10.00 metres in 0.01 m steps
   - **auto invite**: pick friends from a searchable desktop list or the scrollable VR dropdown with check marks; they're invited as soon as they request one. Optional reply message for everyone else, and accepting invites from the list (VRChat login with 2FA)
 - **Your colors:** pick the accent, background, panel and text colors for the window and the VR panel.
 - **Every tab in VR:** the SteamVR dashboard panel has the same 9 tabs as the window.
@@ -101,14 +101,14 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
 
 - **Dashboard panel:** open the SteamVR dashboard and click the **OSC Stats** icon in the apps bar at the bottom. It has a tab for each tab of the window, used with your controller laser, in your colors:
   - **STATS:** send to the chatbox, Chatbox / Overlay / Both, pause stats, the chatbox preview, and each stat on or off
-  - **OVERLAY:** show the stats overlay, Head / L hand / R hand, fit to text, invisible from the back, opacity and size − / +, and what the overlay shows
-  - **DEVICES:** every device's battery, plus the battery overlay switch, the wrist (left / right), invisible from the back, the low battery popup and its % − / +
+  - **OVERLAY:** show the stats overlay, Head / L hand / R hand, fit to text, opacity and size − / +, and what the overlay shows. It is always invisible from behind.
+  - **DEVICES:** every device's battery with a per-device switch, plus the battery overlay switch, wrist (left / right), low-battery popup and its % − / +
   - **CHAT:** speech to text (listen, the **MIC** dropdown, send to chatbox, translate, target language), what you're saying and the last lines, the chatbox status messages, and the speech accuracy filter
-  - **TRACKING:** the smoothing sliders (drag them), Estimate lost trackers with its strength slider, and the space calibration controls: **CHANGE** devices, **CALIBRATE (15 S)**, the switches, **CHECK** / **LIMIT**, and **CLEAR CALIBRATION** (click twice)
-  - **PLAYSPACE:** space drag and its sensitivity, gravity and its strength, height, **RESET SPACE**, **FIX FLOOR**, **CALIBRATE HEIGHT**, lying in bed with the bed height and **MEASURE**, hide the boundary and mark the center
+  - **TRACKING:** the smoothing sliders with **Reset 10 / 10 / 30**, **Tracking Estimation** and its explanation/strength slider, and the space calibration controls: **CHANGE** devices, **CALIBRATE (15 S)**, switches, **CHECK** / **LIMIT**, and **CLEAR CALIBRATION** (click twice)
+  - **PLAYSPACE:** space drag and sensitivity, gravity and strength, **RESET SPACE**, **FIX FLOOR**, **CALIBRATE HEIGHT**, calibrated height plus a 0.01 m adjustment slider, **Bed Height** and **MEASURE**, hide the boundary and mark the center
   - **VRCHAT:** crash relaunch and **REJOIN LAST INSTANCE**, avatar height with the **height slider**, and auto invite / reply / accept invites
   - **DISCORD:** **MUTE** / **DEAFEN**, push-to-talk, auto push-to-talk in VR, Discord popups, custom emotes, Rich Presence, and a test popup
-  - **OPTIONS:** start with SteamVR, check for updates, SteamVR keybinds, the version, and accent colors (8 presets plus reset)
+  - **OPTIONS:** start with SteamVR, automatic update checking with an explanation and **Check for updates now**, SteamVR keybinds, version, and accent colors (8 presets plus reset)
 
   Changes made in VR are saved and show in the desktop window too.
 - **Start with SteamVR:** this switch (on the Overlay tab, or in the panel) is the same setting as SteamVR Settings → Startup / Shutdown → **Choose startup overlay apps** → OSC Stats. Changing it in either place updates the other.
@@ -119,6 +119,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
 - **Stats**: one card per stat (FPS, CPU, GPU, RAM, VRAM, VRChat, SteamVR, music, instance, video, avatar height, status message, Clock, plus your own custom lines).
   - The switch turns a stat on or off.
   - The **CHATBOX** / **OVERLAY** pills choose where it appears.
+  - Per-module **CHATBOX** pills default off on a fresh install, so the user chooses exactly what VRChat receives.
   - **▲ ▼** change the order.
   - **CUSTOMIZE** lets you set a custom name, the chatbox line and a separate overlay line. Click a `{placeholder}` chip to insert it.
   - The top card picks the output: Chatbox, Overlay or Both.
@@ -126,7 +127,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
 - **Devices**: the battery of every SteamVR device (headset, controllers, trackers), plus a separate **battery overlay** in your headset.
   - The overlay shows each device's name, a colored bar (green, yellow under 50%, red under 20%, blue while charging) and its %.
   - **Each device** in the list has a **name box** and a **switch**. Type a name to rename it on the overlay and in low-battery popups, or leave it empty for SteamVR's name. The switch shows or hides that device on the overlay. Settings are remembered per device by serial number.
-  - **Invisible from the back** (on by default): the overlay is fully see-through while you look at its back.
+  - The overlay is always fully see-through from behind.
   - It's a wrist watch on the **left hand** or **right hand**, placed with the same sliders. By default it's on the left wrist, and **Reset** puts it back there.
   - One position is kept, for the left hand. The right hand always uses its exact mirror image, whether you switch with **Attach to** or with the **Left hand → right hand** button, which also mirrors back. On the right hand the sliders show the mirrored numbers, and changing them changes both hands.
   - Show or hide it with the switch or the **Show / hide battery overlay** SteamVR keybind.
@@ -135,24 +136,25 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - Wireless headsets (Quest via Virtual Desktop, Pico) report their battery, and wired ones don't. Switch the headset off in the list to leave it out.
 - **Tracking**:
   - **Smooth tracking**: three sliders (0–100) for the headset, controllers and trackers. They're sent live to the OpenVR-SmoothTracking SteamVR driver, which must be installed. Higher = smoother, with a little more lag. Defaults are 10 / 10 / 30, and **Reset** goes back to them. OSC Stats keeps the SmoothTracking app's own settings in step. Turn **Smoothing from OSC Stats** off to manage it with that app instead.
-  - **Tracking loss** (**Estimate lost trackers**, off by default, with an **Estimation strength** slider 0–100%: 100 = the lost tracker fully follows you, 50 = half way, 0 = it stays where it lost tracking): when a tracker loses tracking, for example blocked from the base stations, OSC Stats estimates where it is instead of letting it freeze or fly off. It keeps the tracker in the same spot relative to you as just before the loss. It turns and walks with your body, but not with head tilt, and uses the tracker's own rotation if that still works. Games see the estimate until tracking is back for 0.3 s, then the real tracking (and your calibration) takes over again. The status and the log show which trackers are being estimated. Needs Space Calibrator's SteamVR driver, like the calibration. It's also on the VR panel's TRACKING page.
+  - **Tracking Estimation** (off by default, with an **Estimation strength** slider 0–100%): when a tracker loses tracking, OSC Stats estimates where it moves instead of letting it freeze or fly off. Hover the **?** in VR for a reminder. Games see the estimate until tracking returns. Needs Space Calibrator's SteamVR driver.
   - **Space calibration**: lines up devices from a second tracking system, such as Lighthouse / Tundra trackers, with your headset's system, such as a Quest through Virtual Desktop. OSC Stats does the calibration itself and needs only the SteamVR driver that comes with [Space Calibrator](https://store.steampowered.com/app/3368750/) 1.5 (free on Steam). Close Space Calibrator's own app while using this.
     1. Pick a **reference device** (the headset or a controller) and a **target device** (a tracker from the other system). OSC Stats suggests the headset and the first tracker.
     2. Click **Calibrate (15 s)**. Hold the two devices tightly together and slowly move and turn them in every direction until it finishes. It shows the result's average error and turns on **Use calibration**. The offset is applied to every device of the target system and saved in `config.json`.
     3. **Continuous calibration**: for a tracker fixed to your headset or a controller. It keeps checking the alignment from the last ~20 s of movement while you play.
        - **Check every** (1–60 s, default 5 s): how often it checks.
-       - **Recalibrate when off by** (1–50 mm, default 10 mm) **or turned by** (0.1–5°, default 1°): when the calibration in use has drifted further than that, it recalibrates automatically and blends the correction in smoothly. Smaller drift is left alone, so it doesn't keep nudging things.
+       - **Recalibrate when off by** (1–50 mm, default 5 mm) **or turned by** (0.1–5°, default 1°): when the calibration in use has drifted further than that, it recalibrates automatically and blends the correction in smoothly. Smaller drift is left alone, so it doesn't keep nudging things.
        - The status shows how far off it currently is and when the next check is. The VR panel has **CHECK** and **LIMIT** steppers for the first two.
        - **Hide that tracker from games** (on by default): while continuous calibration is on, the target tracker is moved far out of reach for games. VRChat and other games can't see it or pick it in full-body calibration (T-pose). OSC Stats still reads its real position for the calibration.
     4. **Clear calibration** removes the offset again.
 - **Playspace** (made from scratch, like OVR Advanced Settings' playspace tools):
   - **Space drag**: hold the button you bind in SteamVR ("Playspace: drag the space (hold, left / right hand)", for example the grip) and pull the world, to move up, down or anywhere without walking. **Drag sensitivity** slider (0.1× to 12×): 1 = the world moves exactly with your hand. Your real boundary stays where it really is.
   - **Reset space**: back to your real space. Also a SteamVR keybind, "Playspace: reset the space".
-  - **Gravity** (on/off + **strength** slider, m/s², Earth = 9.8): after you drag yourself up, you fall back to the floor, never below it.
-  - **Height adjustment** (−2 to +2 m): raise or lower yourself; gravity treats it as your floor.
+  - **Gravity** (off by default; strength slider in m/s², Earth = 9.8): after you drag yourself up, you fall back to the floor, never below it.
+  - **Height adjustment** (−2 to +2 m, 0.01 m steps): raise or lower yourself; the VR slider also shows the latest calibrated height.
   - **Fix floor**: put a controller on the floor and click; after 3 s the floor height is corrected. This is permanent.
   - **Calibrate height**: click, put a controller on the floor and stand up straight. After 5 s the floor is set from the distance between the controller and your headset, so you're your real height in VR, and it shows your measured height.
-  - **Bed** (for lying in bed in VR): **Lying in bed** lowers you by the **bed height** (0 to 1.5 m, default 0.6 m), so lying on your bed puts you on the game's floor instead of floating above it. **Measure bed**: lay a controller flat on the bed and after 3 s the height is set from it. Turn it on and off from the VR panel too.  - **Hide the boundary**: turns SteamVR's boundary walls off. Turning it back off restores your previous setting.
+  - **Bed Height** (off by default): sets the game floor to your bed height by lowering the playspace by the mattress height. **Measure bed** uses a controller placed flat on the bed.
+  - **Hide the boundary** (off by default): turns SteamVR's boundary walls off. Turning it back off restores your previous setting.
   - **Mark the center of the playspace**: a ring on the floor at the real middle of your room, even after you've dragged.
   - **Safety**: the moved space is undone when OSC Stats or SteamVR closes. If SteamVR closes while you're moved, a backup puts your real space back next time.
   - The VR panel has a **PLAYSPACE** tab with all of these.
@@ -172,12 +174,12 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
     - **Type a message** sends typed text the same way (Enter).
     - Your API key is saved only in your `config.json`, which is never uploaded.
   - **Transcript**: everything said or typed this session, with translations.
-  - **Chatbox status**: your own status messages, one per line, taking turns every N seconds (default 10). They show as the new **Status message** card on the Stats tab, a `{status}` line you can move, rename or switch like any stat. **Next message** skips ahead.
+  - **Chatbox status**: your own status messages, one per line, taking turns every N seconds (default 10). Fresh installs start with **Welcome to OSC Stats!**. They show as the **Status message** card on the Stats tab. **Next message** skips ahead.
   - The VR panel has a **CHAT** tab: Listen, Send to chatbox, Translate, the target language (**CHANGE**), live speech and the last lines with translations, plus the status messages (on/off, now showing, **NEXT MESSAGE**, change every − / +).
 - **VRChat**:
   - **Crash relaunch** (on by default): when VRChat closes without its normal quit (its log has no "HandleApplicationQuit"), OSC Stats starts it again through VRChat's own launcher, straight into the instance you were in, in VR or desktop (`--no-vr`) like before. **Wait before relaunching** (0–60 s, default 5). Closing VRChat yourself never relaunches it, and it stops after 3 relaunches in 10 minutes. **Rejoin last instance** starts VRChat into your last instance by hand. If VRChat is already open, it sends you an **invite** back to the instance you were in before the current one instead (for example after being sent home); accept it in VRChat's notifications. That needs your VRChat login.
   - **Avatar height**: your avatar's eye height in meters, read from VRChat's OSC output on port 9001 (only if no other OSC app is using that port). The **Avatar height** card on the Stats tab (`{avatarHeight}`) shows it in the chatbox or overlay. 
-    - **Set height with the avatar's parameter**: VRChat's own avatar scaling can't be set by other apps, but many avatars have their own height / scale slider in their expression menu. The **Parameter name** is `auto` by default: OSC Stats reads the parameter list VRChat saves for the avatar you're wearing and picks its height parameter (`Height`, `Scale`, GoLoco's `Go/Height`, or anything named height / scale / size), again each time you switch avatars. You can also type an exact name (case matters). Then use the **Height** slider (0–100% of the avatar's own range). It's sent when you change it, when VRChat starts and when you switch avatars. Also on the VR panel's VRCHAT tab (a switch and a height slider you drag with the laser). Avatars without such a parameter ignore it.
+    - **Set avatar height** writes VRChat's native `/avatar/eyeheight` OSC endpoint in metres. The desktop and VR sliders run from 0.05 to 10.00 m in 0.01 m steps. Worlds can still disable or enforce avatar scaling.
   - **VRChat account**: log in with your username, password and 2FA code (authenticator app or email). The password is only sent to VRChat and never saved; the login session is kept encrypted for your Windows user in `%LOCALAPPDATA%\OSC Stats\vrchat_session.bin`. **Log out** removes it.
   - **Auto invite**:
     - **Auto invite the whitelist**: when someone on your whitelist sends you an invite request, they get an invite to your instance right away. **Choose people ▾** opens a dropdown of your VRChat friends with a search box; tick everyone who should be on the list. Their names are listed under the button.
@@ -261,7 +263,7 @@ On the Overlay tab → Look:
 - **Fit background to text** shrinks the overlay's background to the longest line. The text stays the same size in VR.
 - **Padding** sets the space around the text.
 - **Max texture width** sets the widest the background can get.
-- **Invisible from the back** (on by default): SteamVR overlays can be seen from both sides. With this on, the overlay disappears while you're looking at its back, for example when you turn your hand over, and comes back when you face it again.
+- Stats and battery overlays are automatically invisible from behind; there is no switch to accidentally expose their reversed back face.
 
 ## Discord
 

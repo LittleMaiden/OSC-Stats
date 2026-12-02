@@ -353,7 +353,7 @@ namespace OscStats
             foreach (VrDevice d in list) k.Append('|').Append(d.Key);
             bool rebuild = k.ToString() != keys;
             System.Text.StringBuilder s = new System.Text.StringBuilder(k.ToString());
-            foreach (VrDevice d in list) s.Append('|').Append(d.Percent).Append(d.Charging);
+            foreach (VrDevice d in list) s.Append('|').Append(d.Percent).Append(d.Charging).Append(d.Show);
             if (!rebuild && s.ToString() == sig) return false;
             sig = s.ToString();
             devs = list;
@@ -362,6 +362,9 @@ namespace OscStats
             bool changed = h != Height;
             Height = h;
             if (rebuild) { keys = k.ToString(); BuildRows(); }
+            else
+                for (int i = 0; i < devs.Count && i * 2 + 1 < rowControls.Count; i++)
+                    ((ToggleSwitch)rowControls[i * 2 + 1]).SetSilently(GetShow != null ? GetShow(devs[i]) : devs[i].Show);
             Invalidate();
             return changed;
         }
