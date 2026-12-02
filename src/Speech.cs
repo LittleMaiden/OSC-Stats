@@ -42,6 +42,11 @@ namespace OscStats
         public volatile string Status = "Off";
         public volatile bool Running;
         public string Engine = "", Language = "";
+        // offline engine: results below this confidence are dropped (0..1), your own phrases, and mic auto gain
+        public volatile float MinConfidence = 0.5f;
+        public volatile string LastRejected = "";   // the last thing the filter dropped (shown on the Chat tab)
+        public List<string> Phrases = new List<string>();
+        public bool AutoGain = true;
 
         Windows.Media.SpeechRecognition.SpeechRecognizer online;
         System.Speech.Recognition.SpeechRecognitionEngine offline;
@@ -146,18 +151,35 @@ namespace OscStats
                 string use = langs.Contains(language) ? language : (langs.Find(l => l.StartsWith(language.Split('-')[0])) ?? langs[0]);
                 offlineLang = use;
                 System.Speech.Recognition.SpeechRecognitionEngine eng = new System.Speech.Recognition.SpeechRecognitionEngine(new CultureInfo(use));
-                eng.LoadGrammar(new System.Speech.Recognition.DictationGrammar());
+                eng.LoadGrammar(new System.Speech.Recognition.DictationGrammar { Name = "dictation" });
+                // your own phrases (Chat tab): recognised exactly when you say them
+                List<string> ph = Phrases.FindAll(p => p.Trim().Length > 0).ConvertAll(p => p.Trim());
+                if (ph.Count > 0)
+                {
+                    System.Speech.Recognition.GrammarBuilder gb = new System.Speech.Recognition.GrammarBuilder(new System.Speech.Recognition.Choices(ph.ToArray())) { Culture = new CultureInfo(use) };
+                    eng.LoadGrammar(new System.Speech.Recognition.Grammar(gb) { Name = "phrases", Priority = 1 });
+                }
+                // wait for a real pause before ending a sentence (not cut mid-way), no babble / silence time-outs
+                try
+                {
+                    eng.EndSilenceTimeout = TimeSpan.FromMilliseconds(600);
+                    eng.EndSilenceTimeoutAmbiguous = TimeSpan.FromMilliseconds(900);
+                    eng.BabbleTimeout = TimeSpan.Zero; eng.InitialSilenceTimeout = TimeSpan.Zero;
+                }
+                catch { }
                 if (micInfo != null)
                 {
-                    // the chosen microphone, recorded by us (16 kHz 16-bit mono)
-                    mic = new MicCapture(micInfo.WaveIndex);
+                    // the chosen microphone, recorded by us (16 kHz 16-bit mono), with automatic gain
+                    mic = new MicCapture(micInfo.WaveIndex) { AutoGain = AutoGain };
                     eng.SetInputToAudioStream(mic.Stream, new System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, System.Speech.AudioFormat.AudioBitsPerSample.Sixteen, System.Speech.AudioFormat.AudioChannel.Mono));
                 }
                 else eng.SetInputToDefaultAudioDevice();
                 eng.SpeechHypothesized += (s, e) => { Action<string> p = Partial; if (p != null) p(e.Result.Text); };
                 eng.SpeechRecognized += (s, e) =>
                 {
-                    if (e.Result.Confidence < 0.3f) return;
+                    // your phrases are trusted more; dictation guesses below the accuracy filter are dropped
+                    float min = e.Result.Grammar != null && e.Result.Grammar.Name == "phrases" ? Math.Min(0.35f, MinConfidence) : MinConfidence;
+                    if (e.Result.Confidence < min) { LastRejected = e.Result.Text + " (" + Math.Round(e.Result.Confidence * 100) + "%)"; return; }
                     Action<string> f = Final; if (f != null) f(e.Result.Text.Trim());
                 };
                 eng.RecognizeAsync(System.Speech.Recognition.RecognizeMode.Multiple);
@@ -286,8 +308,10 @@ namespace OscStats
         public void Apply(Config c)
         {
             cfg = c;
-            string sig = c.ChatListen ? c.ChatEngine + "|" + c.ChatLanguage + "|" + c.ChatMic : "off";
+            Speech.MinConfidence = (float)c.SpeechMinConfidence;   // applies live
+            string sig = c.ChatListen ? c.ChatEngine + "|" + c.ChatLanguage + "|" + c.ChatMic + "|" + c.SpeechAutoGain + "|" + string.Join("¦", c.SpeechPhrases.ToArray()) : "off";
             if (sig == runningSig) return;
+            Speech.Phrases = new List<string>(c.SpeechPhrases); Speech.AutoGain = c.SpeechAutoGain;
             runningSig = sig;
             ThreadPool.QueueUserWorkItem(delegate
             {

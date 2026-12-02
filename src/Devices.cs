@@ -44,7 +44,10 @@ namespace OscStats
                 bool provides = sys.GetBoolTrackedDeviceProperty(i, ETrackedDeviceProperty.Prop_DeviceProvidesBatteryStatus_Bool, ref err);
                 float level = sys.GetFloatTrackedDeviceProperty(i, ETrackedDeviceProperty.Prop_DeviceBatteryPercentage_Float, ref err);
                 bool hasLevel = err == ETrackedPropertyError.TrackedProp_Success;
-                if (!provides && !hasLevel) continue;
+                // headset, controllers and trackers are always listed (no limit), even when SteamVR gives no battery
+                // for them (e.g. Quest controllers through Virtual Desktop at times): they show "—" until it does
+                bool core = cls == ETrackedDeviceClass.HMD || cls == ETrackedDeviceClass.Controller || cls == ETrackedDeviceClass.GenericTracker;
+                if (!provides && !hasLevel && !core) continue;
                 VrDevice d = new VrDevice { Index = i };
                 d.Battery = hasLevel ? Math.Max(0f, Math.Min(1f, level)) : -1;
                 err = ETrackedPropertyError.TrackedProp_Success;
@@ -138,7 +141,7 @@ namespace OscStats
                         using (GraphicsPath fp = Round(fill, 9)) using (SolidBrush b = new SolidBrush(LevelColor(d))) g.FillPath(b, fp);
                     }
                     // percent (+ charging bolt)
-                    string s = d.HasBattery ? d.Percent + "%" : "?";
+                    string s = d.HasBattery ? d.Percent + "%" : "—";
                     RectangleF pr = new RectangleF(bar.Right + 6, row.Y, row.Right - bar.Right - 6, row.Height);
                     if (d.Charging)   // bolt in the middle of the bar
                     {

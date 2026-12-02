@@ -142,11 +142,39 @@ namespace OscStats
                 {
                     if ((Marshal.ReadInt32(hdrs[i], OffFlags) & WHDR_DONE) == 0) continue;
                     int n = Marshal.ReadInt32(hdrs[i], OffRec);
-                    if (n > 0) { Marshal.Copy(data[i], buf, 0, n); Stream.Push(buf, n); }
+                    if (n > 0) { Marshal.Copy(data[i], buf, 0, n); if (AutoGain) Boost(buf, n); Stream.Push(buf, n); }
                     Marshal.WriteInt32(hdrs[i], OffFlags, Marshal.ReadInt32(hdrs[i], OffFlags) & ~WHDR_DONE);
                     Marshal.WriteInt32(hdrs[i], OffRec, 0);
                     waveInAddBuffer(wave, hdrs[i], HdrSize);
                 }
+            }
+        }
+
+        // ---- automatic gain: a quiet mic (e.g. Virtual Desktop's) is raised to a steady speech level, which the
+        // offline speech engine needs to recognise words well. Only speech moves the gain; silence keeps it.
+        public bool AutoGain = true;
+        double gain = 2.0;
+        const double TargetRms = 3500, NoiseRms = 120, MaxGain = 12;
+
+        void Boost(byte[] b, int n)
+        {
+            int samples = n / 2;
+            if (samples == 0) return;
+            double sum = 0;
+            for (int i = 0; i < samples; i++) { short s = (short)(b[2 * i] | (b[2 * i + 1] << 8)); sum += (double)s * s; }
+            double rms = Math.Sqrt(sum / samples);
+            if (rms > NoiseRms)
+            {
+                double want = Math.Max(1, Math.Min(MaxGain, TargetRms / rms));
+                gain += (want - gain) * (want < gain ? 0.5 : 0.08);   // drop fast when loud, rise slowly
+            }
+            if (Math.Abs(gain - 1) < 0.01) return;
+            for (int i = 0; i < samples; i++)
+            {
+                short s = (short)(b[2 * i] | (b[2 * i + 1] << 8));
+                int v = (int)Math.Round(s * gain);
+                if (v > 32767) v = 32767; else if (v < -32768) v = -32768;   // soft limit
+                b[2 * i] = (byte)v; b[2 * i + 1] = (byte)(v >> 8);
             }
         }
 

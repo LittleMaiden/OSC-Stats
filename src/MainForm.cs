@@ -1,4 +1,4 @@
-// OSC Stats main window (C# 5, WinForms).
+﻿// OSC Stats main window (C# 5, WinForms).
 using System;
 using System.Collections;
 using System.Collections.Concurrent;
@@ -271,8 +271,8 @@ namespace OscStats
         void ShowKeybinds()
         {
             ShowFromTray();
-            SelectTab(7);
-            if (keybindsSection != null) pages[7].ScrollControlIntoView(keybindsSection);
+            SelectTab(8);
+            if (keybindsSection != null) pages[8].ScrollControlIntoView(keybindsSection);
         }
         int autoLaunchGrace = 4;
         Label chatPreview, chatCount, overlayPreview, adminLabel;
@@ -304,7 +304,7 @@ namespace OscStats
             Controls.Add(BuildSidebar());
             Controls.Add(BuildHeader());
 
-            pages = new FlowLayoutPanel[] { NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage() };
+            pages = new FlowLayoutPanel[] { NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage() };
             foreach (FlowLayoutPanel p in pages) content.Controls.Add(p);
             statsPage = pages[0];
             loading = true;
@@ -314,8 +314,9 @@ namespace OscStats
             BuildTrackingPage(pages[3]);
             BuildPlayspacePage(pages[4]);
             BuildChatPage(pages[5]);
-            BuildDiscordPage(pages[6]);
-            BuildOptionsPage(pages[7]);
+            BuildVrchatPage(pages[6]);
+            BuildDiscordPage(pages[7]);
+            BuildOptionsPage(pages[8]);
             loading = false;
             SelectTab(0);
 
@@ -369,7 +370,7 @@ namespace OscStats
             brand.Location = new Point(Theme.S(17), Theme.S(26));
             h.Controls.Add(small); h.Controls.Add(brand);
 
-            string[] names = { "Stats", "Overlay", "Devices", "Tracking", "Playspace", "Chat", "Discord", "Options" };
+            string[] names = { "Stats", "Overlay", "Devices", "Tracking", "Playspace", "Chat", "VRChat", "Discord", "Options" };
             tabs = new TabButton[names.Length];
             int x = Theme.S(170);
             for (int i = 0; i < names.Length; i++)
@@ -1584,7 +1585,7 @@ namespace OscStats
 
         // ------------------------------------------------------------ Playspace page
         Label spaceStatus, floorStatus;
-        ValueSlider dragSens, gravSlider, spaceHeight;
+        ValueSlider dragSens, gravSlider, spaceHeight, bedHeight;
 
         void BuildPlayspacePage(FlowLayoutPanel page)
         {
@@ -1613,16 +1614,30 @@ namespace OscStats
             page.Controls.Add(g.Finish());
 
             SettingsSection h = new SettingsSection("Height",
-                "Raise yourself in the game world, in meters (e.g. to be taller). It can't go below your real height. Gravity treats this height as your floor.");
-            spaceHeight = new ValueSlider(0, 2, 0.01, 2, Math.Max(0, store.GetNum("playspace.height", 0)));
+                "Raise or lower yourself in the game world, in meters (e.g. to be taller or shorter). Gravity treats this height as your floor.");
+            spaceHeight = new ValueSlider(-2, 2, 0.01, 2, store.GetNum("playspace.height", 0));
             spaceHeight.ValueChanged += delegate { store.Set("playspace.height", Math.Round(spaceHeight.Value, 2)); ScheduleSave(); };
-            h.Row("Height adjustment", "meters you're raised (0 = your real height); double-click for 0", spaceHeight);
+            h.Row("Height adjustment", "meters up (+) or down (−); 0 = your real height; double-click for 0", spaceHeight);
             page.Controls.Add(h.Finish());
+
+            SettingsSection bed = new SettingsSection("Bed",
+                "For lying in bed in VR: lowers you by the bed's height, so lying on your bed puts you on the game's floor instead of floating above it. Turn it off when you get up.");
+            BoolSetting(bed, "Lying in bed", "Also on the VR panel's PLAYSPACE tab", "playspace.bed", false);
+            bedHeight = new ValueSlider(0, 1.5, 0.01, 2, store.GetNum("playspace.bedHeight", 0.6));
+            bedHeight.ValueChanged += delegate { store.Set("playspace.bedHeight", Math.Round(bedHeight.Value, 2)); ScheduleSave(); };
+            bed.Row("Bed height", "meters from the floor to the top of your mattress", bedHeight);
+            FlatButton bedMeasure = new FlatButton("Measure bed", false);
+            bedMeasure.Click += delegate { engine.Space.RequestBedMeasure(); };
+            bed.Row("Measure", "Click and lay a controller flat on the bed for 3 s: the bed height is set from it", bedMeasure);
+            page.Controls.Add(bed.Finish());
 
             SettingsSection f = new SettingsSection("Space fix", null);
             FlatButton fix = new FlatButton("Fix floor", false);
             fix.Click += delegate { engine.Space.RequestFixFloor(); };
             f.Row("Fix floor", "Put a controller on the floor, click, and keep it there for 3 s: the floor height is corrected", fix);
+            FlatButton hcal = new FlatButton("Calibrate height", false);
+            hcal.Click += delegate { engine.Space.RequestHeightCal(); };
+            f.Row("Height calibration", "Click, put a controller on the floor and stand up straight for 5 s: the floor is set from the distance to your headset, so you're your real height in VR", hcal);
             floorStatus = Ui.Label("", Theme.Small, Theme.Muted);
             f.Wide(floorStatus);
             BoolSetting(f, "Hide the boundary", "Turns SteamVR's boundary (chaperone) walls off; turning this off brings them back", "playspace.hideBoundary", false);
@@ -1637,10 +1652,248 @@ namespace OscStats
             if (spaceStatus.Text != s) { spaceStatus.Text = s; spaceStatus.Size = spaceStatus.PreferredSize; }
             string fs = engine.Space.FixFloorStatus;
             if (floorStatus.Text != fs) { floorStatus.Text = fs; floorStatus.Size = floorStatus.PreferredSize; }
+            double mb = engine.Space.MeasuredBed;   // a bed measurement finished: save it
+            if (!double.IsNaN(mb))
+            {
+                engine.Space.MeasuredBed = double.NaN;
+                store.Set("playspace.bedHeight", mb); if (bedHeight != null) bedHeight.SetSilently(mb);
+                ScheduleSave();
+            }
         }
 
+        // ------------------------------------------------------------ VRChat page: crash relaunch, avatar height, invites
+        Label vrcRelaunchStatus, vrcAvatarLabel, vrcAccountStatus, vrcInviteStatus, vrcReplyStatus, vrcHeightStatus;
+        ValueSlider vrcHeightSlider;
+
+        void BuildVrchatPage(FlowLayoutPanel page)
+        {
+            // ---- crash relaunch
+            SettingsSection rl = new SettingsSection("Crash relaunch",
+                "When VRChat crashes (it closes without its normal quit), OSC Stats starts it again straight into the instance you were in, in VR or desktop like before. Closing VRChat yourself never relaunches it. At most 3 relaunches in 10 minutes.");
+            BoolSetting(rl, "Relaunch after a crash", "Also on the VR panel's VRCHAT tab", "vrchat.relaunch", true);
+            NumSetting(rl, "Wait before relaunching", "seconds", "vrchat.relaunchDelaySeconds", 5, 0, 60, 1, 0);
+            FlatButton rejoin = new FlatButton("Rejoin last instance", false);
+            rejoin.Click += delegate { engine.Vrc.RequestRejoin(); };
+            rl.Row("Rejoin", "Starts VRChat into the last instance you were in (when VRChat isn't running)", rejoin);
+            vrcRelaunchStatus = Ui.Label("", Theme.Small, Theme.Muted);
+            rl.Wide(vrcRelaunchStatus);
+            page.Controls.Add(rl.Finish());
+
+            // ---- avatar height
+            SettingsSection av = new SettingsSection("Avatar height",
+                "Your avatar's eye height, as VRChat reports it over OSC (port 9001). Add the “Avatar height” card on the Stats tab to show it in the chatbox or overlay.");
+            BoolSetting(av, "Read avatar height", "Listens on port 9001 (only if no other OSC app uses it)", "vrchat.avatarHeight", true);
+            vrcAvatarLabel = Ui.Label("", Theme.Body, Theme.Accent);
+            av.Wide(vrcAvatarLabel);
+            av.Text("Change your height: VRChat's own avatar scaling can't be set by other apps, but many avatars have their own height / scale slider in their expression menu. OSC Stats can drive that parameter for you.");
+            BoolSetting(av, "Set height with the avatar's parameter", "Also on the VR panel's VRCHAT tab", "vrchat.heightParamOn", false);
+            TextSetting(av, "Parameter name", "auto = found on the avatar you're wearing (e.g. Height, Scale, Go/Height), or type its exact name", "vrchat.heightParam", "auto", 220);
+            vrcHeightSlider = new ValueSlider(0, 100, 1, 0, store.GetNum("vrchat.heightValue", 0.5) * 100);
+            vrcHeightSlider.ValueChanged += delegate { store.Set("vrchat.heightValue", Math.Round(vrcHeightSlider.Value) / 100.0); ScheduleSave(); };
+            av.Row("Height", "% of the avatar's own range (0 = smallest, 100 = tallest)", vrcHeightSlider);
+            vrcHeightStatus = Ui.Label("", Theme.Small, Theme.Muted);
+            av.Wide(vrcHeightStatus);
+            page.Controls.Add(av.Finish());
+
+            // ---- account
+            SettingsSection ac = new SettingsSection("VRChat account",
+                "Needed for auto invite. Your password is only sent to VRChat to log in and is never saved; OSC Stats keeps the login session encrypted on this PC (like VRCX does). Log out removes it.");
+            vrcAccountStatus = Ui.Label("", Theme.Body, Theme.Accent);
+            ac.Wide(vrcAccountStatus);
+            TextBox user = Ui.TextBox(""); user.Width = Theme.S(260);
+            ac.Row("Username or email", null, user);
+            TextBox pass = Ui.TextBox(""); pass.Width = Theme.S(260); pass.UseSystemPasswordChar = true;
+            ac.Row("Password", null, pass);
+            FlatButton login = new FlatButton("Log in", true);
+            login.Click += delegate
+            {
+                string u = user.Text, p = pass.Text;
+                pass.Text = "";
+                if (u.Trim().Length == 0 || p.Length == 0) { engine.Vrc.Api.Status = "Type your username and password first"; return; }
+                engine.Vrc.Api.Status = "Logging in…";
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate { try { engine.Vrc.Api.Login(u, p); } catch (Exception ex) { engine.Vrc.Api.Status = "Login failed: " + ex.Message; } });
+            };
+            ac.Row("", null, login);
+            TextBox code = Ui.TextBox(""); code.Width = Theme.S(140);
+            FlatButton verify = new FlatButton("Verify", false);
+            verify.Click += delegate
+            {
+                string c0 = code.Text; code.Text = "";
+                engine.Vrc.Api.Status = "Checking the code…";
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate { try { engine.Vrc.Api.Verify(c0); } catch (Exception ex) { engine.Vrc.Api.Status = "Code check failed: " + ex.Message; } });
+            };
+            ac.Row("2FA code", "From your authenticator app, or the email VRChat sends", code);
+            ac.Row("", null, verify);
+            FlatButton logout = new FlatButton("Log out", false);
+            logout.Click += delegate { System.Threading.ThreadPool.QueueUserWorkItem(delegate { engine.Vrc.Api.Logout(); }); };
+            ac.Row("Log out", null, logout);
+            page.Controls.Add(ac.Finish());
+
+            // ---- auto invite
+            SettingsSection ai = new SettingsSection("Auto invite",
+                "People on your whitelist get an invite to your instance as soon as they send you an invite request. Others can get your own reply message instead. The switches are also on the VR panel's VRCHAT tab.");
+            BoolSetting(ai, "Auto invite the whitelist", "When someone on the list requests an invite", "vrchat.autoInvite", false);
+            FlatButton pick = new FlatButton("Choose people  ▾", false);
+            ai.Row("Whitelist", "Tick your friends in the list (with search); they get auto invited", pick);
+            Label picked = Ui.Label("", Theme.Small, Theme.Muted); picked.MaximumSize = new Size(Theme.S(760), 0);
+            ai.Wide(picked);
+            Action showPicked = delegate
+            {
+                List<string> l = WhitelistEntries();
+                picked.Text = l.Count == 0 ? "Nobody on the list yet" :
+                    l.Count + " on the list: " + string.Join(", ", l.ConvertAll(e => e.Contains("|") ? e.Substring(e.IndexOf('|') + 1) : e).ToArray());
+                picked.Size = picked.PreferredSize;
+            };
+            showPicked();
+            pick.Click += delegate { ShowWhitelistPicker(pick, showPicked); };
+            BoolSetting(ai, "Reply to everyone else", "People not on the list get your reply message (optional)", "vrchat.replyOthers", false);
+            TextBox reply = TextSetting(ai, "Reply message", "e.g. “Sorry, I'm busy right now!”", "vrchat.replyMessage", "", 320);
+            NumSetting(ai, "Message slot", "Which of your 12 VRChat “request invite” reply slots it's saved in (0–11)", "vrchat.replySlot", 0, 0, 11, 1, 0);
+            FlatButton saveReply = new FlatButton("Save message to VRChat", false);
+            saveReply.Click += delegate
+            {
+                string text = reply.Text.Trim(); int slot = (int)store.GetNum("vrchat.replySlot", 0);
+                if (text.Length == 0) { vrcReplyStatus.Text = "Type a message first"; return; }
+                vrcReplyStatus.Text = "Saving…";
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                {
+                    string err = engine.Vrc.Api.SaveReplyMessage(slot, text);
+                    BeginInvoke((Action)delegate { vrcReplyStatus.Text = err == null ? "Saved to slot " + slot : "Not saved: " + err + " (VRChat allows a change once an hour)"; vrcReplyStatus.Size = vrcReplyStatus.PreferredSize; });
+                });
+            };
+            ai.Row("Save", "Sends the message to VRChat (needed once after changing it)", saveReply);
+            vrcReplyStatus = Ui.Label("", Theme.Small, Theme.Muted);
+            ai.Wide(vrcReplyStatus);
+            BoolSetting(ai, "Accept invites from the whitelist", "If VRChat is closed it starts straight into their instance; while it's running you get a popup (VRChat can't be moved from outside)", "vrchat.acceptInvites", false);
+            vrcInviteStatus = Ui.Label("", Theme.Small, Theme.Muted);
+            ai.Wide(vrcInviteStatus);
+            page.Controls.Add(ai.Finish());
+        }
+
+        // ---- auto invite whitelist: entries are "usr_...|Display name" (older ones may be a bare name or ID)
+        List<string> WhitelistEntries()
+        {
+            List<string> l = new List<string>();
+            ArrayList a = store.Get("vrchat.whitelist") as ArrayList;
+            if (a != null) foreach (object x in a) { string s = Convert.ToString(x).Trim(); if (s.Length > 0) l.Add(s); }
+            return l;
+        }
+
+        static bool EntryMatches(string entry, string id, string name)
+        {
+            foreach (string part in entry.Split('|'))
+            {
+                string p = part.Trim();
+                if (p.Length > 0 && (string.Equals(p, id, StringComparison.OrdinalIgnoreCase) || string.Equals(p, name, StringComparison.OrdinalIgnoreCase))) return true;
+            }
+            return false;
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, string l);   // EM_SETCUEBANNER: greyed hint text
+
+        class FriendItem
+        {
+            public string Id, Name;
+            public override string ToString() { return Name; }
+        }
+
+        ToolStripDropDown pickerDropDown;
+
+        // a dropdown with a search box and a check mark per friend
+        void ShowWhitelistPicker(Control under, Action changed)
+        {
+            Panel p = new Panel { Size = new Size(Theme.S(380), Theme.S(440)), BackColor = Theme.Card, Padding = new Padding(Theme.S(10)) };
+            TextBox search = Ui.TextBox(""); search.Dock = DockStyle.Top;
+            Label info = new Label { Dock = DockStyle.Bottom, Height = Theme.S(42), ForeColor = Theme.Muted, Font = Theme.Small, Text = "Loading your friends…", TextAlign = ContentAlignment.MiddleLeft };
+            CheckedListBox list = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, BorderStyle = BorderStyle.None, BackColor = Theme.Input, ForeColor = Theme.Text, Font = Theme.Body, IntegralHeight = false };
+            Panel gap = new Panel { Dock = DockStyle.Top, Height = Theme.S(8), BackColor = Theme.Card };
+            p.Controls.Add(list); p.Controls.Add(info); p.Controls.Add(gap); p.Controls.Add(search);
+            search.HandleCreated += delegate { SendMessage(search.Handle, 0x1501, (IntPtr)1, "Search friends…"); };
+
+            List<FriendItem> all = new List<FriendItem>();
+            bool filling = false;
+            Action fill = delegate
+            {
+                filling = true;
+                list.BeginUpdate(); list.Items.Clear();
+                string q = search.Text.Trim();
+                List<string> wl = WhitelistEntries();
+                foreach (FriendItem f in all)
+                {
+                    if (q.Length > 0 && f.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    int i = list.Items.Add(f);
+                    list.SetItemChecked(i, wl.Exists(e => EntryMatches(e, f.Id, f.Name)));
+                }
+                list.EndUpdate();
+                filling = false;
+            };
+            list.ItemCheck += (s, e) =>
+            {
+                if (filling) return;
+                FriendItem f = (FriendItem)list.Items[e.Index];
+                List<string> wl = WhitelistEntries();
+                wl.RemoveAll(x => EntryMatches(x, f.Id, f.Name));
+                if (e.NewValue == CheckState.Checked) wl.Add(f.Id.Length > 0 ? f.Id + "|" + f.Name : f.Name);
+                store.Set("vrchat.whitelist", new ArrayList(wl)); ScheduleSave();
+                changed();
+            };
+            search.TextChanged += delegate { fill(); };
+
+            // the previous picker is only disposed now, never while Windows Forms may still be closing it
+            if (pickerDropDown != null && !pickerDropDown.Visible) { try { pickerDropDown.Dispose(); } catch { } }
+            ToolStripDropDown dd = new ToolStripDropDown { Padding = Padding.Empty, BackColor = Theme.Card };
+            pickerDropDown = dd;
+            ToolStripControlHost host = new ToolStripControlHost(p) { Padding = Padding.Empty, Margin = Padding.Empty, AutoSize = false, Size = p.Size };
+            dd.Items.Add(host);
+            // clicks inside the picker (ticking someone, the scrollbar, the search box) don't close it
+            dd.Closing += (s, e) =>
+            {
+                if (e.CloseReason == ToolStripDropDownCloseReason.AppClicked && dd.Bounds.Contains(Cursor.Position)) e.Cancel = true;
+            };
+            dd.Show(under, new Point(under.Width - p.Width, under.Height + Theme.S(4)));
+            search.Focus();
+
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                string err; List<KeyValuePair<string, string>> friends;
+                try { friends = engine.Vrc.Api.Friends(out err); } catch (Exception ex) { friends = new List<KeyValuePair<string, string>>(); err = ex.Message; }
+                try
+                {
+                    BeginInvoke((Action)delegate
+                    {
+                        if (dd.IsDisposed) return;
+                        foreach (KeyValuePair<string, string> f in friends) all.Add(new FriendItem { Id = f.Key, Name = f.Value });
+                        // people on the list who aren't in your friends list (older entries, or not loaded): keep them visible
+                        foreach (string e in WhitelistEntries())
+                            if (!all.Exists(f => EntryMatches(e, f.Id, f.Name)))
+                            {
+                                int bar = e.IndexOf('|');
+                                all.Add(new FriendItem { Id = bar > 0 ? e.Substring(0, bar) : (e.StartsWith("usr_") ? e : ""), Name = bar > 0 ? e.Substring(bar + 1) : e });
+                            }
+                        info.Text = err ?? (friends.Count + " friends · tick who gets auto invited");
+                        fill();
+                    });
+                }
+                catch { }
+            });
+        }
+
+        void RefreshVrchat()
+        {
+            if (vrcRelaunchStatus == null) return;
+            VrcFeatures v = engine.Vrc;
+            Action<Label, string> set = (l, t) => { if (l.Text != t) { l.Text = t; l.Size = l.PreferredSize; } };
+            set(vrcRelaunchStatus, v.RelaunchStatus + (string.IsNullOrEmpty(v.LastWorld) ? "" : "   ·   last world: " + v.LastWorld + " (" + v.LastType + ")"));
+            double eye = v.Avatar.EyeHeight;
+            set(vrcAvatarLabel, (double.IsNaN(eye) ? "Eye height: --" : "Eye height: " + eye.ToString("0.00") + " m") + "   ·   " + v.Avatar.Status);
+            set(vrcAccountStatus, v.Api.Status);
+            set(vrcInviteStatus, v.Api.InviteStatus);
+            set(vrcHeightStatus, v.HeightStatus);        }
+
         // ------------------------------------------------------------ Chat page: speech to text, translator, status messages
-        Label speechStatus, speechNow, transStatus, statusNow;
+        Label speechStatus, speechNow, transStatus, statusNow, speechRejected;
+        ValueSlider speechConfSlider;
         TextBox transcriptBox;
         ComboBox chatToCombo, chatMicCombo; Action chatFillMics;
         int transcriptVersion = -1;
@@ -1702,6 +1955,37 @@ namespace OscStats
             speechNow.MaximumSize = new Size(Theme.S(640), 0);
             sp.Wide(speechNow);
             page.Controls.Add(sp.Finish());
+
+            // ---- offline engine accuracy
+            SettingsSection acc = new SettingsSection("Offline accuracy",
+                "Windows' offline engine (used for a chosen microphone) is less accurate than online dictation. These help it hear you right.");
+            ValueSlider conf = new ValueSlider(0, 90, 1, 0, store.GetNum("chat.minConfidence", 0.5) * 100);
+            speechConfSlider = conf;
+            conf.ValueChanged += delegate { store.Set("chat.minConfidence", Math.Round(conf.Value) / 100.0); ScheduleSave(); };
+            acc.Row("Accuracy filter", "% sure it must be before sending; higher = fewer wrong words, but quiet / unclear speech is skipped (50 = default)", conf);
+            speechRejected = Ui.Label("", Theme.Small, Theme.Muted); speechRejected.MaximumSize = new Size(Theme.S(640), 0);
+            acc.Wide(speechRejected);
+            BoolSetting(acc, "Boost a quiet microphone", "Raises the chosen mic to a steady speech level (e.g. Virtual Desktop's mic)", "chat.autoGain", true);
+            acc.Text("Your words and phrases (one per line): names, greetings, things you say a lot. They're recognised exactly when you say them.");
+            TextBox phrases = new TextBox(); phrases.Multiline = true; phrases.ScrollBars = ScrollBars.Vertical; phrases.AcceptsReturn = true;
+            phrases.Height = Theme.S(90); phrases.BorderStyle = BorderStyle.FixedSingle; phrases.BackColor = Theme.Input; phrases.ForeColor = Theme.Text; phrases.Font = Theme.Body;
+            ArrayList savedPh = store.Get("chat.phrases") as ArrayList;
+            if (savedPh != null) phrases.Text = string.Join("\r\n", Array.ConvertAll(savedPh.ToArray(), x => Convert.ToString(x)));
+            phrases.TextChanged += delegate
+            {
+                ArrayList list = new ArrayList();
+                foreach (string line in phrases.Text.Replace("\r", "").Split('\n')) if (line.Trim().Length > 0) list.Add(line.Trim());
+                store.Set("chat.phrases", list); ScheduleSave();
+            };
+            acc.Wide(phrases);
+            FlatButton train = new FlatButton("Train to my voice", false);
+            train.Click += delegate
+            {
+                try { System.Diagnostics.Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"Speech\SpeechUX\SpeechUXWiz.exe"), "UserTraining"); }
+                catch (Exception ex) { Engine.Log("Couldn't open Windows' speech training: " + ex.Message); }
+            };
+            acc.Row("Voice training", "Opens Windows' speech training: read a few sentences and the offline engine learns your voice (the biggest improvement)", train);
+            page.Controls.Add(acc.Finish());
 
             // ---- translator
             SettingsSection tr = new SettingsSection("Translator",
@@ -1787,6 +2071,9 @@ namespace OscStats
             ChatFeatures ch = engine.Chat;
             string s1 = "Status: " + ch.Speech.Status;
             if (speechStatus.Text != s1) { speechStatus.Text = s1; speechStatus.Size = speechStatus.PreferredSize; }
+            string rj = ch.Speech.LastRejected;
+            string s5 = string.IsNullOrEmpty(rj) ? "" : "Last thing skipped by the filter: “" + rj + "”";
+            if (speechRejected != null && speechRejected.Text != s5) { speechRejected.Text = s5; speechRejected.Size = speechRejected.PreferredSize; }
             string s2 = ch.Partial.Length > 0 ? "🎤 " + ch.Partial : "";
             if (speechNow.Text != s2) { speechNow.Text = s2; speechNow.Size = speechNow.PreferredSize; }
             string s3 = ch.TranslateStatus;
@@ -1851,7 +2138,10 @@ namespace OscStats
 
             SettingsSection lo = new SettingsSection("Tracking loss",
                 "When a tracker loses tracking (blocked from the base stations), OSC Stats estimates where it is: it keeps it in the same spot relative to you (it turns with your body) and uses the tracker's own rotation if that still works, instead of letting it freeze or fly off. Needs Space Calibrator's SteamVR driver.");
-            lossSwitch = BoolSetting(lo, "Estimate lost trackers", "Games see the estimate until tracking comes back", "tracking.estimateLostTrackers", true);
+            lossSwitch = BoolSetting(lo, "Estimate lost trackers", "Games see the estimate until tracking comes back", "tracking.estimateLostTrackers", false);
+            lossStrength = new ValueSlider(0, 100, 1, 0, store.GetNum("tracking.lossStrength", 100));
+            lossStrength.ValueChanged += delegate { store.Set("tracking.lossStrength", (int)Math.Round(lossStrength.Value)); ScheduleSave(); };
+            lo.Row("Estimation strength", "% of your movement a lost tracker follows: 100 = fully with you, 50 = half way, 0 = stays where it lost tracking", lossStrength);
             lossStatus = Ui.Label("", Theme.Small, Theme.Muted);
             lo.Row("Right now", null, lossStatus);
             page.Controls.Add(lo.Finish());
@@ -1905,7 +2195,7 @@ namespace OscStats
         ToggleSwitch calUse, calCont, calHide, smoothSwitch;
         ValueSlider[] smoothSliders;
         ValueSlider calCheck, calMm, calDeg;
-        ToggleSwitch lossSwitch; Label lossStatus;
+        ToggleSwitch lossSwitch; Label lossStatus; ValueSlider lossStrength;
         ComboBox battAttach; ValueSlider battWarn;
 
         // a Tracking change made in the SteamVR dashboard panel: save it and show it here too
@@ -1929,7 +2219,11 @@ namespace OscStats
                 new[] { "chat:listen", "chat.listen", "0" }, new[] { "chat:tochat", "chat.toChatbox", "1" },
                 new[] { "chat:translate", "chat.translate", "0" }, new[] { "chat:status", "chat.status.enabled", "1" },
                 new[] { "space:drag", "playspace.drag", "1" }, new[] { "space:gravity", "playspace.gravity", "1" },
-                new[] { "space:hideboundary", "playspace.hideBoundary", "0" }, new[] { "space:center", "playspace.markCenter", "0" } };
+                new[] { "space:hideboundary", "playspace.hideBoundary", "0" }, new[] { "space:center", "playspace.markCenter", "0" },
+                new[] { "space:bed", "playspace.bed", "0" },
+                new[] { "vrc:relaunch", "vrchat.relaunch", "1" }, new[] { "vrc:avatar", "vrchat.avatarHeight", "1" },
+                new[] { "vrc:heighton", "vrchat.heightParamOn", "0" },
+                new[] { "vrc:autoinvite", "vrchat.autoInvite", "0" }, new[] { "vrc:reply", "vrchat.replyOthers", "0" }, new[] { "vrc:accept", "vrchat.acceptInvites", "0" } };
             foreach (string[] f in flips)
                 if (a == f[0])
                 {
@@ -1941,8 +2235,29 @@ namespace OscStats
             if (a.StartsWith("space:height:"))
             {
                 double step; if (!double.TryParse(a.Substring(13), NumberStyles.Float, CultureInfo.InvariantCulture, out step)) return;
-                double v = Math.Max(0, Math.Min(2, Math.Round(store.GetNum("playspace.height", 0) + step, 2)));
+                double v = Math.Max(-2, Math.Min(2, Math.Round(store.GetNum("playspace.height", 0) + step, 2)));
                 store.Set("playspace.height", v); if (spaceHeight != null) spaceHeight.SetSilently(v);
+                ScheduleSave(); return;
+            }
+            if (a.StartsWith("vrc:heightset:"))   // the VR panel's height slider: 0..100
+            {
+                int pct; if (!int.TryParse(a.Substring(14), out pct)) return;
+                double v = Math.Max(0, Math.Min(100, pct)) / 100.0;
+                store.Set("vrchat.heightValue", v); if (vrcHeightSlider != null) vrcHeightSlider.SetSilently(v * 100);
+                ScheduleSave(); return;
+            }
+            if (a.StartsWith("vrc:height:"))
+            {
+                double step; if (!double.TryParse(a.Substring(11), NumberStyles.Float, CultureInfo.InvariantCulture, out step)) return;
+                double v = Math.Max(0, Math.Min(1, Math.Round(store.GetNum("vrchat.heightValue", 0.5) + step, 2)));
+                store.Set("vrchat.heightValue", v); if (vrcHeightSlider != null) vrcHeightSlider.SetSilently(v * 100);
+                ScheduleSave(); return;
+            }
+            if (a.StartsWith("space:bedh:"))
+            {
+                double step; if (!double.TryParse(a.Substring(11), NumberStyles.Float, CultureInfo.InvariantCulture, out step)) return;
+                double v = Math.Max(0, Math.Min(1.5, Math.Round(store.GetNum("playspace.bedHeight", 0.6) + step, 2)));
+                store.Set("playspace.bedHeight", v); if (bedHeight != null) bedHeight.SetSilently(v);
                 ScheduleSave(); return;
             }
             if (a.StartsWith("space:sens:") || a.StartsWith("space:grav:"))
@@ -1955,6 +2270,16 @@ namespace OscStats
                 store.Set(path, v);
                 ValueSlider vs = sens ? dragSens : gravSlider; if (vs != null) vs.SetSilently(v);
                 ScheduleSave(); return;
+            }
+            if (a.StartsWith("chat:mic:set:"))   // picked in the VR panel's mic dropdown
+            {
+                string name = a.Substring(13);
+                if (chatMicCombo == null) { store.Set("chat.microphone", name == "Windows default" ? "" : name); ScheduleSave(); return; }
+                if (chatFillMics != null) chatFillMics();
+                if (name == "Windows default") { chatMicCombo.SelectedIndex = 0; return; }
+                for (int i = 1; i < chatMicCombo.Items.Count; i++)
+                    if ((string)chatMicCombo.Items[i] == name) { chatMicCombo.SelectedIndex = i; return; }
+                return;
             }
             if (a == "chat:mic:next")
             {
@@ -1972,6 +2297,13 @@ namespace OscStats
             {
                 if (chatToCombo != null && chatToCombo.Items.Count > 0) chatToCombo.SelectedIndex = (chatToCombo.SelectedIndex + 1) % chatToCombo.Items.Count;   // saves
                 return;
+            }
+            if (a.StartsWith("chat:conf:"))
+            {
+                int step; if (!int.TryParse(a.Substring(10), out step)) return;
+                int v = Math.Max(0, Math.Min(90, (int)Math.Round(store.GetNum("chat.minConfidence", 0.5) * 100) + step));
+                store.Set("chat.minConfidence", v / 100.0); if (speechConfSlider != null) speechConfSlider.SetSilently(v);
+                ScheduleSave(); return;
             }
             if (a.StartsWith("chat:statussec:"))
             {
@@ -2024,10 +2356,24 @@ namespace OscStats
                     ScheduleSave();
                 }
             }
-            else if (a == "loss") flip(lossSwitch, "tracking.estimateLostTrackers", true);
+            else if (a == "loss") flip(lossSwitch, "tracking.estimateLostTrackers", false);
             else if (a == "cal:use") flip(calUse, "tracking.calibration.enabled", false);
             else if (a == "cal:cont") flip(calCont, "tracking.calibration.continuous", false);
             else if (a == "cal:hide") flip(calHide, "tracking.calibration.hideTargetFromGames", true);
+            else if (a.StartsWith("loss:strset:"))   // the VR panel's strength slider: 0..100
+            {
+                int v; if (!int.TryParse(a.Substring(12), out v)) return;
+                v = Math.Max(0, Math.Min(100, v));
+                store.Set("tracking.lossStrength", v); if (lossStrength != null) lossStrength.SetSilently(v);
+                ScheduleSave();
+            }
+            else if (a.StartsWith("loss:str:"))
+            {
+                int step; if (!int.TryParse(a.Substring(9), out step)) return;
+                int v = Math.Max(0, Math.Min(100, (int)store.GetNum("tracking.lossStrength", 100) + step));
+                store.Set("tracking.lossStrength", v); if (lossStrength != null) lossStrength.SetSilently(v);
+                ScheduleSave();
+            }
             else if (a.StartsWith("cal:check:") || a.StartsWith("cal:mm:"))
             {
                 bool check = a.StartsWith("cal:check:");
@@ -2133,6 +2479,7 @@ namespace OscStats
             RefreshTracking();
             RefreshChat();
             RefreshPlayspace();
+            RefreshVrchat();
             // settings changed from the SteamVR dashboard panel
             string req;
             bool rebuild = false;

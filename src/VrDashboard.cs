@@ -31,7 +31,7 @@ namespace OscStats
         public string CalStatus = "", CalRef = "", CalTarget = "";
         public bool CalBusy, CalEnabled, CalContinuous, CalHide;
         public int CalCheck = 5; public double CalMm = 10;
-        public bool LossOn; public string LossStatus = "";
+        public bool LossOn; public string LossStatus = ""; public int LossStrength = 100;
         // Discord
         public bool DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPopups, DcEmotes, DcRpc;
         public string DcPopupStatus = "";
@@ -39,10 +39,15 @@ namespace OscStats
         public bool ChatListen, ChatToChatbox, ChatTranslate, StatusOn;
         public string ChatTo = "", ChatSpeechStatus = "", ChatPartial = "", StatusNow = "", ChatProvider = "", ChatMic = "";
         public List<string> ChatLines = new List<string>();
-        public int StatusSeconds = 10, StatusCount;
+        public List<string> ChatMics = new List<string>();   // "Windows default" + every microphone
+        public int StatusSeconds = 10, StatusCount, SpeechConf = 50;
         // Playspace
-        public bool SpDrag, SpGravity, SpHideBoundary, SpCenter; public double SpSens = 1, SpGrav = 9.8, SpHeight;
+        public bool SpDrag, SpGravity, SpHideBoundary, SpCenter; public double SpSens = 1, SpGrav = 9.8, SpHeight, SpBedH = 0.6; public bool SpBed;
         public string SpStatus = "", SpFloor = "";
+        // VRChat
+        public bool VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcReply, VcAccept; public double VcEye = double.NaN; public int VcWhitelistCount;
+        public string VcRelaunchStatus = "", VcLastWorld = "", VcAvatarStatus = "", VcAccount = "", VcInviteStatus = "";
+        public bool VcHeightOn; public string VcHeightParam = "Height"; public double VcHeightValue = 0.5;
         // Options
         public bool CheckUpdates; public string Version = "";
 
@@ -53,9 +58,10 @@ namespace OscStats
                 ChatboxPreview, StatusLine, string.Join(",", ModuleTitles.ToArray()), string.Join(",", ModuleEnabled.ConvertAll(x => x ? "1" : "0").ToArray()),
                 OvFit, OvHideBack, OvOpacity, OvWidth, OverlayPreview, BatShow, BatRight, BatHideBack, BatLow, BatWarn,
                 SmoothOn, SmoothHmd, SmoothCtrl, SmoothTrk, SmoothStatus, CalStatus, CalRef, CalTarget, CalBusy, CalEnabled, CalContinuous, CalHide,
-                CalCheck, CalMm, LossOn, LossStatus, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPopups, DcEmotes, DcRpc, DcPopupStatus,
+                CalCheck, CalMm, LossOn, LossStatus, LossStrength, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPopups, DcEmotes, DcRpc, DcPopupStatus,
                 CheckUpdates, Version, ChatListen, ChatToChatbox, ChatTranslate, StatusOn, ChatTo, ChatSpeechStatus, ChatPartial, StatusNow, ChatProvider, ChatMic,
-                string.Join("¦", ChatLines.ToArray()), StatusSeconds, StatusCount, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpHeight, SpStatus, SpFloor })
+                string.Join("¦", ChatLines.ToArray()), string.Join("¦", ChatMics.ToArray()), StatusSeconds, StatusCount, SpeechConf, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpHeight, SpStatus, SpFloor, SpBed, SpBedH,
+                VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcReply, VcAccept, VcEye, VcWhitelistCount, VcRelaunchStatus, VcLastWorld, VcAvatarStatus, VcAccount, VcInviteStatus, VcHeightOn, VcHeightParam, VcHeightValue })
                 b.Append(o).Append('|');
             foreach (VrDevice d in Devices) b.Append(d.Name).Append(d.Percent).Append(d.Charging).Append(d.Show).Append(';');
             return b.ToString();
@@ -77,7 +83,7 @@ namespace OscStats
 
         public static readonly string[][] Pages = {
             new[] { "stats", "STATS" }, new[] { "overlay", "OVERLAY" }, new[] { "devices", "DEVICES" },
-            new[] { "tracking", "TRACKING" }, new[] { "playspace", "PLAYSPACE" }, new[] { "chat", "CHAT" }, new[] { "discord", "DISCORD" }, new[] { "options", "OPTIONS" } };
+            new[] { "tracking", "TRACKING" }, new[] { "playspace", "PLAYSPACE" }, new[] { "chat", "CHAT" }, new[] { "vrchat", "VRCHAT" }, new[] { "discord", "DISCORD" }, new[] { "options", "OPTIONS" } };
         public string Page = "stats";
 
         // The close / clear buttons disarm themselves after 4 s; tells the engine to redraw when that happens.
@@ -120,7 +126,7 @@ namespace OscStats
             KeyValuePair<int, DateTime> cur;
             if (sliderOverride.TryGetValue(dragSlider, out cur) && cur.Key == v) return;
             sliderOverride[dragSlider] = new KeyValuePair<int, DateTime>(v, DateTime.Now);
-            lock (Actions) Actions.Enqueue("dash:smooth:" + dragSlider + ":" + v);
+            lock (Actions) Actions.Enqueue(dragSlider == "vrcheight" ? "dash:vrc:heightset:" + v : dragSlider == "lossstr" ? "dash:loss:strset:" + v : "dash:smooth:" + dragSlider + ":" + v);
             Dirty = true;
         }
         int SliderValue(string name, int saved)
@@ -151,7 +157,9 @@ namespace OscStats
             string a = HitAt(mouse);
             if (a == "arm-quit" && a == pressed) quitArmedUntil = DateTime.Now.AddSeconds(4);   // handled here, no action
             else if (a == "arm-clear" && a == pressed) clearArmedUntil = DateTime.Now.AddSeconds(4);
-            else if (a != null && a == pressed && a.StartsWith("page:")) Page = a.Substring(5);
+            else if (a != null && a == pressed && a.StartsWith("page:")) { Page = a.Substring(5); openMenu = null; }
+            else if (a != null && a == pressed && a.StartsWith("menu:")) openMenu = a == "menu:close" || openMenu == a.Substring(5) ? null : a.Substring(5);
+            else if (a != null && a == pressed && a.StartsWith("dash:chat:mic:set:")) { openMenu = null; lock (Actions) Actions.Enqueue(a); }
             else if (a != null && a == pressed) { if (a == "cal:clear") clearArmedUntil = DateTime.MinValue; lock (Actions) Actions.Enqueue(a); }
             pressed = null; Dirty = true;
         }
@@ -161,7 +169,7 @@ namespace OscStats
         string lastSig;
         public bool Changed(DashState s)
         {
-            string sig = Page + "|" + s.Sig();
+            string sig = Page + "|" + openMenu + "|" + s.Sig();
             if (sig == lastSig) return false;
             lastSig = sig;
             return true;
@@ -174,6 +182,9 @@ namespace OscStats
         }
         RectangleF Screen(RectangleF r) { return new RectangleF(r.X, r.Y + oy, r.Width, r.Height); }
         void AddHit(RectangleF r, string action) { hits.Add(new KeyValuePair<RectangleF, string>(Screen(r), action)); }
+        // a dropdown is drawn over the page, so its hits are checked first
+        void AddHitTop(RectangleF r, string action) { hits.Insert(0, new KeyValuePair<RectangleF, string>(Screen(r), action)); }
+        string openMenu;   // the dropdown that's open ("mic"), or null
         bool Hover(RectangleF r) { return Screen(r).Contains(mouse); }
 
         // ---- drawing
@@ -230,6 +241,7 @@ namespace OscStats
                     case "tracking": RenderTracking(g, s, section, body, small, pill); break;
                     case "playspace": RenderPlayspace(g, s, section, body, small, pill); break;
                     case "chat": RenderChat(g, s, section, body, small, pill); break;
+                    case "vrchat": RenderVrchat(g, s, section, body, small, pill); break;
                     case "discord": RenderDiscord(g, s, section, body, small, pill); break;
                     case "options": RenderOptions(g, s, section, body, small, pill); break;
                     default: RenderStats(g, s, section, body, small, pill); break;
@@ -412,11 +424,26 @@ namespace OscStats
                 using (SolidBrush b = new SolidBrush(Text)) g.FillEllipse(b, fx - k / 2, track.Y + track.Height / 2 - k / 2, k, k);
                 sliderRects[keys[i]] = track;
                 AddHit(hit, "slider:" + keys[i]);
-                y += 98;
+                y += 88;
             }
             Button(g, pill, new RectangleF(left.X + 24, y + 4, 300, 52), "RESET  30 / 10 / 30", false, "dash:smooth:reset");
             y += 62;
-            y = SwitchRow(g, body, left, y, "Estimate lost trackers", s.LossOn, "dash:loss", 52);
+            int lv = SliderValue("lossstr", s.LossStrength);
+            y = SwitchRow(g, body, left, y, "Estimate lost trackers  " + lv + "%", s.LossOn, "dash:loss", 52);
+            // estimation strength: drag slider, like the smoothing ones
+            {
+                RectangleF hit = new RectangleF(left.X + 24, y - 6, left.Width - 48, 44);
+                RectangleF track = new RectangleF(hit.X + 14, hit.Y + hit.Height / 2 - 6, hit.Width - 28, 12);
+                FillRound(g, track, 6, Off, Off);
+                float fx = track.X + track.Width * lv / 100f;
+                Color lc = s.LossOn ? Accent : Muted;
+                if (lv > 0) FillRound(g, new RectangleF(track.X, track.Y, Math.Max(12, fx - track.X), track.Height), 6, lc, lc);
+                float kk = Hover(hit) || dragSlider == "lossstr" ? 34 : 30;
+                using (SolidBrush b = new SolidBrush(Text)) g.FillEllipse(b, fx - kk / 2, track.Y + track.Height / 2 - kk / 2, kk, kk);
+                sliderRects["lossstr"] = track;
+                AddHit(hit, "slider:lossstr");
+            }
+            y += 46;
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 g.DrawString(s.LossStatus, small, Brush(s.LossStatus.StartsWith("Estimating") ? Warn : Muted), new RectangleF(left.X + 24, y, left.Width - 48, left.Bottom - y - 8), wrap);
 
@@ -460,10 +487,13 @@ namespace OscStats
             Button(g, pill, new RectangleF(left.X + 24, y + 4, left.Width - 48, 64), "RESET SPACE", true, "space:reset");
             y += 84;
             Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 52), "STEAMVR KEYBINDS", false, "bindings");
-            y += 64;
-            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                g.DrawString("Hold the button you bind to “Playspace: drag the space” (e.g. a grip) and pull the world. Your real boundary stays put.", small, Brush(Muted),
-                    new RectangleF(left.X + 24, y, left.Width - 48, left.Bottom - y - 12), wrap);
+            y += 70;
+            // bed: lowered by the bed's height so lying on it puts you on the game's floor
+            g.DrawString("BED", section, Brush(Muted), left.X + 24, y); y += 40;
+            y = SwitchRow(g, body, left, y, "Lying in bed", s.SpBed, "dash:space:bed", 56);
+            float bh = (left.Width - 48 - 12) / 2;
+            Stepper(g, small, pill, new RectangleF(left.X + 24, y + 4, bh + 40, 52), "HEIGHT", s.SpBedH.ToString("0.00") + " m", "dash:space:bedh:-0.05", "dash:space:bedh:0.05");
+            Button(g, pill, new RectangleF(left.X + 24 + bh + 52, y + 4, bh - 40, 52), "MEASURE", false, "space:bedmeasure");
 
             RectangleF right = RightCard;
             FillRound(g, right, 18, Card, Border);
@@ -473,9 +503,14 @@ namespace OscStats
             Stepper(g, small, pill, new RectangleF(right.X + 24, ry + 6, right.Width - 48, 52), "STRENGTH", s.SpGrav.ToString("0.0") + " m/s²", "dash:space:grav:-0.5", "dash:space:grav:0.5");
             ry += 80;
             g.DrawString("SPACE FIX", section, Brush(Muted), right.X + 24, ry); ry += 40;
-            Button(g, pill, new RectangleF(right.X + 24, ry, right.Width - 48, 56), "FIX FLOOR (CONTROLLER ON THE FLOOR)", false, "space:fixfloor");
+            float half = (right.Width - 48 - 12) / 2;
+            Button(g, pill, new RectangleF(right.X + 24, ry, half, 56), "FIX FLOOR", false, "space:fixfloor");
+            Button(g, pill, new RectangleF(right.X + 24 + half + 12, ry, half, 56), "CALIBRATE HEIGHT", false, "space:heightcal");
             ry += 62;
-            g.DrawString(s.SpFloor, small, Brush(s.SpFloor.StartsWith("Put") ? Warn : Muted), right.X + 24, ry); ry += 30;
+            using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+                g.DrawString(s.SpFloor.Length > 0 ? s.SpFloor : "Controller on the floor · height: also stand up straight", small,
+                    Brush(s.SpFloor.StartsWith("Put") ? Warn : Muted), new RectangleF(right.X + 24, ry, right.Width - 48, 28), one);
+            ry += 30;
             ry = SwitchRow(g, body, right, ry, "Hide the boundary", s.SpHideBoundary, "dash:space:hideboundary", 56);
             ry = SwitchRow(g, body, right, ry, "Mark the center", s.SpCenter, "dash:space:center", 56);
             Stepper(g, small, pill, new RectangleF(right.X + 24, ry + 4, right.Width - 48, 52), "HEIGHT", (s.SpHeight >= 0 ? "+" : "") + s.SpHeight.ToString("0.00") + " m", "dash:space:height:-0.05", "dash:space:height:0.05");
@@ -489,13 +524,17 @@ namespace OscStats
             float y = left.Y + 18;
             g.DrawString("SPEECH TO TEXT", section, Brush(Muted), left.X + 24, y); y += 40;
             y = SwitchRow(g, body, left, y, "Listen", s.ChatListen, "dash:chat:listen", 50);
-            // microphone
+            // microphone: a dropdown (the list opens over the page, below)
+            RectangleF micField;
             using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center })
             {
                 g.DrawString("MIC", small, Brush(Muted), left.X + 24, y + 12);
-                RectangleF mc = new RectangleF(left.Right - 24 - 120, y + 2, 120, 40);
-                g.DrawString(s.ChatMic, small, Brush(Text), new RectangleF(left.X + 74, y + 2, mc.X - left.X - 84, 40), one);
-                Button(g, pill, mc, "CHANGE", false, "dash:chat:mic:next");
+                micField = new RectangleF(left.X + 74, y + 2, left.Right - 24 - (left.X + 74), 40);
+                bool open = openMenu == "mic";
+                FillRound(g, micField, 10, Hover(micField) || open ? CardHover : Bg, open ? Accent : Border);
+                g.DrawString(s.ChatMic, small, Brush(Text), new RectangleF(micField.X + 12, micField.Y, micField.Width - 52, micField.Height), one);
+                Center(g, open ? "▴" : "▾", pill, open ? Accent : Muted, new RectangleF(micField.Right - 40, micField.Y, 36, micField.Height));
+                AddHit(micField, "menu:mic");
             }
             y += 48;
             y = SwitchRow(g, body, left, y, "Send to chatbox", s.ChatToChatbox, "dash:chat:tochat", 50);
@@ -542,6 +581,32 @@ namespace OscStats
             Stepper(g, small, pill, new RectangleF(right.X + 24, ry, right.Width - 48, 52), "CHANGE EVERY", s.StatusSeconds + " s", "dash:chat:statussec:-5", "dash:chat:statussec:5");
             ry += 66;
             g.DrawString(s.StatusCount + " message" + (s.StatusCount == 1 ? "" : "s") + " · write them on the desktop window's Chat tab", small, Brush(Muted), right.X + 24, ry);
+            ry += 40;
+            // offline speech: how sure it must be before sending (fewer wrong words when higher)
+            Stepper(g, small, pill, new RectangleF(right.X + 24, ry, right.Width - 48, 52), "SPEECH ACCURACY FILTER", s.SpeechConf + "%", "dash:chat:conf:-10", "dash:chat:conf:10");
+
+            // the open mic dropdown, drawn last so it's on top
+            if (openMenu == "mic")
+            {
+                AddHitTop(new RectangleF(0, -ContentY, W, H), "menu:close");   // a click anywhere else closes it
+                const float rowH = 50;
+                int count = Math.Max(1, s.ChatMics.Count);
+                float maxH = H - ContentY - (micField.Bottom + 6) - 16;
+                int visible = Math.Max(1, Math.Min(count, (int)(maxH / rowH)));
+                RectangleF list = new RectangleF(micField.X, micField.Bottom + 6, Math.Max(micField.Width, 520), visible * rowH + 12);
+                using (SolidBrush shadow = new SolidBrush(Color.FromArgb(120, 0, 0, 0))) g.FillRectangle(shadow, list.X + 6, list.Y + 8, list.Width, list.Height);
+                FillRound(g, list, 12, Card, Accent);
+                using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center })
+                    for (int i = 0; i < visible && i < s.ChatMics.Count; i++)
+                    {
+                        string name = s.ChatMics[i];
+                        RectangleF row = new RectangleF(list.X + 6, list.Y + 6 + i * rowH, list.Width - 12, rowH - 4);
+                        bool cur = name == s.ChatMic;
+                        if (Screen(row).Contains(mouse) || cur) FillRound(g, row, 8, cur ? AccentDim : CardHover, cur ? AccentDim : CardHover);
+                        g.DrawString((cur ? "✓  " : "     ") + name, small, Brush(cur ? Accent : Text), new RectangleF(row.X + 10, row.Y, row.Width - 20, row.Height), one);
+                        AddHitTop(row, "dash:chat:mic:set:" + name);
+                    }
+            }
         }
 
         // ---- DISCORD: mute / deafen / push-to-talk (left), popups + presence (right)
@@ -574,6 +639,57 @@ namespace OscStats
             ry += 80;
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 g.DrawString(s.DcPopupStatus, small, Brush(Muted), new RectangleF(right.X + 24, ry, right.Width - 48, right.Bottom - ry - 12), wrap);
+        }
+
+        // ---- VRCHAT: crash relaunch + avatar height (left), invites (right)
+        void RenderVrchat(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
+        {
+            RectangleF left = LeftCard;
+            FillRound(g, left, 18, Card, Border);
+            float y = left.Y + 18;
+            g.DrawString("CRASH RELAUNCH", section, Brush(Muted), left.X + 24, y); y += 44;
+            y = SwitchRow(g, body, left, y, "Relaunch after a crash", s.VcRelaunch, "dash:vrc:relaunch");
+            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+                g.DrawString(s.VcRelaunchStatus + (s.VcLastWorld.Length > 0 ? "\nLast world: " + s.VcLastWorld : ""), small,
+                    Brush(s.VcRelaunchStatus.StartsWith("VRChat crashed") || s.VcRelaunchStatus.StartsWith("Relaunching") ? Warn : Muted), new RectangleF(left.X + 24, y, left.Width - 48, 56), wrap);
+            y += 62;
+            Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 56), "REJOIN LAST INSTANCE", false, "vrc:rejoin");
+            y += 80;
+            g.DrawString("AVATAR HEIGHT", section, Brush(Muted), left.X + 24, y); y += 44;
+            y = SwitchRow(g, body, left, y, "Read avatar height", s.VcAvatar, "dash:vrc:avatar");
+            using (Font big = new Font("Segoe UI Semibold", 40f, GraphicsUnit.Pixel))
+                g.DrawString(double.IsNaN(s.VcEye) ? "--" : s.VcEye.ToString("0.00") + " m", big, Brush(Accent), left.X + 24, y);
+            using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+                g.DrawString("eye height · " + s.VcAvatarStatus, small, Brush(Muted), new RectangleF(left.X + 24, y + 58, left.Width - 48, 26), one);
+            y += 92;
+            // change it through the avatar's own height parameter
+            int hv = SliderValue("vrcheight", (int)Math.Round(s.VcHeightValue * 100));
+            y = SwitchRow(g, body, left, y, "Set height (" + s.VcHeightParam + ")  " + hv + "%", s.VcHeightOn, "dash:vrc:heighton", 52);
+            // drag slider, like the Tracking page's
+            RectangleF hit = new RectangleF(left.X + 24, y - 4, left.Width - 48, 48);
+            RectangleF track = new RectangleF(hit.X + 14, hit.Y + hit.Height / 2 - 6, hit.Width - 28, 12);
+            FillRound(g, track, 6, Off, Off);
+            float fx = track.X + track.Width * hv / 100f;
+            Color hc = s.VcHeightOn ? Accent : Muted;
+            if (hv > 0) FillRound(g, new RectangleF(track.X, track.Y, Math.Max(12, fx - track.X), track.Height), 6, hc, hc);
+            float kk = Hover(hit) || dragSlider == "vrcheight" ? 34 : 30;
+            using (SolidBrush b = new SolidBrush(Text)) g.FillEllipse(b, fx - kk / 2, track.Y + track.Height / 2 - kk / 2, kk, kk);
+            sliderRects["vrcheight"] = track;
+            AddHit(hit, "slider:vrcheight");
+
+            RectangleF right = RightCard;
+            FillRound(g, right, 18, Card, Border);
+            float ry = right.Y + 18;
+            g.DrawString("INVITES", section, Brush(Muted), right.X + 24, ry); ry += 40;
+            using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+                g.DrawString(s.VcAccount, small, Brush(s.VcLoggedIn ? Accent : Warn), new RectangleF(right.X + 24, ry, right.Width - 48, 28), one);
+            ry += 34;
+            ry = SwitchRow(g, body, right, ry, "Auto invite (" + s.VcWhitelistCount + " on the list)", s.VcAutoInvite, "dash:vrc:autoinvite", 58);
+            ry = SwitchRow(g, body, right, ry, "Reply to others", s.VcReply, "dash:vrc:reply", 58);
+            ry = SwitchRow(g, body, right, ry, "Accept whitelist invites", s.VcAccept, "dash:vrc:accept", 58);
+            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+                g.DrawString(s.VcInviteStatus.Length > 0 ? s.VcInviteStatus : "The whitelist and your reply message are set in the desktop window.", small, Brush(Muted),
+                    new RectangleF(right.X + 24, ry, right.Width - 48, 52), wrap);
         }
 
         // ---- OPTIONS: app (left), colors (right)

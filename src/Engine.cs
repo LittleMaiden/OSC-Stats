@@ -75,6 +75,16 @@ namespace OscStats
         public readonly Calibrator Calibration = new Calibrator();
         public readonly ChatFeatures Chat = new ChatFeatures();
         public readonly Playspace Space = new Playspace();
+        public readonly VrcFeatures Vrc = new VrcFeatures();
+        DateTime nextMicScan; List<string> micNames = new List<string>();
+
+        // a popup in VR (same style as Discord's), e.g. for the VRChat tab
+        public void PopupNote(string title, string text)
+        {
+            System.Web.Script.Serialization.JavaScriptSerializer js = new System.Web.Script.Serialization.JavaScriptSerializer();
+            string inner = js.Serialize(new Dictionary<string, object> { { "title", title }, { "content", text }, { "timeout", 6 } });
+            Popups.Handle(js.Serialize(new Dictionary<string, object> { { "command", "SendNotification" }, { "jsonData", inner } }), false);
+        }
         int boundaryApplied = -1;   // last "hide the boundary" value applied (-1 = not yet)
 
         // the boundary visual: only changed when you flip the switch (restores what you had before)
@@ -170,6 +180,7 @@ namespace OscStats
         {
             BaseDir = baseDir;
             CfgPath = Path.Combine(baseDir, "config.json");
+            Vrc.Notify = (title, text) => { try { PopupNote(title, text); } catch { } };
         }
 
         public void SetOverlayVisible(bool v) { overlayRequest = v ? 1 : 0; }
@@ -290,6 +301,7 @@ namespace OscStats
                     UpdateDevices(vr, cfg);
                     UpdateSmoothing(vr, cfg);
                     if (vr.Connected) { Space.Start(vr, () => cfg); ApplyBoundary(cfg); }
+                    Vrc.Start(() => cfg, () => vrcVideo.Instance, () => VrchatStatus);
                     if (vr.Connected) { calWasConnected = true; try { Calibration.Tick(cfg); } catch (Exception e) { Calibration.Status = "Calibration error: " + e.Message; } }
                     else if (calWasConnected) { calWasConnected = false; Calibration.Reset(); Calibration.Status = "SteamVR isn't running"; }
                     // Discord: window buttons, SteamVR buttons, push-to-talk, auto push-to-talk in VR
@@ -365,6 +377,9 @@ namespace OscStats
                             else if (act == "chat:status:next") Chat.NextStatus();
                             else if (act == "space:reset") Space.RequestReset();
                             else if (act == "space:fixfloor") Space.RequestFixFloor();
+                            else if (act == "space:heightcal") Space.RequestHeightCal();
+                            else if (act == "space:bedmeasure") Space.RequestBedMeasure();
+                            else if (act == "vrc:rejoin") Vrc.RequestRejoin();
                             else if (act == "test-popup") Popups.Handle("{\"command\":\"SendNotification\",\"jsonData\":\"{\\\"title\\\":\\\"OSC Stats\\\",\\\"content\\\":\\\"This is how Discord messages will pop up in VR.\\\",\\\"timeout\\\":5}\"}", false);
                             else if (act == "cal:calibrate") { if (Calibration.Busy) Calibration.RequestCancel(); else Calibration.RequestCalibrate(); }
                             else if (act == "cal:clear") Calibration.RequestClear();
@@ -438,7 +453,9 @@ namespace OscStats
                         // video loaded in an in-game video player (from VRChat's log)
                         vrcVideo.Enabled = cfg.ModuleIds.Contains("vrcvideo") && cfg.ModuleEnabled[cfg.ModuleIds.IndexOf("vrcvideo")];
                         // the instance you're in (from VRChat's log + VRChat's world API for the player limit)
-                        vrcVideo.InstanceEnabled = cfg.ModuleIds.Contains("instance") && cfg.ModuleEnabled[cfg.ModuleIds.IndexOf("instance")];
+                        // also tracked whenever the VRChat tab needs it (crash relaunch, invites), even with the card off
+                        vrcVideo.InstanceEnabled = cfg.ModuleIds.Contains("instance") && cfg.ModuleEnabled[cfg.ModuleIds.IndexOf("instance")] ||
+                                                   cfg.VrcRelaunch || cfg.VrcAutoInvite || cfg.VrcAcceptInvites;
                         InstanceInfo inst = vrcVideo.Instance;
                         values["worldName"] = inst == null ? null : NowPlaying.Clip(inst.WorldName ?? "", 40);
                         values["instanceType"] = inst == null ? null : inst.Type;
@@ -447,6 +464,8 @@ namespace OscStats
                         values["players"] = inst == null ? null : inst.Players.ToString(CultureInfo.InvariantCulture);
                         values["playersMax"] = inst == null ? null : (inst.Capacity > 0 ? inst.Capacity.ToString(CultureInfo.InvariantCulture) : "?");
                         values["playersSoft"] = inst == null ? null : (inst.SoftCapacity > 0 ? inst.SoftCapacity.ToString(CultureInfo.InvariantCulture) : "?");
+                        double eye = Vrc.Avatar.EyeHeight;
+                        values["avatarHeight"] = vpid != 0 && !double.IsNaN(eye) ? eye.ToString("0.00", CultureInfo.InvariantCulture) : null;
 
                         VideoInfo vid = vrcVideo.Current;
                         if (vid != null && string.IsNullOrEmpty(vid.Title)) vid = null;   // nothing with a real name: hide the line
@@ -651,19 +670,29 @@ namespace OscStats
             s.DcPopupStatus = "Popups: " + (Popups.Status ?? "");
             // Chat
             s.ChatListen = cfg.ChatListen; s.ChatToChatbox = cfg.ChatToChatbox; s.ChatTranslate = cfg.Translate;
+            // microphones for the VR panel's dropdown (re-scanned every 5 s while the panel is open)
+            if (DateTime.Now >= nextMicScan) { nextMicScan = DateTime.Now.AddSeconds(5); try { micNames = Mics.List().ConvertAll(m => m.Name); } catch { } }
+            s.ChatMics = new List<string> { "Windows default" }; s.ChatMics.AddRange(micNames);
             s.ChatTo = Langs.Name(cfg.TransTo); s.ChatMic = string.IsNullOrEmpty(cfg.ChatMic) ? "Windows default" : cfg.ChatMic; s.ChatSpeechStatus = Chat.Speech.Status ?? ""; s.ChatPartial = Chat.Partial ?? "";
             foreach (string[] p in Translator.Providers) if (p[0] == cfg.TransProvider) s.ChatProvider = p[1].Split(' ')[0];
             List<ChatLine> hist = Chat.History();
             for (int i = Math.Max(0, hist.Count - 6); i < hist.Count; i++)
                 s.ChatLines.Add(hist[i].Text + (string.IsNullOrEmpty(hist[i].Translation) ? "" : "  →  " + hist[i].Translation));
-            s.StatusOn = cfg.StatusOn; s.StatusNow = Chat.CurrentStatus(cfg) ?? ""; s.StatusSeconds = cfg.StatusSeconds;
+            s.StatusOn = cfg.StatusOn; s.StatusNow = Chat.CurrentStatus(cfg) ?? ""; s.StatusSeconds = cfg.StatusSeconds; s.SpeechConf = (int)Math.Round(cfg.SpeechMinConfidence * 100);
             s.StatusCount = cfg.StatusMessages.FindAll(m => m.Trim().Length > 0).Count;
             // Playspace
             s.SpDrag = cfg.DragEnabled; s.SpGravity = cfg.GravityOn; s.SpHideBoundary = cfg.HideBoundary; s.SpCenter = cfg.MarkCenter;
-            s.SpSens = cfg.DragSensitivity; s.SpGrav = cfg.Gravity; s.SpHeight = cfg.SpaceHeight; s.SpStatus = Space.Status ?? ""; s.SpFloor = Space.FixFloorStatus ?? "";
+            s.SpSens = cfg.DragSensitivity; s.SpGrav = cfg.Gravity; s.SpHeight = cfg.SpaceHeight; s.SpBed = cfg.BedOn; s.SpBedH = cfg.BedHeight;s.SpStatus = Space.Status ?? ""; s.SpFloor = Space.FixFloorStatus ?? "";
+            // VRChat
+            s.VcRelaunch = cfg.VrcRelaunch; s.VcRelaunchStatus = Vrc.RelaunchStatus ?? ""; s.VcLastWorld = Vrc.LastWorld ?? "";
+            s.VcHeightOn = cfg.VrcHeightOn; s.VcHeightParam = Vrc.HeightParam.Length > 0 ? Vrc.HeightParam : (VrcFeatures.IsAuto(cfg.VrcHeightParam) ? "auto" : cfg.VrcHeightParam); s.VcHeightValue = cfg.VrcHeightValue;
+            s.VcAvatar = cfg.VrcAvatarOsc; s.VcEye = Vrc.Avatar.EyeHeight; s.VcAvatarStatus = Vrc.Avatar.Status ?? "";
+            s.VcAccount = Vrc.Api.Status ?? ""; s.VcLoggedIn = Vrc.Api.LoggedIn;
+            s.VcAutoInvite = cfg.VrcAutoInvite; s.VcReply = cfg.VrcReplyOthers; s.VcAccept = cfg.VrcAcceptInvites; s.VcInviteStatus = Vrc.Api.InviteStatus ?? "";
+            s.VcWhitelistCount = cfg.VrcWhitelist.FindAll(w => w.Trim().Length > 0).Count;
             // Options
             s.CheckUpdates = cfg.CheckUpdates; s.Version = Updater.CurrentText;
-            s.LossOn = cfg.LossPrediction; s.LossStatus = Calibration.DriverFound ? (Calibration.LossStatus ?? "") : "Needs Space Calibrator's driver";
+            s.LossOn = cfg.LossPrediction; s.LossStrength = cfg.LossStrength; s.LossStatus = Calibration.DriverFound ? (Calibration.LossStatus ?? "") : "Needs Space Calibrator's driver";
             foreach (CalDevice d in Calibration.Devices)
             {
                 if (d.Serial == cfg.CalRefSerial) s.CalRef = d.Name;

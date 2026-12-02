@@ -54,7 +54,8 @@ namespace OscStats
         // Tracking tab: space calibration (target tracking system -> headset's system)
         public bool CalEnabled = false, CalContinuous = false, CalHideTarget = true;
         public int CalCheckSeconds = 5;                       // continuous: how often it checks
-        public bool LossPrediction = true;                    // estimate where trackers are while they've lost tracking
+        public bool LossPrediction = false;
+        public int LossStrength = 100;   // 0 = lost trackers stay where they were, 100 = they fully follow you                   // estimate where trackers are while they've lost tracking
         // colors (window + SteamVR panel)
         public string ColAccent = Theme.DefAccent, ColBg = Theme.DefBg, ColCard = Theme.DefCard, ColText = Theme.DefText;
         public bool CheckUpdates = true;
@@ -65,8 +66,18 @@ namespace OscStats
         // Playspace tab
         public bool DragEnabled = true, GravityOn = true, HideBoundary = false, MarkCenter = false;
         public double DragSensitivity = 1.0, Gravity = 9.8, BoundaryFadeBefore = 0.7;
-        public double SpaceHeight = 0;   // metres you're raised (never negative)
-        public double SpeechHoldSeconds = 8;
+        public double SpaceHeight = 0;   // metres you're raised (negative = lowered)
+        public bool BedOn = false;       // lying in bed: you're lowered by the bed's height, so the bed is the game's floor
+        public double BedHeight = 0.6;   // metres from the floor to the top of the bed
+        // VRChat tab
+        public bool VrcRelaunch = true, VrcAvatarOsc = true, VrcAutoInvite = false, VrcReplyOthers = false, VrcAcceptInvites = false;
+        public int VrcRelaunchDelay = 5, VrcReplySlot = 0;
+        // avatar height through the avatar's own height/scale parameter (VRChat's scaling can't be set from outside)
+        public bool VrcHeightOn = false; public string VrcHeightParam = "auto"; public double VrcHeightValue = 0.5;
+        public List<string> VrcWhitelist = new List<string>();        public double SpeechHoldSeconds = 8;
+        public double SpeechMinConfidence = 0.5;          // offline engine: drop guesses below this (0..0.9)
+        public bool SpeechAutoGain = true;                // boost a quiet microphone
+        public List<string> SpeechPhrases = new List<string>();   // your own words / phrases
         public string TransProvider = "mymemory", TransKey = "", TransServer = "", TransFrom = "auto", TransTo = "en";
         public int StatusSeconds = 10;
         public List<string> StatusMessages = new List<string>();
@@ -225,8 +236,26 @@ namespace OscStats
                 c.Gravity = Math.Max(0.5, Math.Min(30, Num(ps, "gravityStrength", c.Gravity)));
                 c.HideBoundary = Bool(ps, "hideBoundary", c.HideBoundary);
                 c.MarkCenter = Bool(ps, "markCenter", c.MarkCenter);
-                c.SpaceHeight = Math.Max(0, Math.Min(2, Num(ps, "height", c.SpaceHeight)));
+                c.SpaceHeight = Math.Max(-2, Math.Min(2, Num(ps, "height", c.SpaceHeight)));
+                c.BedOn = Bool(ps, "bed", c.BedOn);
+                c.BedHeight = Math.Max(0, Math.Min(1.5, Num(ps, "bedHeight", c.BedHeight)));
                 c.BoundaryFadeBefore = Num(ps, "boundaryFadeBefore", c.BoundaryFadeBefore);
+            }
+
+            if (d.TryGetValue("vrchat", out o) && o is Dictionary<string, object>)
+            {
+                Dictionary<string, object> vc = (Dictionary<string, object>)o;
+                c.VrcRelaunch = Bool(vc, "relaunch", c.VrcRelaunch);
+                c.VrcRelaunchDelay = Math.Max(0, Math.Min(60, (int)Num(vc, "relaunchDelaySeconds", c.VrcRelaunchDelay)));
+                c.VrcAvatarOsc = Bool(vc, "avatarHeight", c.VrcAvatarOsc);
+                c.VrcAutoInvite = Bool(vc, "autoInvite", c.VrcAutoInvite);
+                c.VrcReplyOthers = Bool(vc, "replyOthers", c.VrcReplyOthers);
+                c.VrcReplySlot = Math.Max(0, Math.Min(11, (int)Num(vc, "replySlot", c.VrcReplySlot)));
+                c.VrcAcceptInvites = Bool(vc, "acceptInvites", c.VrcAcceptInvites);
+                c.VrcWhitelist = Lines(vc, "whitelist");
+                c.VrcHeightOn = Bool(vc, "heightParamOn", c.VrcHeightOn);
+                c.VrcHeightParam = Str(vc, "heightParam", c.VrcHeightParam).Trim();
+                c.VrcHeightValue = Math.Max(0, Math.Min(1, Num(vc, "heightValue", c.VrcHeightValue)));
             }
 
             if (d.TryGetValue("chat", out o) && o is Dictionary<string, object>)
@@ -238,6 +267,9 @@ namespace OscStats
                 c.ChatMic = Str(ch, "microphone", c.ChatMic);
                 c.ChatToChatbox = Bool(ch, "toChatbox", c.ChatToChatbox);
                 c.SpeechHoldSeconds = Math.Max(2, Math.Min(60, Num(ch, "holdSeconds", c.SpeechHoldSeconds)));
+                c.SpeechMinConfidence = Math.Max(0, Math.Min(0.9, Num(ch, "minConfidence", c.SpeechMinConfidence)));
+                c.SpeechAutoGain = Bool(ch, "autoGain", c.SpeechAutoGain);
+                c.SpeechPhrases = Lines(ch, "phrases");
                 c.ChatOutput = Str(ch, "output", c.ChatOutput);
                 c.Translate = Bool(ch, "translate", c.Translate);
                 c.TransProvider = Str(ch, "provider", c.TransProvider);
@@ -276,6 +308,7 @@ namespace OscStats
                 c.SmoothControllers = Math.Max(0, Math.Min(100, (int)Num(tr, "controllers", c.SmoothControllers)));
                 c.SmoothTrackers = Math.Max(0, Math.Min(100, (int)Num(tr, "trackers", c.SmoothTrackers)));
                 c.LossPrediction = Bool(tr, "estimateLostTrackers", c.LossPrediction);
+                c.LossStrength = Math.Max(0, Math.Min(100, (int)Num(tr, "lossStrength", c.LossStrength)));
                 object co;
                 if (tr.TryGetValue("calibration", out co) && co is Dictionary<string, object>)
                 {

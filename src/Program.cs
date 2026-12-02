@@ -7,8 +7,8 @@ using System.Threading;
 using System.Windows.Forms;
 
 // The app version. Bump it for every GitHub release (the release tag is "v" + this, e.g. v1.0.0).
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
 [assembly: System.Reflection.AssemblyTitle("OSC Stats")]
 [assembly: System.Reflection.AssemblyProduct("OSC Stats")]
 
@@ -94,6 +94,9 @@ namespace OscStats
             }
 
             try { SetProcessDPIAware(); } catch { }
+            // a bug in one control shouldn't close the whole app (and pull your playspace / calibration with it)
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (s, e) => { try { Engine.Log("Window error (kept running): " + e.Exception.GetType().Name + ": " + e.Exception.Message); } catch { } };
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             using (System.Drawing.Graphics g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) Theme.Scale = g.DpiX / 96f;

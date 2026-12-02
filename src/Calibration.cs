@@ -285,9 +285,16 @@ namespace OscStats
                 // estimate: same spot relative to the headset's body-turn as just before the loss
                 double[] yNow = YawOnly(h.Q);
                 double[] eq = M.Norm(M.QMul(yNow, tr.RelQ)), ep = M.Add(h.P, M.Rot(yNow, tr.RelP));
-                if (fresh && r.Result == 300)   // rotation still tracked: keep the tracker's own rotation
+                double[] fq, fp; ToWorld(d, r, out fq, out fp);   // where it is frozen right now
+                if (fresh && r.Result == 300) eq = fq;   // rotation still tracked: keep the tracker's own rotation
+                // strength: 0 = stays where it froze, 100 = fully follows you; in between it follows part of the way
+                double k = Math.Max(0, Math.Min(100, c.LossStrength)) / 100.0;
+                if (k < 0.999)
                 {
-                    double[] wq, wp; ToWorld(d, r, out wq, out wp); eq = wq;
+                    ep = M.Add(fp, M.Scale(M.Sub(ep, fp), k));
+                    double dot = fq[0] * eq[0] + fq[1] * eq[1] + fq[2] * eq[2] + fq[3] * eq[3];
+                    double sgn = dot < 0 ? -1 : 1;   // shortest way round
+                    eq = M.Norm(new[] { fq[0] + (sgn * eq[0] - fq[0]) * k, fq[1] + (sgn * eq[1] - fq[1]) * k, fq[2] + (sgn * eq[2] - fq[2]) * k, fq[3] + (sgn * eq[3] - fq[3]) * k });
                 }
                 // offset that moves the (frozen) raw pose to the estimate: q = e * raw^-1, t = pE - q * pRaw
                 double[] tq = M.Norm(M.QMul(eq, M.Conj(r.Q)));
@@ -546,6 +553,7 @@ namespace OscStats
     {
         public static double[] Add(double[] a, double[] b) { return new[] { a[0] + b[0], a[1] + b[1], a[2] + b[2] }; }
         public static double[] Sub(double[] a, double[] b) { return new[] { a[0] - b[0], a[1] - b[1], a[2] - b[2] }; }
+        public static double[] Scale(double[] a, double k) { return new[] { a[0] * k, a[1] * k, a[2] * k }; }
         public static double Len(double[] a) { return Math.Sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); }
         public static double[] Conj(double[] q) { return new[] { q[0], -q[1], -q[2], -q[3] }; }
         public static double[] Norm(double[] q)

@@ -38,6 +38,7 @@ namespace OscStats
     public class InstanceInfo
     {
         public string WorldId, WorldName, InstanceId, Type, Region;
+        public string Location;   // full "wrld_...:12345~private(usr_...)~region(eu)", for rejoining / inviting
         public volatile int Players;
         public volatile int Capacity, SoftCapacity;   // 0 = not known (yet)
         public readonly System.Collections.Generic.HashSet<string> Ids = new System.Collections.Generic.HashSet<string>();
@@ -82,6 +83,7 @@ namespace OscStats
         {
             InstanceInfo i = new InstanceInfo();
             i.WorldId = worldId;
+            i.Location = worldId + ":" + tags;
             int t = tags.IndexOf('~');
             i.InstanceId = t > 0 ? tags.Substring(0, t) : tags;
             i.Type = TypeOf(tags); i.Region = RegionOf(tags);
