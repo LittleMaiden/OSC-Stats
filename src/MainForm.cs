@@ -1676,16 +1676,16 @@ namespace OscStats
             SettingsSection f = new SettingsSection("Space fix", null);
             FlatButton fix = new FlatButton("Fix floor", false);
             fix.Click += delegate { engine.Space.RequestFixFloor(); };
-            f.Row("Fix floor", "Click, put either controller on the floor, then hold trigger + grip together for 3 seconds", fix);
+            f.Row("Fix floor", "Click, put either controller on the floor, then hold the calibration keybind for 3 seconds (trigger by default)", fix);
             FlatButton hcal = new FlatButton("Calibrate height", false);
             hcal.Click += delegate { engine.Space.RequestHeightCal(); };
-            f.Row("Height calibration", "Click, hold trigger + grip on the floor controller for 3 seconds, then release and stand straight for another 3 seconds", hcal);
+            f.Row("Height calibration", "Click, hold the calibration keybind on the floor controller for 3 seconds, then release and stand straight for another 3 seconds", hcal);
             BoolSetting(f, "Automatic height calibration", "After Fix Floor captures the floor, automatically continue into the 3-second stand-up height phase", "playspace.autoHeightCalibration", false);
             FlatButton floorHelp = new FlatButton("?", false); floorHelp.Width = Theme.S(36);
             floorHelp.Click += delegate
             {
                 PromptDialog.Ask(this, "How floor calibration works",
-                    "Fix Floor:\n1. Click Fix floor.\n2. Put either controller on the real floor.\n3. Hold trigger + grip together on that controller for 3 seconds and keep it still.\n\nReleasing either control early resets the hold. The controller vibrates when selected and when the floor is captured. This SteamVR gesture works whether the dashboard is open or closed.\n\nCalibrate Height does the same floor step, then asks you to release the controls and stand upright for another 3 seconds. Automatic height calibration makes Fix Floor continue into that stand-up phase too.", "Got it");
+                    "Fix Floor:\n1. Click Fix floor.\n2. Put either controller on the real floor.\n3. Hold the Playspace calibration keybind on that controller for 3 seconds and keep it still. Trigger is bound by default, and you can remap it in SteamVR Controller Bindings.\n\nReleasing the keybind early resets the hold. The controller vibrates when selected and when the floor is captured. This works whether the dashboard is open or closed.\n\nCalibrate Height does the same floor step, then asks you to release the keybind and stand upright for another 3 seconds. Automatic height calibration makes Fix Floor continue into that stand-up phase too.", "Got it");
             };
             f.Row("How to use", "Floor and height calibration instructions", floorHelp);
             floorStatus = Ui.Label("", Theme.Small, Theme.Muted);

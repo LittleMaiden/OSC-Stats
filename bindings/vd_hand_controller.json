@@ -3,10 +3,8 @@
   "bindings": {
     "/actions/oscstats": {
       "sources": [
-        { "path": "/user/hand/left/input/trigger", "mode": "button", "inputs": { "click": { "output": "/actions/oscstats/in/calibrationtrigger" }, "double": { "output": "/actions/oscstats/in/toggleoverlay" } } },
-        { "path": "/user/hand/right/input/trigger", "mode": "button", "inputs": { "click": { "output": "/actions/oscstats/in/calibrationtrigger" }, "double": { "output": "/actions/oscstats/in/toggleoverlay" } } },
-        { "path": "/user/hand/left/input/grip", "mode": "button", "inputs": { "click": { "output": "/actions/oscstats/in/calibrationgrip" } } },
-        { "path": "/user/hand/right/input/grip", "mode": "button", "inputs": { "click": { "output": "/actions/oscstats/in/calibrationgrip" } } }
+        { "path": "/user/hand/left/input/trigger", "mode": "button", "inputs": { "click": { "output": "/actions/oscstats/in/calibrationhold" }, "double": { "output": "/actions/oscstats/in/toggleoverlay" } } },
+        { "path": "/user/hand/right/input/trigger", "mode": "button", "inputs": { "click": { "output": "/actions/oscstats/in/calibrationhold" }, "double": { "output": "/actions/oscstats/in/toggleoverlay" } } }
       ]
     }
   },

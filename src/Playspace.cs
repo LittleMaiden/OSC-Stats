@@ -46,7 +46,7 @@ namespace OscStats
                 floorController = OpenVR.k_unTrackedDeviceIndexInvalid; heightStandPhase = false;
                 floorSamples.Clear(); heightSamples.Clear();
                 FloorCalibrationActive = true; FloorTriggerDetected = FloorStandPhase = false; FloorCalibrationProgress = 0;
-                FixFloorStatus = "Put a controller on the floor, then hold trigger + grip together for 3 seconds";
+                FixFloorStatus = "Put a controller on the floor, then hold the calibration keybind for 3 seconds";
             }
         }
 
@@ -344,7 +344,7 @@ namespace OscStats
                 {
                     floorController = OpenVR.k_unTrackedDeviceIndexInvalid; floorSamples.Clear();
                     FloorTriggerDetected = false; FloorCalibrationProgress = 0;
-                    FixFloorStatus = "Trigger or grip released — hold both continuously for 3 seconds to try again";
+                    FixFloorStatus = "Calibration keybind released — hold it continuously for 3 seconds to try again";
                     return;
                 }
 
@@ -355,7 +355,7 @@ namespace OscStats
                 }
                 double held = (now - triggerHeldAt).TotalSeconds;
                 FloorTriggerDetected = true; FloorCalibrationProgress = Math.Max(0, Math.Min(100, (int)Math.Round(held / 3.0 * 100)));
-                FixFloorStatus = "Keep trigger + grip held and controller still… " + Math.Max(0, 3 - held).ToString("0.0") + " s";
+                FixFloorStatus = "Keep keybind held and controller still… " + Math.Max(0, 3 - held).ToString("0.0") + " s";
                 if (held < 3) return;
                 if (floorSamples.Count < 6) { FixFloorStatus = "Keep holding — waiting for controller tracking…"; return; }
                 if (Spread(floorSamples) > 0.025) { FixFloorStatus = "Keep holding — controller must stay still on the floor…"; return; }
@@ -400,17 +400,14 @@ namespace OscStats
         {
             uint left = OpenVR.System.GetTrackedDeviceIndexForControllerRole(ETrackedControllerRole.LeftHand);
             uint right = OpenVR.System.GetTrackedDeviceIndexForControllerRole(ETrackedControllerRole.RightHand);
-            if (device == left) return vr.CalibrationLeftTriggerHeld && vr.CalibrationLeftGripHeld;
-            if (device == right) return vr.CalibrationRightTriggerHeld && vr.CalibrationRightGripHeld;
+            if (device == left) return vr.CalibrationLeftHeld;
+            if (device == right) return vr.CalibrationRightHeld;
             return false;
         }
 
         string CalibrationInputHint()
         {
-            bool lt = vr.CalibrationLeftTriggerHeld, lg = vr.CalibrationLeftGripHeld, rt = vr.CalibrationRightTriggerHeld, rg = vr.CalibrationRightGripHeld;
-            if ((lt || rt) && !(lt && lg) && !(rt && rg)) return "Trigger detected — hold grip on the same controller too";
-            if ((lg || rg) && !(lt && lg) && !(rt && rg)) return "Grip detected — hold trigger on the same controller too";
-            return "Put a controller on the floor, then hold trigger + grip together for 3 seconds";
+            return "Put a controller on the floor, then hold the calibration keybind for 3 seconds (trigger by default)";
         }
 
         bool TryControllerFloorSample(TrackedDevicePose_t[] poses, uint device, out double floorY)

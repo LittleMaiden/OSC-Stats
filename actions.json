@@ -28,8 +28,7 @@
     { "name": "/actions/oscstats/in/ToggleBattery", "type": "boolean", "requirement": "optional" },
     { "name": "/actions/oscstats/in/SpaceDragLeft", "type": "boolean", "requirement": "optional" },
     { "name": "/actions/oscstats/in/SpaceDragRight", "type": "boolean", "requirement": "optional" },
-    { "name": "/actions/oscstats/in/CalibrationTrigger", "type": "boolean", "requirement": "optional" },
-    { "name": "/actions/oscstats/in/CalibrationGrip", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/CalibrationHold", "type": "boolean", "requirement": "optional" },
     { "name": "/actions/oscstats/in/SpaceReset", "type": "boolean", "requirement": "optional" }
   ],
   "localization": [
@@ -53,8 +52,7 @@
       "/actions/oscstats/in/ToggleBattery": "Show / hide battery overlay",
       "/actions/oscstats/in/SpaceDragLeft": "Playspace: drag the space (hold, left hand)",
       "/actions/oscstats/in/SpaceDragRight": "Playspace: drag the space (hold, right hand)",
-      "/actions/oscstats/in/CalibrationTrigger": "Playspace calibration: trigger",
-      "/actions/oscstats/in/CalibrationGrip": "Playspace calibration: grip",
+      "/actions/oscstats/in/CalibrationHold": "Playspace calibration: hold",
       "/actions/oscstats/in/SpaceReset": "Playspace: reset the space"
     }
   ]

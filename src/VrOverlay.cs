@@ -25,7 +25,9 @@ namespace OscStats
 
         ulong handle;
         ulong actionSet, actToggleOverlay, actToggleChatbox, actCycleAttach, actPauseForChat;
-        ulong actCalibrationTrigger, actCalibrationGrip, sourceLeft, sourceRight;
+        ulong actCalibrationHold, sourceLeft, sourceRight;
+        CalibrationActionDebug calibrationLeftDebug, calibrationRightDebug;
+        RawTriggerDebug rawLeftDebug, rawRightDebug;
         readonly ulong[] actCustom = new ulong[6];
         ulong actDiscordMute, actDiscordDeafen, actDiscordPtt, actDiscordPresence;
         public volatile bool DiscordMutePressed, DiscordDeafenPressed, DiscordPttDown, DiscordPresencePressed;
@@ -87,10 +89,12 @@ namespace OscStats
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/ToggleBattery", ref actToggleBattery);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceDragLeft", ref actDragLeft);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceDragRight", ref actDragRight);
-            OpenVR.Input.GetActionHandle("/actions/oscstats/in/CalibrationTrigger", ref actCalibrationTrigger);
-            OpenVR.Input.GetActionHandle("/actions/oscstats/in/CalibrationGrip", ref actCalibrationGrip);
-            OpenVR.Input.GetInputSourceHandle("/user/hand/left", ref sourceLeft);
-            OpenVR.Input.GetInputSourceHandle("/user/hand/right", ref sourceRight);
+            EVRInputError calibrationHandleError = OpenVR.Input.GetActionHandle("/actions/oscstats/in/CalibrationHold", ref actCalibrationHold);
+            EVRInputError leftSourceError = OpenVR.Input.GetInputSourceHandle("/user/hand/left", ref sourceLeft);
+            EVRInputError rightSourceError = OpenVR.Input.GetInputSourceHandle("/user/hand/right", ref sourceRight);
+            Log("SteamVR calibration input setup: action=" + calibrationHandleError + " handle=" + actCalibrationHold +
+                ", leftSource=" + leftSourceError + " handle=" + sourceLeft +
+                ", rightSource=" + rightSourceError + " handle=" + sourceRight + ".");
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceReset", ref actSpaceReset);
 
             EVROverlayError oerr = OpenVR.Overlay.CreateOverlay(AppKey + ".stats", "OSC Stats", ref handle);
@@ -212,6 +216,8 @@ namespace OscStats
             current = null;
             FreePopup(shown); shown = null;
             AutoLaunchKnown = false;
+            calibrationLeftDebug = new CalibrationActionDebug(); calibrationRightDebug = new CalibrationActionDebug();
+            rawLeftDebug = new RawTriggerDebug(); rawRightDebug = new RawTriggerDebug();
             Log("SteamVR closed; waiting for it to come back.");
         }
 
@@ -251,16 +257,91 @@ namespace OscStats
             // playspace: held while dragging
             DragLeftHeld = IsDown(actDragLeft);
             DragRightHeld = IsDown(actDragRight);
-            CalibrationLeftTriggerHeld = IsDown(actCalibrationTrigger, sourceLeft);
-            CalibrationLeftGripHeld = IsDown(actCalibrationGrip, sourceLeft);
-            CalibrationRightTriggerHeld = IsDown(actCalibrationTrigger, sourceRight);
-            CalibrationRightGripHeld = IsDown(actCalibrationGrip, sourceRight);
+            CalibrationLeftHeld = ReadCalibrationAction("left", sourceLeft, ref calibrationLeftDebug);
+            CalibrationRightHeld = ReadCalibrationAction("right", sourceRight, ref calibrationRightDebug);
+            PollRawTrigger("left", ETrackedControllerRole.LeftHand, ref rawLeftDebug);
+            PollRawTrigger("right", ETrackedControllerRole.RightHand, ref rawRightDebug);
             if (Pressed(actSpaceReset)) ResetSpacePressed = true;
         }
 
         ulong actDragLeft, actDragRight, actSpaceReset;
         public volatile bool DragLeftHeld, DragRightHeld, ResetSpacePressed;
-        public volatile bool CalibrationLeftTriggerHeld, CalibrationLeftGripHeld, CalibrationRightTriggerHeld, CalibrationRightGripHeld;
+        public volatile bool CalibrationLeftHeld, CalibrationRightHeld;
+
+        struct CalibrationActionDebug
+        {
+            public bool Seen, Active, State;
+            public ulong Origin;
+            public EVRInputError Error;
+        }
+
+        struct RawTriggerDebug
+        {
+            public bool Seen, Button;
+            public uint Device;
+            public int Axis, ValueBucket;
+        }
+
+        bool ReadCalibrationAction(string hand, ulong source, ref CalibrationActionDebug previous)
+        {
+            InputDigitalActionData_t data = new InputDigitalActionData_t();
+            EVRInputError error = actCalibrationHold == 0 ? EVRInputError.InvalidHandle :
+                OpenVR.Input.GetDigitalActionData(actCalibrationHold, ref data, (uint)Marshal.SizeOf(typeof(InputDigitalActionData_t)), source);
+            if (!previous.Seen || error != previous.Error || data.bActive != previous.Active || data.bState != previous.State ||
+                data.activeOrigin != previous.Origin || data.bChanged)
+            {
+                Log("SteamVR calibration action [" + hand + "]: error=" + error + ", active=" + data.bActive +
+                    ", down=" + data.bState + ", changed=" + data.bChanged + ", origin=" + data.activeOrigin +
+                    ", updateTime=" + data.fUpdateTime.ToString("0.000") + ".");
+            }
+            previous.Seen = true; previous.Error = error; previous.Active = data.bActive;
+            previous.State = data.bState; previous.Origin = data.activeOrigin;
+            return error == EVRInputError.None && data.bActive && data.bState;
+        }
+
+        void PollRawTrigger(string hand, ETrackedControllerRole role, ref RawTriggerDebug previous)
+        {
+            uint device = OpenVR.System.GetTrackedDeviceIndexForControllerRole(role);
+            if (device == OpenVR.k_unTrackedDeviceIndexInvalid || device >= OpenVR.k_unMaxTrackedDeviceCount)
+            {
+                if (!previous.Seen || previous.Device != device)
+                    Log("SteamVR raw trigger [" + hand + "]: no controller device (index=" + device + ").");
+                previous.Seen = true; previous.Device = device; previous.Axis = -1; previous.ValueBucket = -1; previous.Button = false;
+                return;
+            }
+
+            int axis = previous.Seen && previous.Device == device ? previous.Axis : FindTriggerAxis(device);
+            VRControllerState_t state = new VRControllerState_t();
+            bool read = OpenVR.System.GetControllerState(device, ref state, (uint)Marshal.SizeOf(typeof(VRControllerState_t)));
+            ulong triggerMask = 1UL << (int)EVRButtonId.k_EButton_SteamVR_Trigger;
+            bool button = read && (state.ulButtonPressed & triggerMask) != 0;
+            float value = read && axis >= 0 ? ControllerAxis(state, axis).x : 0f;
+            int bucket = (int)Math.Round(Math.Max(0f, Math.Min(1f, value)) * 20f);
+            if (!previous.Seen || previous.Device != device || previous.Axis != axis || previous.Button != button || previous.ValueBucket != bucket)
+            {
+                Log("SteamVR raw trigger [" + hand + "]: device=" + device + ", read=" + read + ", axis=" + axis +
+                    ", analog=" + value.ToString("0.000") + ", button=" + button + ", packet=" + state.unPacketNum + ".");
+            }
+            previous.Seen = true; previous.Device = device; previous.Axis = axis;
+            previous.Button = button; previous.ValueBucket = bucket;
+        }
+
+        static int FindTriggerAxis(uint device)
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                ETrackedPropertyError error = ETrackedPropertyError.TrackedProp_Success;
+                int type = OpenVR.System.GetInt32TrackedDeviceProperty(device,
+                    (ETrackedDeviceProperty)((int)ETrackedDeviceProperty.Prop_Axis0Type_Int32 + i), ref error);
+                if (error == ETrackedPropertyError.TrackedProp_Success && type == (int)EVRControllerAxisType.k_eControllerAxis_Trigger) return i;
+            }
+            return -1;
+        }
+
+        static VRControllerAxis_t ControllerAxis(VRControllerState_t state, int axis)
+        {
+            switch (axis) { case 0: return state.rAxis0; case 1: return state.rAxis1; case 2: return state.rAxis2; case 3: return state.rAxis3; default: return state.rAxis4; }
+        }
 
         // ---- battery overlay (SteamVR devices' battery %)
         ulong batteryHandle, actToggleBattery;
