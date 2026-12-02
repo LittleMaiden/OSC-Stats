@@ -88,7 +88,7 @@ namespace OscStats
             if (engine != "offline")
             {
                 why = StartOnline(language);
-                if (why == null) { Running = true; Status = "Listening (online, " + language + ", Windows' default mic)" + micNote; return; }
+                if (why == null) { Running = true; Status = "Listening (Microsoft online, " + language + ", Windows' default mic)" + micNote; return; }
                 if (engine == "online") { Status = why; return; }
             }
             string w2 = StartOffline(language);
@@ -114,7 +114,7 @@ namespace OscStats
                 Windows.Media.SpeechRecognition.SpeechRecognizer r = new Windows.Media.SpeechRecognition.SpeechRecognizer(new Windows.Globalization.Language(language));
                 r.Constraints.Add(new Windows.Media.SpeechRecognition.SpeechRecognitionTopicConstraint(Windows.Media.SpeechRecognition.SpeechRecognitionScenario.Dictation, "dictation"));
                 Windows.Media.SpeechRecognition.SpeechRecognitionCompilationResult cr = Wait(r.CompileConstraintsAsync());
-                if (cr.Status != Windows.Media.SpeechRecognition.SpeechRecognitionResultStatus.Success) { r.Dispose(); return "online speech: " + cr.Status; }
+                if (cr.Status != Windows.Media.SpeechRecognition.SpeechRecognitionResultStatus.Success) { r.Dispose(); return "Microsoft online speech: " + cr.Status; }
                 r.ContinuousRecognitionSession.AutoStopSilenceTimeout = TimeSpan.FromDays(1);
                 r.HypothesisGenerated += (s, e) => { Action<string> p = Partial; if (p != null) p(e.Hypothesis.Text); };
                 r.ContinuousRecognitionSession.ResultGenerated += (s, e) =>
@@ -137,7 +137,7 @@ namespace OscStats
             catch (Exception e)
             {
                 if ((uint)e.HResult == 0x80045509) return "Online speech recognition is off in Windows (Settings → Privacy & security → Speech)";
-                return "online speech: " + e.Message;
+                return "Microsoft online speech: " + e.Message;
             }
         }
 

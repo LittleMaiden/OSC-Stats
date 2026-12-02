@@ -31,9 +31,7 @@ namespace OscStats
         volatile bool rejoinRequest;
         public void RequestRejoin() { rejoinRequest = true; }
         public volatile string HeightStatus = "Off";
-        public volatile string HeightParam = "";   // the parameter being used (auto: found on your avatar)
-        string lastHeightSent, avatarId, avatarName, autoParam;
-        DateTime nextAvatarCheck;
+        string lastHeightSent;
 
         public static bool IsAuto(string p) { return string.IsNullOrEmpty(p) || p.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase); }
 
@@ -219,35 +217,17 @@ namespace OscStats
 
             // ---- avatar height (VRChat's OSC output)
             Avatar.Enable(c.VrcAvatarOsc);
-            // ---- avatar height through the avatar's own parameter: sent when it changes, on avatar change and VRChat start
+            // ---- native VRChat avatar scaling: target eye height in metres
+            if (Avatar.AvatarChanged) { Avatar.AvatarChanged = false; lastHeightSent = null; }
             if (c.VrcHeightOn && running)
             {
-                // which avatar you're wearing, and (auto) its height parameter; checked again when you switch avatars
-                if (Avatar.AvatarChanged || DateTime.Now >= nextAvatarCheck)
+                double metres = Math.Max(0.05, Math.Min(10, c.VrcHeightMeters));
+                string want = c.OscIp + ":" + c.OscPort + "=" + metres.ToString("0.00");
+                if (want != lastHeightSent)
                 {
-                    bool changed = Avatar.AvatarChanged; Avatar.AvatarChanged = false;
-                    nextAvatarCheck = DateTime.Now.AddSeconds(10);
-                    string id = Avatar.AvatarId ?? LogAvatarId();
-                    if (changed || id != avatarId) { avatarId = id; autoParam = FindHeightParam(id, out avatarName); lastHeightSent = null; }
-                }
-                bool auto = IsAuto(c.VrcHeightParam);
-                string param = auto ? autoParam : c.VrcHeightParam;
-                HeightParam = param ?? "";
-                if (param == null)
-                {
-                    lastHeightSent = null;
-                    HeightStatus = avatarId == null ? "Waiting to see which avatar you're wearing" :
-                        "Your avatar" + (avatarName != null ? " (" + avatarName + ")" : "") + " has no height / scale parameter: type its name, or use VRChat's own avatar scaling";
-                }
-                else
-                {
-                    string want = c.OscIp + ":" + c.OscPort + "/" + param + "=" + c.VrcHeightValue.ToString("0.###");
-                    if (want != lastHeightSent)
-                    {
-                        lastHeightSent = want;
-                        SendFloat(c.OscIp, c.OscPort, "/avatar/parameters/" + param, (float)c.VrcHeightValue);
-                        HeightStatus = "Sent " + param + " = " + Math.Round(c.VrcHeightValue * 100) + "%" + (avatarName != null ? " on " + avatarName : "") + (auto ? " (found automatically)" : "");
-                    }
+                    lastHeightSent = want;
+                    SendFloat(c.OscIp, c.OscPort, "/avatar/eyeheight", (float)metres);
+                    HeightStatus = "Target eye height sent: " + metres.ToString("0.00") + " m";
                 }
             }
             else { lastHeightSent = null; HeightStatus = !c.VrcHeightOn ? "Off" : "Waiting for VRChat"; }
@@ -576,7 +556,7 @@ namespace OscStats
         // ---- login
         public string Login(string user, string pass)
         {
-            jar = new CookieContainer(); UserId = null; TwoFactorKind = null;
+            jar = new CookieContainer(); UserId = null; TwoFactorKind = null; friendCache = null;
             string basic = Convert.ToBase64String(Encoding.UTF8.GetBytes(Uri.EscapeDataString(user.Trim()) + ":" + Uri.EscapeDataString(pass)));
             int code; string r = Call("GET", "/auth/user", null, basic, out code);
             return AfterAuth(r, code);
@@ -621,7 +601,7 @@ namespace OscStats
         {
             pipeOn = false;
             int code; try { if (LoggedIn) Call("PUT", "/logout", null, null, out code); } catch { }
-            UserId = null; DisplayName = null; TwoFactorKind = null; jar = new CookieContainer();
+            UserId = null; DisplayName = null; TwoFactorKind = null; jar = new CookieContainer(); friendCache = null;
             try { File.Delete(SessionFile); } catch { }
             Status = "Not logged in";
         }

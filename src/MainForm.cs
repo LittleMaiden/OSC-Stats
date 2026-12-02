@@ -1727,12 +1727,11 @@ namespace OscStats
             BoolSetting(av, "Read avatar height", "Listens on port 9001 (only if no other OSC app uses it)", "vrchat.avatarHeight", true);
             vrcAvatarLabel = Ui.Label("", Theme.Body, Theme.Accent);
             av.Wide(vrcAvatarLabel);
-            av.Text("Change your height: VRChat's own avatar scaling can't be set by other apps, but many avatars have their own height / scale slider in their expression menu. OSC Stats can drive that parameter for you.");
-            BoolSetting(av, "Set height with the avatar's parameter", "Also on the VR panel's VRCHAT tab", "vrchat.heightParamOn", false);
-            TextSetting(av, "Parameter name", "auto = found on the avatar you're wearing (e.g. Height, Scale, Go/Height), or type its exact name", "vrchat.heightParam", "auto", 220);
-            vrcHeightSlider = new ValueSlider(0, 100, 1, 0, store.GetNum("vrchat.heightValue", 0.5) * 100);
-            vrcHeightSlider.ValueChanged += delegate { store.Set("vrchat.heightValue", Math.Round(vrcHeightSlider.Value) / 100.0); ScheduleSave(); };
-            av.Row("Height", "% of the avatar's own range (0 = smallest, 100 = tallest)", vrcHeightSlider);
+            av.Text("Change your avatar's target eye height through VRChat's native OSC scaling endpoint. A world can still disable or enforce avatar scaling.");
+            BoolSetting(av, "Set avatar height", "Also on the VR panel's VRCHAT tab", "vrchat.heightParamOn", false);
+            vrcHeightSlider = new ValueSlider(0.05, 10, 0.05, 2, store.GetNum("vrchat.heightValueMeters", 1.6));
+            vrcHeightSlider.ValueChanged += delegate { store.Set("vrchat.heightValueMeters", Math.Round(vrcHeightSlider.Value, 2)); ScheduleSave(); };
+            av.Row("Target eye height", "metres (0.05 m minimum, 10.00 m maximum)", vrcHeightSlider);
             vrcHeightStatus = Ui.Label("", Theme.Small, Theme.Muted);
             av.Wide(vrcHeightStatus);
             page.Controls.Add(av.Finish());
@@ -1949,8 +1948,8 @@ namespace OscStats
             speechStatus = Ui.Label("", Theme.Small, Theme.Muted);
             speechStatus.MaximumSize = new Size(Theme.S(640), 0);
             sp.Wide(speechStatus);
-            string[] engKeys = { "auto", "online", "offline" }, engNames = { "Auto (online, else offline)", "Online (best quality)", "Offline (no internet)" };
-            ComboBox eng = Ui.Combo(engNames, Math.Max(0, Array.IndexOf(engKeys, store.GetStr("chat.engine", "auto")))); eng.Width = Theme.S(220);
+            string[] engKeys = { "online", "auto", "offline" }, engNames = { "Microsoft online (best quality)", "Microsoft online, then offline", "Windows offline (no internet)" };
+            ComboBox eng = Ui.Combo(engNames, Math.Max(0, Array.IndexOf(engKeys, store.GetStr("chat.engine", "online")))); eng.Width = Theme.S(260);
             eng.SelectedIndexChanged += delegate { store.Set("chat.engine", engKeys[eng.SelectedIndex]); ScheduleSave(); };
             sp.Row("Speech engine", "Online needs Settings → Privacy & security → Speech → Online speech recognition", eng);
             // microphone: Windows' default, or a specific one (re-scanned whenever the list opens)
@@ -2163,7 +2162,7 @@ namespace OscStats
             string[] keys = { "hmd", "controllers", "trackers" };
             string[] names = { "Headset (HMD)", "Controllers", "Trackers" };
             string[] hints = { "High values can cause VR sickness. Keep it low", "Hands", "Full-body trackers" };
-            int[] defs = { 30, 10, 30 };
+            int[] defs = { 10, 10, 30 };
             ValueSlider[] sl = new ValueSlider[3];
             for (int i = 0; i < 3; i++)
             {
@@ -2173,9 +2172,9 @@ namespace OscStats
                 sl[i] = s.Row(names[i], hints[i], v);
             }
             smoothSliders = sl;
-            FlatButton reset = new FlatButton("Reset to defaults (30 / 10 / 30)", false);
+            FlatButton reset = new FlatButton("Reset to defaults (10 / 10 / 30)", false);
             reset.Click += delegate { for (int i = 0; i < 3; i++) sl[i].Value = defs[i]; };
-            s.Row("Reset", "Headset 30, controllers 10, trackers 30", reset);
+            s.Row("Reset", "Headset 10, controllers 10, trackers 30", reset);
             page.Controls.Add(s.Finish());
 
             SettingsSection lo = new SettingsSection("Tracking loss",
@@ -2250,7 +2249,7 @@ namespace OscStats
                 ScheduleSave();
             };
             string[] keys = { "hmd", "controllers", "trackers" };
-            int[] defs = { 30, 10, 30 };
+            int[] defs = { 10, 10, 30 };
             // on/off settings from the other VR tabs
             string[][] flips = {
                 new[] { "ov:fit", "overlay.fitToText", "1" }, new[] { "ov:hideback", "overlay.hideBack", "1" },
@@ -2275,6 +2274,20 @@ namespace OscStats
                     return;
                 }
             if (a == "dc:rpc") { TogglePresence(); return; }
+            if (a.StartsWith("vrc:friend:"))
+            {
+                string entry;
+                try { entry = Uri.UnescapeDataString(a.Substring(11)); } catch { return; }
+                int bar = entry.IndexOf('|');
+                string id = bar > 0 ? entry.Substring(0, bar) : (entry.StartsWith("usr_") ? entry : "");
+                string name = bar > 0 ? entry.Substring(bar + 1) : entry;
+                List<string> wl = WhitelistEntries();
+                bool wasOn = wl.Exists(x => EntryMatches(x, id, name));
+                wl.RemoveAll(x => EntryMatches(x, id, name));
+                if (!wasOn && entry.Trim().Length > 0) wl.Add(entry.Trim());
+                store.Set("vrchat.whitelist", new ArrayList(wl));
+                ScheduleSave(); return;
+            }
             if (a.StartsWith("space:height:"))
             {
                 double step; if (!double.TryParse(a.Substring(13), NumberStyles.Float, CultureInfo.InvariantCulture, out step)) return;
@@ -2282,18 +2295,18 @@ namespace OscStats
                 store.Set("playspace.height", v); if (spaceHeight != null) spaceHeight.SetSilently(v);
                 ScheduleSave(); return;
             }
-            if (a.StartsWith("vrc:heightset:"))   // the VR panel's height slider: 0..100
+            if (a.StartsWith("vrc:heightset:"))   // the VR panel's slider: 0..199 => 0.05..10.00 m in 0.05 m steps
             {
-                int pct; if (!int.TryParse(a.Substring(14), out pct)) return;
-                double v = Math.Max(0, Math.Min(100, pct)) / 100.0;
-                store.Set("vrchat.heightValue", v); if (vrcHeightSlider != null) vrcHeightSlider.SetSilently(v * 100);
+                int step; if (!int.TryParse(a.Substring(14), out step)) return;
+                double v = Math.Round(0.05 + Math.Max(0, Math.Min(199, step)) * 0.05, 2);
+                store.Set("vrchat.heightValueMeters", v); if (vrcHeightSlider != null) vrcHeightSlider.SetSilently(v);
                 ScheduleSave(); return;
             }
             if (a.StartsWith("vrc:height:"))
             {
                 double step; if (!double.TryParse(a.Substring(11), NumberStyles.Float, CultureInfo.InvariantCulture, out step)) return;
-                double v = Math.Max(0, Math.Min(1, Math.Round(store.GetNum("vrchat.heightValue", 0.5) + step, 2)));
-                store.Set("vrchat.heightValue", v); if (vrcHeightSlider != null) vrcHeightSlider.SetSilently(v * 100);
+                double v = Math.Max(0.05, Math.Min(10, Math.Round(store.GetNum("vrchat.heightValueMeters", 1.6) + step, 2)));
+                store.Set("vrchat.heightValueMeters", v); if (vrcHeightSlider != null) vrcHeightSlider.SetSilently(v);
                 ScheduleSave(); return;
             }
             if (a.StartsWith("space:bedh:"))

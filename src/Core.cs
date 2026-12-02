@@ -61,7 +61,7 @@ namespace OscStats
 
         // Tracking tab: OpenVR-SmoothTracking strength per device type (0-100)
         public bool SmoothingOn = true;
-        public int SmoothHmd = 30, SmoothControllers = 10, SmoothTrackers = 30;
+        public int SmoothHmd = 10, SmoothControllers = 10, SmoothTrackers = 30;
         // Tracking tab: space calibration (target tracking system -> headset's system)
         public bool CalEnabled = false, CalContinuous = false, CalHideTarget = true;
         public int CalCheckSeconds = 5;                       // continuous: how often it checks
@@ -72,7 +72,7 @@ namespace OscStats
         public bool CheckUpdates = true;
         // Chat tab: speech to text, translator, status messages
         public bool ChatListen = false, ChatToChatbox = true, Translate = false, StatusOn = true;
-        public string ChatEngine = "auto", ChatLanguage = "en-US", ChatOutput = "both";
+        public string ChatEngine = "online", ChatLanguage = "en-US", ChatOutput = "both";
         public string ChatMic = "";   // "" = Windows' default microphone
         // Playspace tab
         public bool DragEnabled = true, GravityOn = true, HideBoundary = false, MarkCenter = false;
@@ -83,8 +83,8 @@ namespace OscStats
         // VRChat tab
         public bool VrcRelaunch = true, VrcAvatarOsc = true, VrcAutoInvite = false, VrcReplyOthers = false, VrcAcceptInvites = false;
         public int VrcRelaunchDelay = 5, VrcReplySlot = 0;
-        // avatar height through the avatar's own height/scale parameter (VRChat's scaling can't be set from outside)
-        public bool VrcHeightOn = false; public string VrcHeightParam = "auto"; public double VrcHeightValue = 0.5;
+        // VRChat's native OSC avatar eye-height endpoint, in metres.
+        public bool VrcHeightOn = false; public double VrcHeightMeters = 1.6;
         public List<string> VrcWhitelist = new List<string>();        public double SpeechHoldSeconds = 8;
         public double SpeechMinConfidence = 0.5;          // offline engine: drop guesses below this (0..0.9)
         public bool SpeechAutoGain = true;                // boost a quiet microphone
@@ -266,8 +266,7 @@ namespace OscStats
                 c.VrcAcceptInvites = Bool(vc, "acceptInvites", c.VrcAcceptInvites);
                 c.VrcWhitelist = Lines(vc, "whitelist");
                 c.VrcHeightOn = Bool(vc, "heightParamOn", c.VrcHeightOn);
-                c.VrcHeightParam = Str(vc, "heightParam", c.VrcHeightParam).Trim();
-                c.VrcHeightValue = Math.Max(0, Math.Min(1, Num(vc, "heightValue", c.VrcHeightValue)));
+                c.VrcHeightMeters = Math.Max(0.05, Math.Min(10, Num(vc, "heightValueMeters", c.VrcHeightMeters)));
             }
 
             if (d.TryGetValue("chat", out o) && o is Dictionary<string, object>)

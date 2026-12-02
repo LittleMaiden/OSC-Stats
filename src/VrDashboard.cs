@@ -47,7 +47,10 @@ namespace OscStats
         // VRChat
         public bool VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcReply, VcAccept; public double VcEye = double.NaN; public int VcWhitelistCount;
         public string VcRelaunchStatus = "", VcLastWorld = "", VcAvatarStatus = "", VcAccount = "", VcInviteStatus = "";
-        public bool VcHeightOn; public string VcHeightParam = "Height"; public double VcHeightValue = 0.5;
+        public bool VcHeightOn; public double VcHeightMeters = 1.6;
+        public List<string> VcFriends = new List<string>();   // "usr_...|Display name"
+        public List<string> VcWhitelist = new List<string>();
+        public string VcFriendsStatus = "";
         // Options
         public bool CheckUpdates; public string Version = "";
 
@@ -61,7 +64,8 @@ namespace OscStats
                 CalCheck, CalMm, LossOn, LossStatus, LossStrength, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcEmotes, DcRpc, DcPopupStatus, DcVoiceStatus,
                 CheckUpdates, Version, ChatListen, ChatToChatbox, ChatTranslate, StatusOn, ChatTo, ChatSpeechStatus, ChatPartial, StatusNow, ChatProvider, ChatMic,
                 string.Join("¦", ChatLines.ToArray()), string.Join("¦", ChatMics.ToArray()), StatusSeconds, StatusCount, SpeechConf, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpHeight, SpStatus, SpFloor, SpBed, SpBedH,
-                VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcReply, VcAccept, VcEye, VcWhitelistCount, VcRelaunchStatus, VcLastWorld, VcAvatarStatus, VcAccount, VcInviteStatus, VcHeightOn, VcHeightParam, VcHeightValue })
+                VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcReply, VcAccept, VcEye, VcWhitelistCount, VcRelaunchStatus, VcLastWorld, VcAvatarStatus, VcAccount, VcInviteStatus, VcHeightOn, VcHeightMeters,
+                string.Join("¦", VcFriends.ToArray()), string.Join("¦", VcWhitelist.ToArray()), VcFriendsStatus })
                 b.Append(o).Append('|');
             foreach (VrDevice d in Devices) b.Append(d.Name).Append(d.Percent).Append(d.Charging).Append(d.Show).Append(';');
             return b.ToString();
@@ -122,7 +126,8 @@ namespace OscStats
         {
             RectangleF r;
             if (dragSlider == null || !sliderRects.TryGetValue(dragSlider, out r)) return;
-            int v = (int)Math.Round(Math.Max(0, Math.Min(1, (x - r.X) / r.Width)) * 100);
+            int steps = dragSlider == "vrcheight" ? 199 : 100;   // 0.05..10.00 m in exact 0.05 m steps
+            int v = (int)Math.Round(Math.Max(0, Math.Min(1, (x - r.X) / r.Width)) * steps);
             KeyValuePair<int, DateTime> cur;
             if (sliderOverride.TryGetValue(dragSlider, out cur) && cur.Key == v) return;
             sliderOverride[dragSlider] = new KeyValuePair<int, DateTime>(v, DateTime.Now);
@@ -158,8 +163,16 @@ namespace OscStats
             if (a == "arm-quit" && a == pressed) quitArmedUntil = DateTime.Now.AddSeconds(4);   // handled here, no action
             else if (a == "arm-clear" && a == pressed) clearArmedUntil = DateTime.Now.AddSeconds(4);
             else if (a != null && a == pressed && a.StartsWith("page:")) { Page = a.Substring(5); openMenu = null; }
-            else if (a != null && a == pressed && a.StartsWith("menu:")) openMenu = a == "menu:close" || openMenu == a.Substring(5) ? null : a.Substring(5);
+            else if (a != null && a == pressed && a.StartsWith("menu:"))
+            {
+                string menu = a.Substring(5);
+                if (a == "menu:close" || openMenu == menu) openMenu = null;
+                else { openMenu = menu; if (menu == "friends") friendPage = 0; }
+            }
+            else if (a == "friendpage:prev" && a == pressed) friendPage = Math.Max(0, friendPage - 1);
+            else if (a == "friendpage:next" && a == pressed) friendPage++;
             else if (a != null && a == pressed && a.StartsWith("dash:chat:mic:set:")) { openMenu = null; lock (Actions) Actions.Enqueue(a); }
+            else if (a != null && a == pressed && a.StartsWith("dash:vrc:friend:")) { lock (Actions) Actions.Enqueue(a); }
             else if (a != null && a == pressed) { if (a == "cal:clear") clearArmedUntil = DateTime.MinValue; lock (Actions) Actions.Enqueue(a); }
             pressed = null; Dirty = true;
         }
@@ -169,7 +182,7 @@ namespace OscStats
         string lastSig;
         public bool Changed(DashState s)
         {
-            string sig = Page + "|" + openMenu + "|" + s.Sig();
+            string sig = Page + "|" + openMenu + "|" + friendPage + "|" + s.Sig();
             if (sig == lastSig) return false;
             lastSig = sig;
             return true;
@@ -184,7 +197,9 @@ namespace OscStats
         void AddHit(RectangleF r, string action) { hits.Add(new KeyValuePair<RectangleF, string>(Screen(r), action)); }
         // a dropdown is drawn over the page, so its hits are checked first
         void AddHitTop(RectangleF r, string action) { hits.Insert(0, new KeyValuePair<RectangleF, string>(Screen(r), action)); }
-        string openMenu;   // the dropdown that's open ("mic"), or null
+        string openMenu;   // the dropdown that's open ("mic" / "friends"), or null
+        int friendPage;
+        public bool FriendsMenuOpen { get { return Page == "vrchat" && openMenu == "friends"; } }
         bool Hover(RectangleF r) { return Screen(r).Contains(mouse); }
 
         // ---- drawing
@@ -426,7 +441,7 @@ namespace OscStats
                 AddHit(hit, "slider:" + keys[i]);
                 y += 88;
             }
-            Button(g, pill, new RectangleF(left.X + 24, y + 4, 300, 52), "RESET  30 / 10 / 30", false, "dash:smooth:reset");
+            Button(g, pill, new RectangleF(left.X + 24, y + 4, 300, 52), "RESET  10 / 10 / 30", false, "dash:smooth:reset");
             y += 62;
             int lv = SliderValue("lossstr", s.LossStrength);
             y = SwitchRow(g, body, left, y, "Estimate lost trackers  " + lv + "%", s.LossOn, "dash:loss", 52);
@@ -665,14 +680,15 @@ namespace OscStats
             using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
                 g.DrawString("eye height · " + s.VcAvatarStatus, small, Brush(Muted), new RectangleF(left.X + 24, y + 58, left.Width - 48, 26), one);
             y += 92;
-            // change it through the avatar's own height parameter
-            int hv = SliderValue("vrcheight", (int)Math.Round(s.VcHeightValue * 100));
-            y = SwitchRow(g, body, left, y, "Set height (" + s.VcHeightParam + ")  " + hv + "%", s.VcHeightOn, "dash:vrc:heighton", 52);
+            // VRChat's native OSC endpoint uses target eye height in metres.
+            int hv = SliderValue("vrcheight", (int)Math.Round((s.VcHeightMeters - 0.05) / 0.05));
+            double shownMetres = Math.Round(0.05 + Math.Max(0, Math.Min(199, hv)) * 0.05, 2);
+            y = SwitchRow(g, body, left, y, "Set avatar height  " + shownMetres.ToString("0.00") + " m", s.VcHeightOn, "dash:vrc:heighton", 52);
             // drag slider, like the Tracking page's
             RectangleF hit = new RectangleF(left.X + 24, y - 4, left.Width - 48, 48);
             RectangleF track = new RectangleF(hit.X + 14, hit.Y + hit.Height / 2 - 6, hit.Width - 28, 12);
             FillRound(g, track, 6, Off, Off);
-            float fx = track.X + track.Width * hv / 100f;
+            float fx = track.X + track.Width * hv / 199f;
             Color hc = s.VcHeightOn ? Accent : Muted;
             if (hv > 0) FillRound(g, new RectangleF(track.X, track.Y, Math.Max(12, fx - track.X), track.Height), 6, hc, hc);
             float kk = Hover(hit) || dragSlider == "vrcheight" ? 34 : 30;
@@ -690,9 +706,67 @@ namespace OscStats
             ry = SwitchRow(g, body, right, ry, "Auto invite (" + s.VcWhitelistCount + " on the list)", s.VcAutoInvite, "dash:vrc:autoinvite", 58);
             ry = SwitchRow(g, body, right, ry, "Reply to others", s.VcReply, "dash:vrc:reply", 58);
             ry = SwitchRow(g, body, right, ry, "Accept whitelist invites", s.VcAccept, "dash:vrc:accept", 58);
+            RectangleF friendField = new RectangleF(right.X + 24, ry + 2, right.Width - 48, 48);
+            bool friendsOpen = openMenu == "friends";
+            FillRound(g, friendField, 10, Hover(friendField) || friendsOpen ? CardHover : Bg, friendsOpen ? Accent : Border);
+            g.DrawString("EDIT INVITE LIST  (" + s.VcWhitelistCount + ")", pill, Brush(Text), friendField.X + 14, friendField.Y + 11);
+            Center(g, friendsOpen ? "▴" : "▾", pill, friendsOpen ? Accent : Muted, new RectangleF(friendField.Right - 44, friendField.Y, 40, friendField.Height));
+            AddHit(friendField, "menu:friends");
+            ry += 60;
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                g.DrawString(s.VcInviteStatus.Length > 0 ? s.VcInviteStatus : "The whitelist and your reply message are set in the desktop window.", small, Brush(Muted),
-                    new RectangleF(right.X + 24, ry, right.Width - 48, 52), wrap);
+                g.DrawString(s.VcInviteStatus.Length > 0 ? s.VcInviteStatus : s.VcFriendsStatus, small, Brush(Muted),
+                    new RectangleF(right.X + 24, ry, right.Width - 48, 48), wrap);
+
+            // Draw the editable friend list last so it sits above the rest of the page.
+            if (friendsOpen)
+            {
+                AddHitTop(new RectangleF(0, -ContentY, W, H), "menu:close");
+                const float rowH = 48;
+                const int perPage = 5;
+                int pages = Math.Max(1, (s.VcFriends.Count + perPage - 1) / perPage);
+                friendPage = Math.Max(0, Math.Min(pages - 1, friendPage));
+                int start = friendPage * perPage;
+                int visible = Math.Min(perPage, Math.Max(0, s.VcFriends.Count - start));
+                float footerH = pages > 1 ? 50 : 0;
+                RectangleF list = new RectangleF(friendField.X, friendField.Bottom + 6, friendField.Width, Math.Max(rowH + 12, visible * rowH + 12 + footerH));
+                using (SolidBrush shadow = new SolidBrush(Color.FromArgb(120, 0, 0, 0))) g.FillRectangle(shadow, list.X + 6, list.Y + 8, list.Width, list.Height);
+                FillRound(g, list, 12, Card, Accent);
+                if (s.VcFriends.Count == 0)
+                    g.DrawString(s.VcFriendsStatus, small, Brush(Muted), new RectangleF(list.X + 16, list.Y + 12, list.Width - 32, rowH), new StringFormat { Trimming = StringTrimming.EllipsisCharacter });
+                else
+                    using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center })
+                        for (int i = 0; i < visible; i++)
+                        {
+                            string entry = s.VcFriends[start + i];
+                            int bar = entry.IndexOf('|');
+                            string id = bar > 0 ? entry.Substring(0, bar) : (entry.StartsWith("usr_") ? entry : "");
+                            string name = bar > 0 ? entry.Substring(bar + 1) : entry;
+                            bool on = s.VcWhitelist.Exists(w => EntryMatches(w, id, name));
+                            RectangleF row = new RectangleF(list.X + 6, list.Y + 6 + i * rowH, list.Width - 12, rowH - 3);
+                            if (Screen(row).Contains(mouse) || on) FillRound(g, row, 8, on ? AccentDim : CardHover, on ? AccentDim : CardHover);
+                            g.DrawString((on ? "✓  " : "     ") + name, small, Brush(on ? Accent : Text), new RectangleF(row.X + 10, row.Y, row.Width - 20, row.Height), one);
+                            AddHitTop(row, "dash:vrc:friend:" + Uri.EscapeDataString(entry));
+                        }
+                if (pages > 1)
+                {
+                    float fy = list.Bottom - 46;
+                    RectangleF prev = new RectangleF(list.X + 8, fy, 120, 38);
+                    RectangleF next = new RectangleF(list.Right - 128, fy, 120, 38);
+                    if (friendPage > 0) { FillRound(g, prev, 8, CardHover, Border); Center(g, "‹ PREV", pill, Text, prev); AddHitTop(prev, "friendpage:prev"); }
+                    if (friendPage < pages - 1) { FillRound(g, next, 8, CardHover, Border); Center(g, "NEXT ›", pill, Text, next); AddHitTop(next, "friendpage:next"); }
+                    Center(g, (friendPage + 1) + " / " + pages, small, Muted, new RectangleF(prev.Right, fy, next.X - prev.Right, 38));
+                }
+            }
+        }
+
+        static bool EntryMatches(string entry, string id, string name)
+        {
+            foreach (string part in entry.Split('|'))
+            {
+                string p = part.Trim();
+                if (p.Length > 0 && (string.Equals(p, id, StringComparison.OrdinalIgnoreCase) || string.Equals(p, name, StringComparison.OrdinalIgnoreCase))) return true;
+            }
+            return false;
         }
 
         // ---- OPTIONS: app (left), colors (right)

@@ -32,15 +32,15 @@ A VRChat companion for Windows. It shows your **fps**, hardware stats and what y
   - **gravity** with a strength slider, a **height adjustment** in meters (up or down), and a **bed height** for lying in bed
   - **fix floor**, **height calibration** (controller on the floor, stand up straight), **hide the boundary**, and **mark the center** of your playspace
 - **Chat:**
-  - **speech to text** into the chatbox, with a mic dropdown (in the window and in VR) and a typing bubble
+  - **speech to text** into the chatbox using Microsoft online speech recognition (with a Windows offline fallback), with a mic dropdown in the window and in VR and a typing bubble
   - **offline accuracy** tools: mic auto gain, an accuracy filter, your own words and phrases, and Windows voice training
   - a **translator** (MyMemory for free, DeepL or LibreTranslate) with 32 languages
   - a **transcript** of the session
   - **rotating chatbox status messages**
 - **VRChat:**
   - **crash relaunch** straight back into the instance you were in (VR or desktop, like before)
-  - **avatar height** (eye height) from VRChat's OSC, as a stat card too, and a **height slider** that drives your avatar's own height parameter (found automatically)
-  - **auto invite**: pick friends from a searchable list with check marks; they're invited as soon as they request one. Optional reply message for everyone else, and accepting invites from the list (VRChat login with 2FA)
+  - **avatar height** (eye height) from VRChat's OSC, as a stat card too, and a native scaling slider from 0.05–10.00 metres
+  - **auto invite**: pick friends from a searchable desktop list or the paged VR dropdown with check marks; they're invited as soon as they request one. Optional reply message for everyone else, and accepting invites from the list (VRChat login with 2FA)
 - **Your colors:** pick the accent, background, panel and text colors for the window and the VR panel.
 - **Every tab in VR:** the SteamVR dashboard panel has the same 9 tabs as the window.
 - **Updates:** checks this repo's Releases and asks you before updating. Your settings are always kept.
@@ -134,7 +134,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - There's no limit on how many devices are listed: the headset, every controller and every tracker always show, and the overlay grows to fit. A device SteamVR gives no battery for (for example Quest controllers through Virtual Desktop at times) shows "—" until it does; switch it off in the list to hide it.
   - Wireless headsets (Quest via Virtual Desktop, Pico) report their battery, and wired ones don't. Switch the headset off in the list to leave it out.
 - **Tracking**:
-  - **Smooth tracking**: three sliders (0–100) for the headset, controllers and trackers. They're sent live to the OpenVR-SmoothTracking SteamVR driver, which must be installed. Higher = smoother, with a little more lag. Defaults are 30 / 10 / 30, and **Reset** goes back to them. OSC Stats keeps the SmoothTracking app's own settings in step. Turn **Smoothing from OSC Stats** off to manage it with that app instead.
+  - **Smooth tracking**: three sliders (0–100) for the headset, controllers and trackers. They're sent live to the OpenVR-SmoothTracking SteamVR driver, which must be installed. Higher = smoother, with a little more lag. Defaults are 10 / 10 / 30, and **Reset** goes back to them. OSC Stats keeps the SmoothTracking app's own settings in step. Turn **Smoothing from OSC Stats** off to manage it with that app instead.
   - **Tracking loss** (**Estimate lost trackers**, off by default, with an **Estimation strength** slider 0–100%: 100 = the lost tracker fully follows you, 50 = half way, 0 = it stays where it lost tracking): when a tracker loses tracking, for example blocked from the base stations, OSC Stats estimates where it is instead of letting it freeze or fly off. It keeps the tracker in the same spot relative to you as just before the loss. It turns and walks with your body, but not with head tilt, and uses the tracker's own rotation if that still works. Games see the estimate until tracking is back for 0.3 s, then the real tracking (and your calibration) takes over again. The status and the log show which trackers are being estimated. Needs Space Calibrator's SteamVR driver, like the calibration. It's also on the VR panel's TRACKING page.
   - **Space calibration**: lines up devices from a second tracking system, such as Lighthouse / Tundra trackers, with your headset's system, such as a Quest through Virtual Desktop. OSC Stats does the calibration itself and needs only the SteamVR driver that comes with [Space Calibrator](https://store.steampowered.com/app/3368750/) 1.5 (free on Steam). Close Space Calibrator's own app while using this.
     1. Pick a **reference device** (the headset or a controller) and a **target device** (a tracker from the other system). OSC Stats suggests the headset and the first tracker.
@@ -158,7 +158,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - The VR panel has a **PLAYSPACE** tab with all of these.
 - **Chat**:
   - **Speech to text**: **Listen** turns what you say into text in the VRChat chatbox, with the typing bubble while you talk. Your stats pause for **Keep it in the chatbox for** seconds (default 8).
-    - **Speech engine**: **Online** is Windows' online dictation (best quality, many languages; turn on Settings → Privacy & security → Speech → Online speech recognition). **Offline** is Windows' desktop speech engine (no internet; English US/UK by default). **Auto** uses online and falls back to offline, saying why.
+    - **Speech engine**: **Microsoft online** is the default and uses Windows' online dictation for the best quality and broad language support (turn on Settings → Privacy & security → Speech → Online speech recognition). **Windows offline** needs no internet. The fallback option tries Microsoft online first and explains why if it has to use offline.
     - Pick the **language you speak** and the **Microphone**: Windows' default, or any mic by its full name, such as your headset's or Virtual Desktop's. The list re-scans whenever you open it. A specific mic uses the offline engine, because Windows' online dictation always listens to the default mic. The VR panel's CHAT tab has a **MIC** dropdown too: click it and pick any microphone from the list.
   - **Offline accuracy** (for Windows' offline engine, used with a chosen mic):
     - **Accuracy filter** (0–90%, default 50): how sure the engine must be before it sends; higher = fewer wrong words, but unclear speech is skipped. The last skipped guess is shown under it. Also on the VR panel's CHAT tab.
@@ -184,7 +184,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
     - **Reply to everyone else** (optional): other people's invite requests get your own **reply message**. Click **Save message to VRChat** after changing it; it's stored in one of your 12 VRChat "request invite" reply slots, and VRChat allows a change once an hour.
     - **Accept invites from the whitelist**: if VRChat is closed, OSC Stats starts it straight into their instance; while VRChat is running you get a popup instead (a running game can't be moved from outside).
     - Notifications arrive instantly through VRChat's pipeline, or are checked every 20 s if that can't connect.
-  - The VR panel has a **VRCHAT** tab: relaunch on/off with its status and **REJOIN LAST INSTANCE**, avatar height, your account, and the three invite switches with the last invite action.
+  - The VR panel has a **VRCHAT** tab: relaunch on/off with its status and **REJOIN LAST INSTANCE**, native avatar scaling from 0.05–10.00 m, your account, the three invite switches, and an **Edit invite list** dropdown with check marks and paging.
 - **Discord**: real mute / deafen / push-to-talk control through Discord Client Local RPC, VR popups (Vesktop add-on, popup position and test popup), custom emotes and Rich Presence.
 - **Options**: OSC address and port, chatbox update rate, FPS settings, LibreHardwareMonitor sensors, tray behavior, **Updates** (version, check at startup, Check now), and a log.
   - **Colors**: your own **accent**, **background**, **panel** and **text** colors, set with color pickers or 8 quick accent presets, plus **Reset colors**. All other shades are mixed from these four. The SteamVR panel changes right away; this window after **Restart OSC Stats**.

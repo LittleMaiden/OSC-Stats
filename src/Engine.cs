@@ -77,6 +77,11 @@ namespace OscStats
         public readonly Playspace Space = new Playspace();
         public readonly VrcFeatures Vrc = new VrcFeatures();
         DateTime nextMicScan; List<string> micNames = new List<string>();
+        DateTime nextFriendScan;
+        int friendScanBusy;
+        volatile List<KeyValuePair<string, string>> dashFriends = new List<KeyValuePair<string, string>>();
+        volatile string dashFriendsStatus = "Open the list to load your VRChat friends";
+        string dashFriendUser = "";
 
         // a popup in VR (same style as Discord's), e.g. for the VRChat tab
         public void PopupNote(string title, string text)
@@ -711,11 +716,46 @@ namespace OscStats
             s.SpSens = cfg.DragSensitivity; s.SpGrav = cfg.Gravity; s.SpHeight = cfg.SpaceHeight; s.SpBed = cfg.BedOn; s.SpBedH = cfg.BedHeight;s.SpStatus = Space.Status ?? ""; s.SpFloor = Space.FixFloorStatus ?? "";
             // VRChat
             s.VcRelaunch = cfg.VrcRelaunch; s.VcRelaunchStatus = Vrc.RelaunchStatus ?? ""; s.VcLastWorld = Vrc.LastWorld ?? "";
-            s.VcHeightOn = cfg.VrcHeightOn; s.VcHeightParam = Vrc.HeightParam.Length > 0 ? Vrc.HeightParam : (VrcFeatures.IsAuto(cfg.VrcHeightParam) ? "auto" : cfg.VrcHeightParam); s.VcHeightValue = cfg.VrcHeightValue;
+            s.VcHeightOn = cfg.VrcHeightOn; s.VcHeightMeters = cfg.VrcHeightMeters;
             s.VcAvatar = cfg.VrcAvatarOsc; s.VcEye = Vrc.Avatar.EyeHeight; s.VcAvatarStatus = Vrc.Avatar.Status ?? "";
             s.VcAccount = Vrc.Api.Status ?? ""; s.VcLoggedIn = Vrc.Api.LoggedIn;
             s.VcAutoInvite = cfg.VrcAutoInvite; s.VcReply = cfg.VrcReplyOthers; s.VcAccept = cfg.VrcAcceptInvites; s.VcInviteStatus = Vrc.Api.InviteStatus ?? "";
             s.VcWhitelistCount = cfg.VrcWhitelist.FindAll(w => w.Trim().Length > 0).Count;
+            string friendUser = Vrc.Api.UserId ?? "";
+            if (friendUser != dashFriendUser)
+            {
+                dashFriendUser = friendUser; dashFriends = new List<KeyValuePair<string, string>>(); nextFriendScan = DateTime.MinValue;
+                dashFriendsStatus = friendUser.Length == 0 ? "Log in on the desktop VRChat tab to load friends" : "Open the list to load your VRChat friends";
+            }
+            if (vr.Dash.FriendsMenuOpen) s.VcWhitelist = new List<string>(cfg.VrcWhitelist);
+            if (vr.Dash.FriendsMenuOpen && s.VcLoggedIn && DateTime.Now >= nextFriendScan && Interlocked.CompareExchange(ref friendScanBusy, 1, 0) == 0)
+            {
+                nextFriendScan = DateTime.Now.AddMinutes(5);
+                dashFriendsStatus = "Loading your VRChat friends…";
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try
+                    {
+                        string err;
+                        List<KeyValuePair<string, string>> loaded = Vrc.Api.Friends(out err);
+                        if (Vrc.Api.UserId == friendUser)
+                        {
+                            dashFriends = loaded == null ? new List<KeyValuePair<string, string>>() : new List<KeyValuePair<string, string>>(loaded);
+                            dashFriendsStatus = err ?? (dashFriends.Count + " friends · select who gets auto invited");
+                        }
+                    }
+                    catch (Exception ex) { dashFriendsStatus = "Couldn't load friends: " + ex.Message; }
+                    finally { Interlocked.Exchange(ref friendScanBusy, 0); vr.Dash.Dirty = true; }
+                });
+            }
+            if (vr.Dash.FriendsMenuOpen)
+            {
+                if (s.VcLoggedIn) foreach (KeyValuePair<string, string> f in dashFriends) s.VcFriends.Add(f.Key + "|" + f.Value);
+                // Keep older or no-longer-friended whitelist entries visible so they can be removed in VR.
+                foreach (string entry in cfg.VrcWhitelist)
+                    if (!s.VcFriends.Exists(x => WhitelistEntryMatches(x, entry))) s.VcFriends.Add(entry);
+            }
+            s.VcFriendsStatus = s.VcLoggedIn ? dashFriendsStatus : "Log in on the desktop VRChat tab to load friends";
             // Options
             s.CheckUpdates = cfg.CheckUpdates; s.Version = Updater.CurrentText;
             s.LossOn = cfg.LossPrediction; s.LossStrength = cfg.LossStrength; s.LossStatus = Calibration.DriverFound ? (Calibration.LossStatus ?? "") : "Needs Space Calibrator's driver";
@@ -725,6 +765,13 @@ namespace OscStats
                 if (d.Serial == cfg.CalTargetSerial) s.CalTarget = d.Name;
             }
             return s;
+        }
+
+        static bool WhitelistEntryMatches(string a, string b)
+        {
+            foreach (string ap in a.Split('|')) foreach (string bp in b.Split('|'))
+                if (ap.Trim().Length > 0 && string.Equals(ap.Trim(), bp.Trim(), StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
         }
 
         static string Clip(string s) { return s.Length > 144 ? s.Substring(0, 144) : s; } // VRChat chatbox limit
