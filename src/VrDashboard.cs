@@ -44,6 +44,7 @@ namespace OscStats
         public int StatusSeconds = 10, StatusCount, SpeechConf = 50;
         // Playspace
         public bool SpDrag, SpGravity, SpHideBoundary, SpCenter; public double SpSens = 1, SpGrav = 9.8, SpBedH = 0.6; public bool SpBed;
+        public bool SpCalActive, SpTriggerDetected, SpStandPhase, SpAutoHeight; public int SpCalProgress;
         public string SpStatus = "", SpFloor = ""; public double SpMeasuredHeight = double.NaN;
         // VRChat
         public bool VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcReply, VcAccept; public double VcEye = double.NaN; public int VcWhitelistCount;
@@ -64,7 +65,7 @@ namespace OscStats
                 SmoothOn, SmoothHmd, SmoothCtrl, SmoothTrk, SmoothStatus, CalStatus, CalRef, CalTarget, CalBusy, CalEnabled, CalContinuous, CalHide,
                 CalCheck, CalMm, LossOn, LossStatus, LossStrength, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcEmotes, DcRpc, DcPopupStatus, DcVoiceStatus,
                 CheckUpdates, Version, UpdateStatus, UpdatePrompt, UpdateTag, UpdateNotes, ChatListen, ChatToChatbox, ChatTranslate, StatusOn, ChatTo, ChatSpeechStatus, ChatPartial, StatusNow, ChatProvider, ChatMic,
-                string.Join("¦", ChatLines.ToArray()), string.Join("¦", ChatMics.ToArray()), StatusSeconds, StatusCount, SpeechConf, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpStatus, SpFloor, SpMeasuredHeight, SpBed, SpBedH,
+                string.Join("¦", ChatLines.ToArray()), string.Join("¦", ChatMics.ToArray()), StatusSeconds, StatusCount, SpeechConf, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpStatus, SpFloor, SpMeasuredHeight, SpBed, SpBedH, SpCalActive, SpTriggerDetected, SpStandPhase, SpAutoHeight, SpCalProgress,
                 VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcReply, VcAccept, VcEye, VcWhitelistCount, VcRelaunchStatus, VcLastWorld, VcAvatarStatus, VcAccount, VcInviteStatus, VcHeightOn, VcHeightMeters,
                 string.Join("¦", VcFriends.ToArray()), string.Join("¦", VcWhitelist.ToArray()), VcFriendsStatus })
                 b.Append(o).Append('|');
@@ -326,7 +327,7 @@ namespace OscStats
             RectangleF panel = new RectangleF(230, 150, 820, 510);
             FillRound(g, panel, 22, Card, Accent);
             Center(g, "HOW FLOOR CALIBRATION WORKS", section, Accent, new RectangleF(panel.X + 30, panel.Y + 28, panel.Width - 60, 36));
-            string help = "FIX FLOOR\n1. Click Fix Floor.\n2. Put either controller on the real floor.\n3. Hold that controller's trigger for 3 seconds and keep it still.\n\nReleasing early resets the hold. A vibration confirms selection and completion.\n\nCALIBRATE HEIGHT\nComplete the same floor step, then release the trigger and stand upright during the second 3-second countdown.";
+            string help = "FIX FLOOR\n1. Click Fix Floor.\n2. Put either controller on the real floor.\n3. Hold that controller's trigger for 3 seconds and keep it still.\n\nReleasing early resets the hold. A vibration confirms selection and completion.\n\nCALIBRATE HEIGHT\nComplete the same floor step, then release the trigger and stand upright during the second 3-second countdown. Automatic height makes Fix Floor continue into this phase.";
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 g.DrawString(help, small, Brush(Text), new RectangleF(panel.X + 48, panel.Y + 92, panel.Width - 96, 315), wrap);
             RectangleF close = new RectangleF(panel.X + 210, panel.Bottom - 78, panel.Width - 420, 54);
@@ -599,6 +600,8 @@ namespace OscStats
             float bh = (left.Width - 48 - 12) / 2;
             Stepper(g, small, pill, new RectangleF(left.X + 24, y + 4, bh + 40, 52), "FLOOR AT", s.SpBedH.ToString("0.00") + " m", "dash:space:bedh:-0.01", "dash:space:bedh:0.01");
             Button(g, pill, new RectangleF(left.X + 24 + bh + 52, y + 4, bh - 40, 52), "MEASURE", false, "space:bedmeasure");
+            y += 62;
+            SwitchRow(g, body, left, y, "Automatic height calibration", s.SpAutoHeight, "dash:space:autoheight", 56);
 
             RectangleF right = RightCard;
             FillRound(g, right, 18, Card, Border);
@@ -620,6 +623,18 @@ namespace OscStats
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 g.DrawString(floorText, small, Brush(floorBusy ? Warn : floorError ? Danger : Muted), new RectangleF(right.X + 24, ry, right.Width - 48, 50), wrap);
             ry += 54;
+            if (s.SpCalActive)
+            {
+                string progressLabel = s.SpStandPhase ? "STAND STRAIGHT" : s.SpTriggerDetected ? "TRIGGER DETECTED" : "WAITING FOR TRIGGER";
+                g.DrawString(progressLabel, small, Brush(s.SpTriggerDetected || s.SpStandPhase ? Warn : Muted), right.X + 24, ry);
+                string pct = Math.Max(0, Math.Min(100, s.SpCalProgress)) + "%";
+                SizeF ps = g.MeasureString(pct, small); g.DrawString(pct, small, Brush(Text), right.Right - 24 - ps.Width, ry);
+                RectangleF progress = new RectangleF(right.X + 24, ry + 27, right.Width - 48, 12);
+                FillRound(g, progress, 6, Off, Off);
+                float fill = progress.Width * Math.Max(0, Math.Min(100, s.SpCalProgress)) / 100f;
+                if (fill > 0) FillRound(g, new RectangleF(progress.X, progress.Y, Math.Max(12, fill), progress.Height), 6, Warn, Warn);
+                ry += 48;
+            }
             ry = SwitchRow(g, body, right, ry, "Hide the boundary", s.SpHideBoundary, "dash:space:hideboundary", 56);
             ry = SwitchRow(g, body, right, ry, "Mark the center", s.SpCenter, "dash:space:center", 56);
             double measured = s.SpMeasuredHeight;

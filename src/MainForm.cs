@@ -1680,11 +1680,12 @@ namespace OscStats
             FlatButton hcal = new FlatButton("Calibrate height", false);
             hcal.Click += delegate { engine.Space.RequestHeightCal(); };
             f.Row("Height calibration", "Click, hold the floor controller's trigger for 3 seconds, then release it and stand straight for another 3 seconds", hcal);
+            BoolSetting(f, "Automatic height calibration", "After Fix Floor captures the floor, automatically continue into the 3-second stand-up height phase", "playspace.autoHeightCalibration", false);
             FlatButton floorHelp = new FlatButton("?", false); floorHelp.Width = Theme.S(36);
             floorHelp.Click += delegate
             {
                 PromptDialog.Ask(this, "How floor calibration works",
-                    "Fix Floor:\n1. Click Fix floor.\n2. Put either controller on the real floor.\n3. Hold that controller's trigger continuously for 3 seconds and keep it still.\n\nReleasing early resets the hold. The controller vibrates when selected and when the floor is captured.\n\nCalibrate Height does the same floor step, then asks you to release the trigger and stand upright for another 3 seconds.", "Got it");
+                    "Fix Floor:\n1. Click Fix floor.\n2. Put either controller on the real floor.\n3. Hold that controller's trigger continuously for 3 seconds and keep it still.\n\nReleasing early resets the hold. The controller vibrates when selected and when the floor is captured.\n\nCalibrate Height does the same floor step, then asks you to release the trigger and stand upright for another 3 seconds. Automatic height calibration makes Fix Floor continue into that stand-up phase too.", "Got it");
             };
             f.Row("How to use", "Floor and height calibration instructions", floorHelp);
             floorStatus = Ui.Label("", Theme.Small, Theme.Muted);
@@ -2270,7 +2271,7 @@ namespace OscStats
                 new[] { "chat:translate", "chat.translate", "0" }, new[] { "chat:status", "chat.status.enabled", "1" },
                 new[] { "space:drag", "playspace.drag", "1" }, new[] { "space:gravity", "playspace.gravity", "0" },
                 new[] { "space:hideboundary", "playspace.hideBoundary", "0" }, new[] { "space:center", "playspace.markCenter", "0" },
-                new[] { "space:bed", "playspace.bed", "0" },
+                new[] { "space:bed", "playspace.bed", "0" }, new[] { "space:autoheight", "playspace.autoHeightCalibration", "0" },
                 new[] { "vrc:relaunch", "vrchat.relaunch", "1" }, new[] { "vrc:avatar", "vrchat.avatarHeight", "1" },
                 new[] { "vrc:heighton", "vrchat.heightParamOn", "0" },
                 new[] { "vrc:autoinvite", "vrchat.autoInvite", "0" }, new[] { "vrc:reply", "vrchat.replyOthers", "0" }, new[] { "vrc:accept", "vrchat.acceptInvites", "0" } };

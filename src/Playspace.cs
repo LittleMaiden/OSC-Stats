@@ -19,7 +19,7 @@ namespace OscStats
         public volatile bool Moved;              // the space is offset from where it started
         volatile bool wantReset, wantFixFloor;
         public void RequestReset() { wantReset = true; }
-        public void RequestFixFloor() { BeginFloorRequest(false); }
+        public void RequestFixFloor() { BeginFloorRequest(AutoHeightCalibration); }
         // height calibration: a controller on the floor, you standing up straight -> floor fixed and your height measured
         public void RequestHeightCal() { BeginFloorRequest(true); }
         volatile bool wantHeightCal;
@@ -36,6 +36,9 @@ namespace OscStats
         List<double> floorSamples = new List<double>(), heightSamples = new List<double>();
         readonly Dictionary<uint, int> triggerAxes = new Dictionary<uint, int>();
         public volatile string FixFloorStatus = "";
+        public volatile bool FloorCalibrationActive, FloorTriggerDetected, FloorStandPhase;
+        public volatile bool AutoHeightCalibration;
+        public volatile int FloorCalibrationProgress;
 
         void BeginFloorRequest(bool height)
         {
@@ -44,6 +47,7 @@ namespace OscStats
                 wantHeightCal = height; wantFixFloor = !height;
                 floorController = OpenVR.k_unTrackedDeviceIndexInvalid; heightStandPhase = false;
                 floorSamples.Clear(); heightSamples.Clear();
+                FloorCalibrationActive = true; FloorTriggerDetected = FloorStandPhase = false; FloorCalibrationProgress = 0;
                 FixFloorStatus = "Put a controller on the floor, then hold its trigger for 3 seconds";
             }
         }
@@ -107,6 +111,7 @@ namespace OscStats
 
         void Tick(Config c, double dt, TrackedDevicePose_t[] poses)
         {
+            AutoHeightCalibration = c.AutoHeightCalibration;
             if (!haveBase) CaptureBase();
             if (!haveBase) return;
 
@@ -288,6 +293,8 @@ namespace OscStats
 
                 if (heightStandPhase)
                 {
+                    FloorTriggerDetected = false; FloorStandPhase = true;
+                    FloorCalibrationProgress = Math.Max(0, Math.Min(100, (int)Math.Round((1 - Math.Max(0, (standUntil - now).TotalSeconds) / 3.0) * 100)));
                     OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseStanding, 0, poses);
                     if (poses[0].bPoseIsValid)
                     {
@@ -306,6 +313,7 @@ namespace OscStats
                         if (!CommitFloor(pendingFloorY)) return;
                         CalibratedHeightCentimeters = (int)Math.Round(measured * 100);
                         wantHeightCal = false; heightStandPhase = false;
+                        FloorCalibrationActive = FloorStandPhase = false; FloorCalibrationProgress = 100;
                         FixFloorStatus = string.Format("Your height: about {0:F2} m · floor calibrated", measured);
                         Engine.Log("Height calibration: " + FixFloorStatus + ".");
                         return;
@@ -313,6 +321,7 @@ namespace OscStats
                     if (now >= standDeadline)
                     {
                         wantHeightCal = false; heightStandPhase = false;
+                        FloorCalibrationActive = FloorStandPhase = false; FloorCalibrationProgress = 0;
                         FixFloorStatus = "Headset was moving or lost tracking: stand straight and try again";
                     }
                     else FixFloorStatus = "Hold still while headset height settles…";
@@ -324,16 +333,19 @@ namespace OscStats
                     floorController = TriggeredController();
                     if (floorController == OpenVR.k_unTrackedDeviceIndexInvalid)
                     {
+                        FloorTriggerDetected = false; FloorCalibrationProgress = 0;
                         FixFloorStatus = "Put the controller you want to use on the floor, then hold its trigger for 3 seconds";
                         return;
                     }
                     triggerHeldAt = now; floorSamples.Clear();
+                    FloorTriggerDetected = true;
                     try { OpenVR.System.TriggerHapticPulse(floorController, 0, 1200); } catch { }
                 }
 
                 if (!TriggerHeld(floorController))
                 {
                     floorController = OpenVR.k_unTrackedDeviceIndexInvalid; floorSamples.Clear();
+                    FloorTriggerDetected = false; FloorCalibrationProgress = 0;
                     FixFloorStatus = "Trigger released — hold it continuously for 3 seconds to try again";
                     return;
                 }
@@ -344,6 +356,7 @@ namespace OscStats
                     floorSamples.Add(sample); if (floorSamples.Count > 8) floorSamples.RemoveAt(0);
                 }
                 double held = (now - triggerHeldAt).TotalSeconds;
+                FloorTriggerDetected = true; FloorCalibrationProgress = Math.Max(0, Math.Min(100, (int)Math.Round(held / 3.0 * 100)));
                 FixFloorStatus = "Keep trigger held and controller still… " + Math.Max(0, 3 - held).ToString("0.0") + " s";
                 if (held < 3) return;
                 if (floorSamples.Count < 6) { FixFloorStatus = "Keep holding — waiting for controller tracking…"; return; }
@@ -355,12 +368,14 @@ namespace OscStats
                 if (height)
                 {
                     heightStandPhase = true; heightSamples.Clear();
+                    FloorTriggerDetected = false; FloorStandPhase = true; FloorCalibrationProgress = 0;
                     standUntil = now.AddSeconds(3); standDeadline = standUntil.AddSeconds(2);
                     FixFloorStatus = "Floor captured — release the trigger and stand up straight… 3 s";
                 }
                 else if (CommitFloor(pendingFloorY))
                 {
                     wantFixFloor = false;
+                    FloorCalibrationActive = FloorTriggerDetected = false; FloorCalibrationProgress = 100;
                     FixFloorStatus = string.Format("Floor moved {0} {1:F1} cm", pendingFloorY > 0 ? "up" : "down", Math.Abs(pendingFloorY) * 100);
                     Engine.Log("Fix floor: " + FixFloorStatus + ".");
                 }
@@ -370,7 +385,7 @@ namespace OscStats
         bool CommitFloor(double floorY)
         {
             try { MoveFloor(floorY); return true; }
-            catch (Exception e) { wantFixFloor = wantHeightCal = heightStandPhase = false; FixFloorStatus = e.Message; Engine.Log("Playspace calibration failed: " + e.Message); return false; }
+            catch (Exception e) { wantFixFloor = wantHeightCal = heightStandPhase = false; FloorCalibrationActive = FloorTriggerDetected = FloorStandPhase = false; FloorCalibrationProgress = 0; FixFloorStatus = e.Message; Engine.Log("Playspace calibration failed: " + e.Message); return false; }
         }
 
         uint TriggeredController()
