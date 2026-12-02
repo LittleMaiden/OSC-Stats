@@ -51,8 +51,10 @@ namespace OscStatsSetup
             Label pathTitle = new Label { Text = "Install location", AutoSize = true, Location = new Point(31, 112) };
             TextBox path = new TextBox { Text = Program.InstallDir, ReadOnly = true, Location = new Point(34, 137), Width = 492, BackColor = Color.FromArgb(25, 36, 44), ForeColor = ForeColor, BorderStyle = BorderStyle.FixedSingle };
             desktop.Text = "Create a desktop shortcut"; desktop.Checked = true; desktop.AutoSize = true; desktop.Location = new Point(31, 177);
-            status.Text = "Ready to install"; status.AutoSize = false; status.Size = new Size(330, 28); status.Location = new Point(31, 221); status.ForeColor = Color.FromArgb(160, 174, 182);
-            install.Text = "Install"; install.Size = new Size(105, 38); install.Location = new Point(307, 221); install.FlatStyle = FlatStyle.Flat; install.BackColor = Color.FromArgb(45, 212, 191); install.ForeColor = Color.FromArgb(14, 19, 22);
+            // Keep the status label clear of the action buttons. WinForms labels paint their full
+            // bounds, so an overlapping transparent-looking label can cover the button text.
+            status.Text = "Ready to install"; status.AutoSize = false; status.Size = new Size(250, 38); status.Location = new Point(31, 221); status.TextAlign = ContentAlignment.MiddleLeft; status.ForeColor = Color.FromArgb(160, 174, 182);
+            install.Text = "Install"; install.Size = new Size(105, 38); install.Location = new Point(307, 221); install.FlatStyle = FlatStyle.Flat; install.BackColor = Color.FromArgb(45, 212, 191); install.ForeColor = Color.FromArgb(14, 19, 22); install.Font = new Font("Segoe UI Semibold", 10f);
             cancel.Text = "Cancel"; cancel.Size = new Size(105, 38); cancel.Location = new Point(421, 221); cancel.FlatStyle = FlatStyle.Flat; cancel.ForeColor = ForeColor;
             install.Click += delegate { Install(); }; cancel.Click += delegate { Close(); };
             Controls.AddRange(new Control[] { title, desc, pathTitle, path, desktop, status, install, cancel });
