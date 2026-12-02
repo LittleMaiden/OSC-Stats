@@ -1028,6 +1028,11 @@ namespace OscStats
             SettingsSection c = new SettingsSection("Discord",
                 "Mute, deafen and push-to-talk through Discord Client Local RPC. The first connection asks for approval inside Discord.");
             discordStatus = Ui.Label("", Theme.Section, Theme.Text);
+            // This always contains two lines (voice/PTT state + Local RPC state). Reserve both
+            // lines up front so the live text cannot grow over the button row beneath it.
+            discordStatus.AutoSize = false;
+            discordStatus.Height = Theme.S(46);
+            discordStatus.TextAlign = ContentAlignment.MiddleLeft;
             c.Wide(discordStatus);
             FlowLayoutPanel buttons = new FlowLayoutPanel(); buttons.BackColor = Color.Transparent; buttons.Height = Theme.S(44);
             FlatButton mute = new FlatButton("Mute / unmute", true);
