@@ -18,9 +18,11 @@ namespace OscStats
         public volatile bool Moved;              // the space is offset from where it started
         volatile bool wantReset, wantFixFloor;
         public void RequestReset() { wantReset = true; }
-        public void RequestFixFloor() { BeginFloorRequest(false, 3); }
+        public void RequestFixFloor() { RequestFixFloor(OpenVR.k_unTrackedDeviceIndexInvalid); }
+        public void RequestFixFloor(uint clickingDevice) { BeginFloorRequest(false, 3, clickingDevice); }
         // height calibration: a controller on the floor, you standing up straight -> floor fixed and your height measured
-        public void RequestHeightCal() { BeginFloorRequest(true, 5); }
+        public void RequestHeightCal() { RequestHeightCal(OpenVR.k_unTrackedDeviceIndexInvalid); }
+        public void RequestHeightCal(uint clickingDevice) { BeginFloorRequest(true, 5, clickingDevice); }
         volatile bool wantHeightCal;
         // bed height: a controller lying on the bed -> its height above the real floor
         public void RequestBedMeasure() { wantBedMeasure = true; bedMeasureAt = DateTime.Now.AddSeconds(3); }
@@ -28,15 +30,17 @@ namespace OscStats
         public double MeasuredBed = double.NaN;      // set after a measurement; the window saves it and clears it
         public volatile int CalibratedHeightCentimeters = -1;
         DateTime fixFloorAt, floorDeadline;
+        uint ignoredFloorDevice = OpenVR.k_unTrackedDeviceIndexInvalid;
         readonly object floorRequestLock = new object();
         List<double> floorSamples = new List<double>(), heightSamples = new List<double>();
         public volatile string FixFloorStatus = "";
 
-        void BeginFloorRequest(bool height, int countdownSeconds)
+        void BeginFloorRequest(bool height, int countdownSeconds, uint clickingDevice)
         {
             lock (floorRequestLock)
             {
                 wantHeightCal = height; wantFixFloor = !height;
+                ignoredFloorDevice = clickingDevice;
                 floorSamples.Clear(); heightSamples.Clear();
                 fixFloorAt = DateTime.Now.AddSeconds(countdownSeconds);
                 floorDeadline = fixFloorAt.AddSeconds(2);
@@ -280,20 +284,23 @@ namespace OscStats
                 bool height = wantHeightCal;
                 if (!wantFixFloor && !height) return;
                 DateTime now = DateTime.Now;
+                if (now >= fixFloorAt.AddSeconds(-2))
+                {
+                    double sampledFloor, sampledHeight;
+                    if (TryFloorSample(poses, height, out sampledFloor, out sampledHeight))
+                    {
+                        floorSamples.Add(sampledFloor); if (height) heightSamples.Add(sampledHeight);
+                        if (floorSamples.Count > 8) floorSamples.RemoveAt(0);
+                        if (heightSamples.Count > 8) heightSamples.RemoveAt(0);
+                    }
+                }
                 if (now < fixFloorAt)
                 {
-                    FixFloorStatus = (height ? "Put a controller on the floor and stand up straight… " : "Put a controller on the floor… ") + Math.Ceiling((fixFloorAt - now).TotalSeconds) + " s";
+                    string controller = ignoredFloorDevice == OpenVR.k_unTrackedDeviceIndexInvalid ? "a controller" : "the other controller";
+                    FixFloorStatus = (height ? "Put " + controller + " on the floor and stand up straight… " : "Put " + controller + " on the floor… ") + Math.Ceiling((fixFloorAt - now).TotalSeconds) + " s";
                     return;
                 }
-
-                double floor, tall;
-                if (TryFloorSample(poses, height, out floor, out tall))
-                {
-                    floorSamples.Add(floor); if (height) heightSamples.Add(tall);
-                    if (floorSamples.Count > 8) floorSamples.RemoveAt(0);
-                    if (heightSamples.Count > 8) heightSamples.RemoveAt(0);
-                    FixFloorStatus = "Checking tracking stability… " + Math.Min(100, floorSamples.Count * 17) + "%";
-                }
+                FixFloorStatus = "Checking " + (ignoredFloorDevice == OpenVR.k_unTrackedDeviceIndexInvalid ? "controller" : "the other controller") + " tracking stability… " + Math.Min(100, floorSamples.Count * 17) + "%";
 
                 if (floorSamples.Count >= 6)
                 {
@@ -341,7 +348,7 @@ namespace OscStats
             foreach (ETrackedControllerRole role in new[] { ETrackedControllerRole.LeftHand, ETrackedControllerRole.RightHand })
             {
                 uint idx = OpenVR.System.GetTrackedDeviceIndexForControllerRole(role);
-                if (idx < poses.Length && poses[idx].bPoseIsValid && poses[idx].eTrackingResult == ETrackingResult.Running_OK)
+                if (idx != ignoredFloorDevice && idx < poses.Length && poses[idx].bPoseIsValid)
                     lowest = Math.Min(lowest, poses[idx].mDeviceToAbsoluteTracking.m7);
             }
             if (lowest == double.MaxValue) return false;
@@ -349,7 +356,7 @@ namespace OscStats
             floorY = lowest + shiftY - 0.04;
             if (Math.Abs(floorY) > 1.0) return false;
             if (!includeHeight) return true;
-            if (!poses[0].bPoseIsValid || poses[0].eTrackingResult != ETrackingResult.Running_OK) return false;
+            if (!poses[0].bPoseIsValid) return false;
             double eyes = poses[0].mDeviceToAbsoluteTracking.m7 + shiftY - floorY;
             if (eyes < 0.6 || eyes > 2.4) return false;
             tall = eyes + 0.11;

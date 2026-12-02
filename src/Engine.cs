@@ -383,8 +383,8 @@ namespace OscStats
                             else if (act == "discord:reset") Discord.ResetState();
                             else if (act == "chat:status:next") Chat.NextStatus();
                             else if (act == "space:reset") Space.RequestReset();
-                            else if (act == "space:fixfloor") Space.RequestFixFloor();
-                            else if (act == "space:heightcal") Space.RequestHeightCal();
+                            else if (act == "space:fixfloor") Space.RequestFixFloor(vr.DashboardClickDevice);
+                            else if (act == "space:heightcal") Space.RequestHeightCal(vr.DashboardClickDevice);
                             else if (act == "space:bedmeasure") Space.RequestBedMeasure();
                             else if (act == "vrc:rejoin") Vrc.RequestRejoin();
                             else if (act == "test-popup") Popups.Handle("{\"command\":\"SendNotification\",\"jsonData\":\"{\\\"title\\\":\\\"OSC Stats\\\",\\\"content\\\":\\\"This is how Discord messages will pop up in VR.\\\",\\\"timeout\\\":5}\"}", false);
