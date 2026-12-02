@@ -79,6 +79,7 @@ namespace OscStats
         public double SpaceHeight = 0;   // metres you're raised (negative = lowered)
         public bool BedOn = false;       // lying in bed: you're lowered by the bed's height, so the bed is the game's floor
         public double BedHeight = 0.6;   // metres from the floor to the top of the bed
+        public int CalibratedHeightCentimeters = -1;
         // VRChat tab
         public bool VrcRelaunch = true, VrcAvatarOsc = true, VrcAutoInvite = false, VrcReplyOthers = false, VrcAcceptInvites = false;
         public int VrcRelaunchDelay = 5, VrcReplySlot = 0;
@@ -249,6 +250,7 @@ namespace OscStats
                 c.SpaceHeight = Math.Max(-2, Math.Min(2, Num(ps, "height", c.SpaceHeight)));
                 c.BedOn = Bool(ps, "bed", c.BedOn);
                 c.BedHeight = Math.Max(0, Math.Min(1.5, Num(ps, "bedHeight", c.BedHeight)));
+                c.CalibratedHeightCentimeters = (int)Math.Max(-1, Math.Min(250, Num(ps, "calibratedHeightCentimeters", c.CalibratedHeightCentimeters)));
                 c.BoundaryFadeBefore = Num(ps, "boundaryFadeBefore", c.BoundaryFadeBefore);
             }
 

@@ -86,6 +86,25 @@ namespace OscStats
             else { Talking = false; Request(pttOriginalMuted, null); }
         }
 
+        public void SetPushToTalk(bool enabled)
+        {
+            ManualPtt = enabled;
+            lock (requestLock) requestedVoiceMode = enabled ? "PUSH_TO_TALK" : "VOICE_ACTIVITY";
+            if (enabled)
+            {
+                PttActive = true;
+                Talking = false;
+                Engine.Log("Push-to-talk on: Discord set to Push to Talk mode.");
+            }
+            else
+            {
+                if (Talking) Request(pttOriginalMuted, null);
+                Talking = false;
+                PttActive = false;
+                Engine.Log("Push-to-talk off: Discord set to Voice Activity mode.");
+            }
+        }
+
         // Only the lightweight VR/PTT state machine runs on the engine thread; all pipe I/O is separate.
         public void Update(bool vrchatInVr, bool steamVrConnected)
         {
@@ -102,7 +121,7 @@ namespace OscStats
             }
             if (vrchatInVr != vrDetected) { vrDetected = vrchatInVr; vrChangedAt = DateTime.Now; }
             bool steady = (DateTime.Now - vrChangedAt).TotalSeconds >= 4;
-            bool want = ManualPtt || (AutoPtt && vrDetected && steady);
+            bool want = Talking || ManualPtt || (AutoPtt && vrDetected && steady);
             if (!steady && !ManualPtt) want = PttActive;
 
             if (want && !PttActive)

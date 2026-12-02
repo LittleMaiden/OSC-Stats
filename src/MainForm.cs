@@ -2275,6 +2275,15 @@ namespace OscStats
                 new[] { "vrc:relaunch", "vrchat.relaunch", "1" }, new[] { "vrc:avatar", "vrchat.avatarHeight", "1" },
                 new[] { "vrc:heighton", "vrchat.heightParamOn", "0" },
                 new[] { "vrc:autoinvite", "vrchat.autoInvite", "0" }, new[] { "vrc:reply", "vrchat.replyOthers", "0" }, new[] { "vrc:accept", "vrchat.acceptInvites", "0" } };
+            if (a == "dc:ptt")
+            {
+                bool enabled = !store.GetBool("discord.pushToTalk", false);
+                ToggleSwitch sw0; boolSwitches.TryGetValue("discord.pushToTalk", out sw0);
+                store.Set("discord.pushToTalk", enabled); if (sw0 != null) sw0.SetSilently(enabled);
+                ScheduleSave();
+                engine.EngineRequests.Enqueue(enabled ? "discord:ptt:set:1" : "discord:ptt:set:0");
+                return;
+            }
             foreach (string[] f in flips)
                 if (a == f[0])
                 {
@@ -2562,6 +2571,12 @@ namespace OscStats
             while (engine.UiRequests.TryDequeue(out req))
             {
                 if (req == "presence") TogglePresence();
+                else if (req.StartsWith("playspace:calibratedHeight:"))
+                {
+                    int centimeters;
+                    if (int.TryParse(req.Substring(req.LastIndexOf(':') + 1), out centimeters))
+                    { store.Set("playspace.calibratedHeightCentimeters", centimeters); ScheduleSave(); }
+                }
                 else if (req.StartsWith("calibration:")) SaveCalibration(req.Substring(12));
                 else if (req.StartsWith("dash:")) DashTracking(req.Substring(5));
                 else if (req.StartsWith("boundaryFadeBefore:"))

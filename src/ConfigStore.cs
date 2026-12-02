@@ -106,7 +106,7 @@ namespace OscStats
     ""richPresence"": false, ""applicationId"": ""1577685157668724766"", ""presenceLine1"": ""{worldName}"", ""presenceLine2"": ""{instanceType} · {players}/{playersMax} · {fps} fps"" },
   ""battery"": { ""overlay"": true, ""attachTo"": ""leftHand"", ""position"": [-0.03, 0.0, 0.08], ""rotation"": [0, -90, 180], ""widthMeters"": 0.2,
     ""updateSeconds"": 5, ""lowWarning"": true, ""lowWarningPercent"": 20, ""showHeadset"": true },
-  ""playspace"": { ""drag"": true, ""dragSensitivity"": 1.0, ""gravity"": false, ""gravityStrength"": 9.8, ""hideBoundary"": false, ""markCenter"": false, ""autoHeightCalibration"": false, ""height"": 0.0, ""bed"": false, ""bedHeight"": 0.6 },
+  ""playspace"": { ""drag"": true, ""dragSensitivity"": 1.0, ""gravity"": false, ""gravityStrength"": 9.8, ""hideBoundary"": false, ""markCenter"": false, ""autoHeightCalibration"": false, ""height"": 0.0, ""bed"": false, ""bedHeight"": 0.6, ""calibratedHeightCentimeters"": -1 },
   ""vrchat"": { ""relaunch"": true, ""relaunchDelaySeconds"": 5, ""avatarHeight"": true, ""autoInvite"": false, ""whitelist"": [],
     ""replyOthers"": false, ""replyMessage"": """", ""replySlot"": 0, ""acceptInvites"": false,
     ""heightParamOn"": false, ""heightValueMeters"": 1.6 },

@@ -66,7 +66,7 @@ namespace OscStats
         // sampling
         class Sample { public double[] RQ, RP, TQ, TP; }
         readonly List<Sample> samples = new List<Sample>();
-        DateTime collectUntil, nextSample, nextSolve, nextPersist, nextPick;
+        DateTime collectUntil, nextSample, nextSolve, nextPick;
         uint refIdx = uint.MaxValue, tgtIdx = uint.MaxValue;
 
         public void Reset()

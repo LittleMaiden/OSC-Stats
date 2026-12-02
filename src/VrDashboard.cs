@@ -134,12 +134,12 @@ namespace OscStats
         {
             RectangleF r;
             if (dragSlider == null || !sliderRects.TryGetValue(dragSlider, out r)) return;
-            int steps = dragSlider == "vrcheight" ? 995 : 100;
+            int steps = dragSlider == "vrcheight" ? 995 : dragSlider == "calheight" ? 200 : 100;
             int v = (int)Math.Round(Math.Max(0, Math.Min(1, (x - r.X) / r.Width)) * steps);
             KeyValuePair<int, DateTime> cur;
             if (sliderOverride.TryGetValue(dragSlider, out cur) && cur.Key == v) return;
             sliderOverride[dragSlider] = new KeyValuePair<int, DateTime>(v, DateTime.Now);
-            lock (Actions) Actions.Enqueue(dragSlider == "vrcheight" ? "dash:vrc:heightset:" + v : dragSlider == "lossstr" ? "dash:loss:strset:" + v : "dash:smooth:" + dragSlider + ":" + v);
+            lock (Actions) Actions.Enqueue(dragSlider == "vrcheight" ? "dash:vrc:heightset:" + v : dragSlider == "calheight" ? "dash:cal:height:" + v : dragSlider == "lossstr" ? "dash:loss:strset:" + v : "dash:smooth:" + dragSlider + ":" + v);
             Dirty = true;
         }
         int SliderValue(string name, int saved)
@@ -601,7 +601,6 @@ namespace OscStats
             Stepper(g, small, pill, new RectangleF(left.X + 24, y + 4, bh + 40, 52), "FLOOR AT", s.SpBedH.ToString("0.00") + " m", "dash:space:bedh:-0.01", "dash:space:bedh:0.01");
             Button(g, pill, new RectangleF(left.X + 24 + bh + 52, y + 4, bh - 40, 52), "MEASURE", false, "space:bedmeasure");
             y += 62;
-            SwitchRow(g, body, left, y, "Automatic height calibration", s.SpAutoHeight, "dash:space:autoheight", 56);
 
             RectangleF right = RightCard;
             FillRound(g, right, 18, Card, Border);
@@ -637,16 +636,28 @@ namespace OscStats
             }
             ry = SwitchRow(g, body, right, ry, "Hide the boundary", s.SpHideBoundary, "dash:space:hideboundary", 56);
             ry = SwitchRow(g, body, right, ry, "Mark the center", s.SpCenter, "dash:space:center", 56);
+            ry = SwitchRow(g, body, right, ry, "Automatic height calibration", s.SpAutoHeight, "dash:space:autoheight", 56);
             double measured = s.SpMeasuredHeight;
             g.DrawString("CALIBRATED HEIGHT", small, Brush(Muted), right.X + 24, ry + 2);
             string sv = double.IsNaN(measured) ? "--" : measured.ToString("0.00", CultureInfo.InvariantCulture) + " m";
             SizeF svs = g.MeasureString(sv, body); g.DrawString(sv, body, Brush(double.IsNaN(measured) ? Muted : Accent), right.Right - 24 - svs.Width, ry - 2);
             RectangleF shHit = new RectangleF(right.X + 24, ry + 30, right.Width - 48, 42);
             RectangleF strack = new RectangleF(shHit.X + 14, shHit.Y + shHit.Height / 2 - 6, shHit.Width - 28, 12);
-            FillRound(g, strack, 6, Off, Off);
-            if (!double.IsNaN(measured))
+            if (!s.SpAutoHeight)
             {
-                float ratio = (float)Math.Max(0, Math.Min(1, (measured - 0.5) / 2.0));
+                sliderRects["calheight"] = strack;
+                AddHit(shHit, "slider:calheight");
+            }
+            FillRound(g, strack, 6, Off, Off);
+            double shownMeasured = double.IsNaN(measured) ? 1.60 : measured;
+            if (!s.SpAutoHeight)
+            {
+                KeyValuePair<int, DateTime> overrideValue;
+                if (sliderOverride.TryGetValue("calheight", out overrideValue) && (DateTime.Now - overrideValue.Value).TotalSeconds < 3)
+                    shownMeasured = (overrideValue.Key + 50) / 100.0;
+            }
+            {
+                float ratio = (float)Math.Max(0, Math.Min(1, (shownMeasured - 0.5) / 2.0));
                 float sfx = strack.X + strack.Width * ratio;
                 if (ratio > 0) FillRound(g, new RectangleF(strack.X, strack.Y, Math.Max(12, sfx - strack.X), strack.Height), 6, Accent, Accent);
                 using (SolidBrush sb = new SolidBrush(Text)) g.FillEllipse(sb, sfx - 12, strack.Y + strack.Height / 2 - 12, 24, 24);

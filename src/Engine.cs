@@ -168,6 +168,7 @@ namespace OscStats
         }
         public readonly System.Collections.Concurrent.ConcurrentQueue<string> EngineRequests = new System.Collections.Concurrent.ConcurrentQueue<string>();
         bool uiPtt;      // SteamVR's "start with SteamVR" for OSC Stats: -1 unknown, 0 off, 1 on
+        int lastSavedCalibratedHeight = int.MinValue;
         // settings changes clicked in the SteamVR dashboard panel, applied by the window (it owns config.json)
         public readonly System.Collections.Concurrent.ConcurrentQueue<string> UiRequests = new System.Collections.Concurrent.ConcurrentQueue<string>();
         VdSampler vd = new VdSampler();
@@ -309,6 +310,12 @@ namespace OscStats
                     UpdateDevices(vr, cfg);
                     UpdateSmoothing(vr, cfg);
                     if (vr.Connected) { Space.Start(vr, () => cfg); ApplyBoundary(cfg); }
+                    int calibratedHeight = Space.CalibratedHeightCentimeters;
+                    if (calibratedHeight >= 50 && calibratedHeight != lastSavedCalibratedHeight)
+                    {
+                        lastSavedCalibratedHeight = calibratedHeight;
+                        UiRequests.Enqueue("playspace:calibratedHeight:" + calibratedHeight);
+                    }
                     Vrc.Start(() => cfg, () => vrcVideo.Instance, () => VrchatStatus);
                     if (vr.Connected) { calWasConnected = true; try { Calibration.Tick(cfg); } catch (Exception e) { Calibration.Status = "Calibration error: " + e.Message; } }
                     else if (calWasConnected) { calWasConnected = false; Calibration.Reset(); Calibration.Status = "SteamVR isn't running"; }
@@ -319,6 +326,8 @@ namespace OscStats
                         if (er == "discord:mute") Discord.ToggleMute();
                         else if (er == "discord:deafen") Discord.ToggleDeafen();
                         else if (er == "discord:reset") Discord.ResetState();
+                        else if (er == "discord:ptt:set:1") Discord.SetPushToTalk(true);
+                        else if (er == "discord:ptt:set:0") Discord.SetPushToTalk(false);
                         else if (er == "discord:ptt:1") uiPtt = true;
                         else if (er == "discord:ptt:0") uiPtt = false;
                     }
@@ -383,10 +392,22 @@ namespace OscStats
                             else if (act == "discord:mute") Discord.ToggleMute();
                             else if (act == "discord:deafen") Discord.ToggleDeafen();
                             else if (act == "discord:reset") Discord.ResetState();
+                            else if (act == "discord:ptt:set:1") Discord.SetPushToTalk(true);
+                            else if (act == "discord:ptt:set:0") Discord.SetPushToTalk(false);
                             else if (act == "chat:status:next") Chat.NextStatus();
                             else if (act == "space:reset") Space.RequestReset();
                             else if (act == "space:fixfloor") Space.RequestFixFloor();
                             else if (act == "space:heightcal") Space.RequestHeightCal();
+                            else if (act.StartsWith("dash:cal:height:"))
+                            {
+                                int centimeters;
+                                if (int.TryParse(act.Substring(16), out centimeters))
+                                {
+                                    centimeters += 50;
+                                    Space.SetCalibratedHeightCentimeters(centimeters);
+                                    UiRequests.Enqueue("playspace:calibratedHeight:" + centimeters);
+                                }
+                            }
                             else if (act == "space:bedmeasure") Space.RequestBedMeasure();
                             else if (act == "vrc:rejoin") Vrc.RequestRejoin();
                             else if (act == "test-popup") Popups.Handle("{\"command\":\"SendNotification\",\"jsonData\":\"{\\\"title\\\":\\\"OSC Stats\\\",\\\"content\\\":\\\"This is how Discord messages will pop up in VR.\\\",\\\"timeout\\\":5}\"}", false);

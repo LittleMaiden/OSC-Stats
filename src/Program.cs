@@ -56,11 +56,9 @@ namespace OscStats
                         using (MemoryStream ms = new MemoryStream()) { s.CopyTo(ms); embedded = ms.ToArray(); }
                     }
                     bool exists = File.Exists(path);
-                    // the DLL is only restored when missing; the SteamVR action/app files are also refreshed
-                    // when an update changed them (they hold no user settings)
-                    // Default binding files contain no user settings; SteamVR stores custom bindings elsewhere.
-                    // Refreshing them lets an app update add new input actions for existing installations.
-                    if (exists && (n.EndsWith(".dll") || SameBytes(File.ReadAllBytes(path), embedded))) continue;
+                    // Only restore missing files. SteamVR stores user/controller keybind overrides in the
+                    // action files beside these defaults, and overwriting them destroys local bindings.
+                    if (exists) continue;
                     Directory.CreateDirectory(Path.GetDirectoryName(path));
                     File.WriteAllBytes(path, embedded);
                     Engine.Log((exists ? "Updated " : "Restored missing ") + n + ".");

@@ -24,10 +24,12 @@ namespace OscStats
         public bool ToggleOverlayPressed, ToggleChatboxPressed, CycleAttachPressed, PauseForChatPressed;
 
         ulong handle;
+        ulong splashHandle, calibrationMessageHandle;
+        DateTime splashUntil = DateTime.MinValue, splashStarted = DateTime.MinValue;
+        DateTime calibrationMessageUntil = DateTime.MinValue, calibrationMessageStarted = DateTime.MinValue;
+        readonly OverlayTexture splashTex = new OverlayTexture(), calibrationMessageTex = new OverlayTexture();
         ulong actionSet, actToggleOverlay, actToggleChatbox, actCycleAttach, actPauseForChat;
-        ulong actCalibrationClick, sourceLeft, sourceRight;
-        CalibrationActionDebug calibrationLeftDebug, calibrationRightDebug;
-        RawTriggerDebug rawLeftDebug, rawRightDebug;
+        ulong actCalibrationClick;
         readonly ulong[] actCustom = new ulong[6];
         ulong actDiscordMute, actDiscordDeafen, actDiscordPtt, actDiscordPresence;
         public volatile bool DiscordMutePressed, DiscordDeafenPressed, DiscordPttDown, DiscordPresencePressed;
@@ -89,13 +91,8 @@ namespace OscStats
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/ToggleBattery", ref actToggleBattery);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceDragLeft", ref actDragLeft);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceDragRight", ref actDragRight);
-            EVRInputError calibrationHandleError = OpenVR.Input.GetActionHandle("/actions/oscstats/in/CalibrationClick", ref actCalibrationClick);
-            EVRInputError leftSourceError = OpenVR.Input.GetInputSourceHandle("/user/hand/left", ref sourceLeft);
-            EVRInputError rightSourceError = OpenVR.Input.GetInputSourceHandle("/user/hand/right", ref sourceRight);
-            Log("SteamVR calibration input setup: action=" + calibrationHandleError + " handle=" + actCalibrationClick +
-                ", leftSource=" + leftSourceError + " handle=" + sourceLeft +
-                ", rightSource=" + rightSourceError + " handle=" + sourceRight + ".");
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceReset", ref actSpaceReset);
+            OpenVR.Input.GetActionHandle("/actions/oscstats/in/CalibrationClick", ref actCalibrationClick);
 
             EVROverlayError oerr = OpenVR.Overlay.CreateOverlay(AppKey + ".stats", "OSC Stats", ref handle);
             if (oerr != EVROverlayError.None)
@@ -105,6 +102,7 @@ namespace OscStats
                 return;
             }
             Connected = true;
+            ShowStartupSplash();
             lastText = null;
             ApplyPlacement();
             if (Visible) OpenVR.Overlay.ShowOverlay(handle);
@@ -157,6 +155,72 @@ namespace OscStats
 
         public bool AutoLaunch { get { return autoLaunch; } }
 
+        public void ShowCalibrationMessage(string message)
+        {
+            if (!Connected || string.IsNullOrEmpty(message)) return;
+            if (calibrationMessageHandle == 0)
+            {
+                if (OpenVR.Overlay.CreateOverlay(AppKey + ".calibration", "OSC Stats calibration", ref calibrationMessageHandle) != EVROverlayError.None)
+                { calibrationMessageHandle = 0; return; }
+            }
+
+            Color text = Theme.FromHex(cfg == null ? Theme.DefText : cfg.ColText, Color.White);
+            using (Bitmap bmp = new Bitmap(640, 96, PixelFormat.Format32bppArgb))
+            using (Graphics g = Graphics.FromImage(bmp))
+            using (Font font = new Font(cfg == null ? "Segoe UI" : cfg.FontName, 28, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (SolidBrush brush = new SolidBrush(text))
+            using (StringFormat format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                g.Clear(Color.Transparent);
+                g.DrawString(message, font, brush, new RectangleF(0, 0, bmp.Width, bmp.Height), format);
+                calibrationMessageTex.Upload(calibrationMessageHandle, bmp);
+            }
+
+            HmdMatrix34_t transform = new HmdMatrix34_t
+            {
+                m0 = 1, m5 = 1, m10 = 1,
+                m3 = 0, m7 = 0, m11 = -1.25f
+            };
+            OpenVR.Overlay.SetOverlayTransformTrackedDeviceRelative(calibrationMessageHandle, OpenVR.k_unTrackedDeviceIndex_Hmd, ref transform);
+            OpenVR.Overlay.SetOverlayWidthInMeters(calibrationMessageHandle, 0.55f);
+            OpenVR.Overlay.SetOverlayAlpha(calibrationMessageHandle, 0f);
+            OpenVR.Overlay.ShowOverlay(calibrationMessageHandle);
+            calibrationMessageStarted = DateTime.Now;
+            calibrationMessageUntil = calibrationMessageStarted.AddSeconds(3);
+        }
+
+        void ShowStartupSplash()
+        {
+            if (splashHandle != 0)
+            {
+                try { OpenVR.Overlay.DestroyOverlay(splashHandle); } catch { }
+                splashHandle = 0;
+            }
+            if (OpenVR.Overlay.CreateOverlay(AppKey + ".startup", "OSC Stats", ref splashHandle) != EVROverlayError.None)
+            { splashHandle = 0; return; }
+
+            Color accent = Theme.FromHex(cfg == null ? Theme.DefAccent : cfg.ColAccent, Theme.Accent);
+            Color background = Theme.FromHex(cfg == null ? Theme.DefBg : cfg.ColBg, Theme.Bg);
+            using (Bitmap bmp = VrDashboard.Thumbnail(accent, background))
+            {
+                splashTex.Upload(splashHandle, bmp);
+            }
+
+            HmdMatrix34_t transform = new HmdMatrix34_t
+            {
+                m0 = 1, m5 = 1, m10 = 1,
+                m3 = 0, m7 = 0, m11 = -1.1f
+            };
+            OpenVR.Overlay.SetOverlayTransformTrackedDeviceRelative(splashHandle, OpenVR.k_unTrackedDeviceIndex_Hmd, ref transform);
+            OpenVR.Overlay.SetOverlayWidthInMeters(splashHandle, 0.21f);
+            OpenVR.Overlay.SetOverlayAlpha(splashHandle, 0f);
+            OpenVR.Overlay.ShowOverlay(splashHandle);
+            splashStarted = DateTime.Now;
+            splashUntil = splashStarted.AddSeconds(3);
+        }
+
         // Opens SteamVR's Controller Bindings screen for OSC Stats (in the headset, or on the desktop).
         public void OpenBindingUI(bool onDesktop)
         {
@@ -191,10 +255,7 @@ namespace OscStats
                 switch ((EVREventType)ev.eventType)
                 {
                     case EVREventType.VREvent_MouseMove: Dash.MouseMove(x, y); break;
-                    case EVREventType.VREvent_MouseButtonDown:
-                        QueueCalibrationClick(OpenVR.Overlay.GetPrimaryDashboardDevice(), "dashboard trigger click");
-                        Dash.MouseDown(x, y);
-                        break;
+                    case EVREventType.VREvent_MouseButtonDown: Dash.MouseDown(x, y); break;
                     case EVREventType.VREvent_MouseButtonUp: Dash.MouseUp(x, y); break;
                     case EVREventType.VREvent_ScrollDiscrete: Dash.MouseScroll(ev.data.scroll.ydelta, false); break;
                     case EVREventType.VREvent_ScrollSmooth: Dash.MouseScroll(ev.data.scroll.ydelta, true); break;
@@ -212,15 +273,15 @@ namespace OscStats
             try { if (dashThumb != 0) OpenVR.Overlay.DestroyOverlay(dashThumb); } catch { }
             try { if (batteryHandle != 0) OpenVR.Overlay.DestroyOverlay(batteryHandle); } catch { }
             try { if (popupHandle != 0) OpenVR.Overlay.DestroyOverlay(popupHandle); } catch { }
+            try { if (splashHandle != 0) OpenVR.Overlay.DestroyOverlay(splashHandle); } catch { }
+            try { if (calibrationMessageHandle != 0) OpenVR.Overlay.DestroyOverlay(calibrationMessageHandle); } catch { }
             try { OpenVR.Shutdown(); } catch { }
             Connected = false;
-            handle = dashMain = dashThumb = popupHandle = batteryHandle = 0;
+            handle = dashMain = dashThumb = popupHandle = batteryHandle = splashHandle = calibrationMessageHandle = 0;
             popupUntil = DateTime.MinValue;
             current = null;
             FreePopup(shown); shown = null;
             AutoLaunchKnown = false;
-            calibrationLeftDebug = new CalibrationActionDebug(); calibrationRightDebug = new CalibrationActionDebug();
-            rawLeftDebug = new RawTriggerDebug(); rawRightDebug = new RawTriggerDebug();
             Log("SteamVR closed; waiting for it to come back.");
         }
 
@@ -228,13 +289,44 @@ namespace OscStats
         public void Poll()
         {
             if (!Connected) return;
+            if (calibrationMessageHandle != 0)
+            {
+                DateTime now = DateTime.Now;
+                if (now >= calibrationMessageUntil)
+                {
+                    try { OpenVR.Overlay.HideOverlay(calibrationMessageHandle); } catch { }
+                    calibrationMessageUntil = calibrationMessageStarted = DateTime.MinValue;
+                    try { OpenVR.Overlay.DestroyOverlay(calibrationMessageHandle); } catch { }
+                    calibrationMessageHandle = 0;
+                }
+                else
+                {
+                    double elapsed = (now - calibrationMessageStarted).TotalSeconds;
+                    double alpha = elapsed < 0.35 ? elapsed / 0.35 : elapsed > 2.55 ? (3.0 - elapsed) / 0.45 : 1.0;
+                    try { OpenVR.Overlay.SetOverlayAlpha(calibrationMessageHandle, (float)Math.Max(0.0, Math.Min(1.0, alpha))); } catch { }
+                }
+            }
+            if (splashHandle != 0)
+            {
+                DateTime now = DateTime.Now;
+                if (now >= splashUntil)
+                {
+                    try { OpenVR.Overlay.HideOverlay(splashHandle); } catch { }
+                    splashUntil = splashStarted = DateTime.MinValue;
+                    try { OpenVR.Overlay.DestroyOverlay(splashHandle); } catch { }
+                    splashHandle = 0;
+                }
+                else
+                {
+                    double elapsed = (now - splashStarted).TotalSeconds;
+                    double alpha = elapsed < 0.45 ? elapsed / 0.45 : elapsed > 2.55 ? (3.0 - elapsed) / 0.45 : 1.0;
+                    try { OpenVR.Overlay.SetOverlayAlpha(splashHandle, (float)Math.Max(0.0, Math.Min(1.0, alpha))); } catch { }
+                }
+            }
             VREvent_t ev = new VREvent_t();
             uint size = (uint)Marshal.SizeOf(typeof(VREvent_t));
             while (OpenVR.System.PollNextEvent(ref ev, size))
             {
-                if (ev.eventType == (uint)EVREventType.VREvent_ButtonPress &&
-                    ev.data.controller.button == (uint)EVRButtonId.k_EButton_SteamVR_Trigger)
-                    QueueCalibrationClick(ev.trackedDeviceIndex, "SteamVR button event");
                 if (ev.eventType == (uint)EVREventType.VREvent_Quit)
                 {
                     OpenVR.System.AcknowledgeQuit_Exiting();
@@ -263,116 +355,12 @@ namespace OscStats
             // playspace: held while dragging
             DragLeftHeld = IsDown(actDragLeft);
             DragRightHeld = IsDown(actDragRight);
-            bool leftClicked, rightClicked;
-            CalibrationLeftHeld = ReadCalibrationAction("left", sourceLeft, ref calibrationLeftDebug, out leftClicked);
-            CalibrationRightHeld = ReadCalibrationAction("right", sourceRight, ref calibrationRightDebug, out rightClicked);
-            if (leftClicked) QueueCalibrationClick(OpenVR.System.GetTrackedDeviceIndexForControllerRole(ETrackedControllerRole.LeftHand), "SteamVR action");
-            if (rightClicked) QueueCalibrationClick(OpenVR.System.GetTrackedDeviceIndexForControllerRole(ETrackedControllerRole.RightHand), "SteamVR action");
-            PollRawTrigger("left", ETrackedControllerRole.LeftHand, ref rawLeftDebug);
-            PollRawTrigger("right", ETrackedControllerRole.RightHand, ref rawRightDebug);
             if (Pressed(actSpaceReset)) ResetSpacePressed = true;
+            if (Pressed(actCalibrationClick)) CalibrationClickPressed = true;
         }
 
         ulong actDragLeft, actDragRight, actSpaceReset;
-        public volatile bool DragLeftHeld, DragRightHeld, ResetSpacePressed;
-        public volatile bool CalibrationLeftHeld, CalibrationRightHeld;
-        int calibrationClickDevice = -1;
-
-        void QueueCalibrationClick(uint device, string source)
-        {
-            if (device >= OpenVR.k_unMaxTrackedDeviceCount) return;
-            ETrackedControllerRole role = OpenVR.System.GetControllerRoleForTrackedDeviceIndex(device);
-            if (role != ETrackedControllerRole.LeftHand && role != ETrackedControllerRole.RightHand) return;
-            System.Threading.Interlocked.Exchange(ref calibrationClickDevice, (int)device);
-            Log("SteamVR calibration trigger click: device=" + device + ", hand=" + role + ", source=" + source + ".");
-        }
-
-        public uint ConsumeCalibrationClick()
-        {
-            int device = System.Threading.Interlocked.Exchange(ref calibrationClickDevice, -1);
-            return device < 0 ? OpenVR.k_unTrackedDeviceIndexInvalid : (uint)device;
-        }
-
-        public void ClearCalibrationClick()
-        {
-            System.Threading.Interlocked.Exchange(ref calibrationClickDevice, -1);
-        }
-
-        struct CalibrationActionDebug
-        {
-            public bool Seen, Active, State;
-            public ulong Origin;
-            public EVRInputError Error;
-        }
-
-        struct RawTriggerDebug
-        {
-            public bool Seen, Button;
-            public uint Device;
-            public int Axis, ValueBucket;
-        }
-
-        bool ReadCalibrationAction(string hand, ulong source, ref CalibrationActionDebug previous, out bool clicked)
-        {
-            InputDigitalActionData_t data = new InputDigitalActionData_t();
-            EVRInputError error = actCalibrationClick == 0 ? EVRInputError.InvalidHandle :
-                OpenVR.Input.GetDigitalActionData(actCalibrationClick, ref data, (uint)Marshal.SizeOf(typeof(InputDigitalActionData_t)), source);
-            if (!previous.Seen || error != previous.Error || data.bActive != previous.Active || data.bState != previous.State ||
-                data.activeOrigin != previous.Origin || data.bChanged)
-            {
-                Log("SteamVR calibration action [" + hand + "]: error=" + error + ", active=" + data.bActive +
-                    ", down=" + data.bState + ", changed=" + data.bChanged + ", origin=" + data.activeOrigin +
-                    ", updateTime=" + data.fUpdateTime.ToString("0.000") + ".");
-            }
-            previous.Seen = true; previous.Error = error; previous.Active = data.bActive;
-            previous.State = data.bState; previous.Origin = data.activeOrigin;
-            clicked = error == EVRInputError.None && data.bActive && data.bChanged && data.bState;
-            return error == EVRInputError.None && data.bActive && data.bState;
-        }
-
-        void PollRawTrigger(string hand, ETrackedControllerRole role, ref RawTriggerDebug previous)
-        {
-            uint device = OpenVR.System.GetTrackedDeviceIndexForControllerRole(role);
-            if (device == OpenVR.k_unTrackedDeviceIndexInvalid || device >= OpenVR.k_unMaxTrackedDeviceCount)
-            {
-                if (!previous.Seen || previous.Device != device)
-                    Log("SteamVR raw trigger [" + hand + "]: no controller device (index=" + device + ").");
-                previous.Seen = true; previous.Device = device; previous.Axis = -1; previous.ValueBucket = -1; previous.Button = false;
-                return;
-            }
-
-            int axis = previous.Seen && previous.Device == device ? previous.Axis : FindTriggerAxis(device);
-            VRControllerState_t state = new VRControllerState_t();
-            bool read = OpenVR.System.GetControllerState(device, ref state, (uint)Marshal.SizeOf(typeof(VRControllerState_t)));
-            ulong triggerMask = 1UL << (int)EVRButtonId.k_EButton_SteamVR_Trigger;
-            bool button = read && (state.ulButtonPressed & triggerMask) != 0;
-            float value = read && axis >= 0 ? ControllerAxis(state, axis).x : 0f;
-            int bucket = (int)Math.Round(Math.Max(0f, Math.Min(1f, value)) * 20f);
-            if (!previous.Seen || previous.Device != device || previous.Axis != axis || previous.Button != button || previous.ValueBucket != bucket)
-            {
-                Log("SteamVR raw trigger [" + hand + "]: device=" + device + ", read=" + read + ", axis=" + axis +
-                    ", analog=" + value.ToString("0.000") + ", button=" + button + ", packet=" + state.unPacketNum + ".");
-            }
-            previous.Seen = true; previous.Device = device; previous.Axis = axis;
-            previous.Button = button; previous.ValueBucket = bucket;
-        }
-
-        static int FindTriggerAxis(uint device)
-        {
-            for (int i = 0; i < 5; i++)
-            {
-                ETrackedPropertyError error = ETrackedPropertyError.TrackedProp_Success;
-                int type = OpenVR.System.GetInt32TrackedDeviceProperty(device,
-                    (ETrackedDeviceProperty)((int)ETrackedDeviceProperty.Prop_Axis0Type_Int32 + i), ref error);
-                if (error == ETrackedPropertyError.TrackedProp_Success && type == (int)EVRControllerAxisType.k_eControllerAxis_Trigger) return i;
-            }
-            return -1;
-        }
-
-        static VRControllerAxis_t ControllerAxis(VRControllerState_t state, int axis)
-        {
-            switch (axis) { case 0: return state.rAxis0; case 1: return state.rAxis1; case 2: return state.rAxis2; case 3: return state.rAxis3; default: return state.rAxis4; }
-        }
+        public volatile bool DragLeftHeld, DragRightHeld, ResetSpacePressed, CalibrationClickPressed;
 
         // ---- battery overlay (SteamVR devices' battery %)
         ulong batteryHandle, actToggleBattery;
