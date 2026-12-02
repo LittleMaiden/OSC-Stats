@@ -105,7 +105,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **DEVICES:** every device's battery with a per-device switch, plus the battery overlay switch, wrist (left / right), low-battery popup and its % − / +
   - **CHAT:** speech to text (listen, the **MIC** dropdown, send to chatbox, translate, target language), what you're saying and the last lines, the chatbox status messages, and the speech accuracy filter
   - **TRACKING:** the smoothing sliders with **Reset 10 / 10 / 30**, **Tracking Estimation** and its explanation/strength slider, and the space calibration controls: **CHANGE** devices, **CALIBRATE (15 S)**, switches, **CHECK** / **LIMIT**, and **CLEAR CALIBRATION** (click twice)
-  - **PLAYSPACE:** space drag and sensitivity, gravity and strength, **RESET SPACE**, **FIX FLOOR**, **CALIBRATE HEIGHT**, calibrated height plus a 0.01 m adjustment slider, **Bed Height** and **MEASURE**, hide the boundary and mark the center
+  - **PLAYSPACE:** space drag and sensitivity, gravity and strength, **RESET SPACE**, **FIX FLOOR**, **CALIBRATE HEIGHT**, calibrated-height meter, **Bed Height** and **MEASURE**, hide the boundary and mark the center
   - **VRCHAT:** crash relaunch and **REJOIN LAST INSTANCE**, avatar height with the **height slider**, and auto invite / reply / accept invites
   - **DISCORD:** **MUTE** / **DEAFEN**, push-to-talk, auto push-to-talk in VR, Discord popups, custom emotes, Rich Presence, and a test popup
   - **OPTIONS:** start with SteamVR, automatic update checking with an explanation and **Check for updates now**, SteamVR keybinds, version, and accent colors (8 presets plus reset)
@@ -151,8 +151,8 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **Reset space**: back to your real space. Also a SteamVR keybind, "Playspace: reset the space".
   - **Gravity** (off by default; strength slider in m/s², Earth = 9.8): after you drag yourself up, you fall back to the floor, never below it.
   - **Height adjustment** (−2 to +2 m, 0.01 m steps): raise or lower yourself; the VR slider also shows the latest calibrated height.
-  - **Fix floor**: put a controller on the floor and click; after 3 s the floor height is corrected. This is permanent.
-  - **Calibrate height**: click, put a controller on the floor and stand up straight. After 5 s the floor is set from the distance between the controller and your headset, so you're your real height in VR, and it shows your measured height.
+  - **Fix floor**: click, put either controller on the floor, then hold that controller's trigger continuously for 3 seconds. The floor height is corrected permanently.
+  - **Calibrate height**: click, hold the floor controller's trigger for 3 seconds, then release it and stand upright during a second 3-second countdown. The floor and your measured height are updated together.
   - **Bed Height** (off by default): sets the game floor to your bed height by lowering the playspace by the mattress height. **Measure bed** uses a controller placed flat on the bed.
   - **Hide the boundary** (off by default): turns SteamVR's boundary walls off. Turning it back off restores your previous setting.
   - **Mark the center of the playspace**: a ring on the floor at the real middle of your room, even after you've dragged.

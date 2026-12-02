@@ -574,7 +574,7 @@ namespace OscStats
             Button(g, pill, new RectangleF(right.X + 24 + half + 12, ry, half, 56), "CALIBRATE HEIGHT", false, "space:heightcal");
             ry += 62;
             using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(s.SpFloor.Length > 0 ? s.SpFloor : "Controller on the floor · height: also stand up straight", small,
+                g.DrawString(s.SpFloor.Length > 0 ? s.SpFloor : "Click, then hold the floor controller's trigger for 3 seconds", small,
                     Brush(s.SpFloor.StartsWith("Put") ? Warn : Muted), new RectangleF(right.X + 24, ry, right.Width - 48, 28), one);
             ry += 30;
             ry = SwitchRow(g, body, right, ry, "Hide the boundary", s.SpHideBoundary, "dash:space:hideboundary", 56);

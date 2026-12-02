@@ -109,7 +109,6 @@ namespace OscStats
         // ---- SteamVR dashboard panel (OSC Stats icon in the dashboard's apps bar)
         ulong dashMain, dashThumb;
         public readonly VrDashboard Dash = new VrDashboard();
-        public volatile uint DashboardClickDevice = OpenVR.k_unTrackedDeviceIndexInvalid;
         bool autoLaunch;
         public bool AutoLaunchKnown;
         DateTime nextAutoCheck = DateTime.MinValue;
@@ -183,10 +182,7 @@ namespace OscStats
                 switch ((EVREventType)ev.eventType)
                 {
                     case EVREventType.VREvent_MouseMove: Dash.MouseMove(x, y); break;
-                    case EVREventType.VREvent_MouseButtonDown:
-                        DashboardClickDevice = ev.trackedDeviceIndex < OpenVR.k_unMaxTrackedDeviceCount && OpenVR.System.GetTrackedDeviceClass(ev.trackedDeviceIndex) == ETrackedDeviceClass.Controller
-                            ? ev.trackedDeviceIndex : OpenVR.k_unTrackedDeviceIndexInvalid;
-                        Dash.MouseDown(x, y); break;
+                    case EVREventType.VREvent_MouseButtonDown: Dash.MouseDown(x, y); break;
                     case EVREventType.VREvent_MouseButtonUp: Dash.MouseUp(x, y); break;
                     case EVREventType.VREvent_ScrollDiscrete: Dash.MouseScroll(ev.data.scroll.ydelta, false); break;
                     case EVREventType.VREvent_ScrollSmooth: Dash.MouseScroll(ev.data.scroll.ydelta, true); break;

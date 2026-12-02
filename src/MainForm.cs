@@ -1656,10 +1656,10 @@ namespace OscStats
             SettingsSection f = new SettingsSection("Space fix", null);
             FlatButton fix = new FlatButton("Fix floor", false);
             fix.Click += delegate { engine.Space.RequestFixFloor(); };
-            f.Row("Fix floor", "Put a controller on the floor, click, and keep it there for 3 s: the floor height is corrected", fix);
+            f.Row("Fix floor", "Click, put either controller on the floor, then hold that controller's trigger for 3 seconds", fix);
             FlatButton hcal = new FlatButton("Calibrate height", false);
             hcal.Click += delegate { engine.Space.RequestHeightCal(); };
-            f.Row("Height calibration", "Click, put a controller on the floor and stand up straight for 5 s: the floor is set from the distance to your headset, so you're your real height in VR", hcal);
+            f.Row("Height calibration", "Click, hold the floor controller's trigger for 3 seconds, then release it and stand straight for another 3 seconds", hcal);
             floorStatus = Ui.Label("", Theme.Small, Theme.Muted);
             f.Wide(floorStatus);
             BoolSetting(f, "Hide the boundary", "Turns SteamVR's boundary (chaperone) walls off; turning this off brings them back", "playspace.hideBoundary", false);
