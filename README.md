@@ -272,9 +272,9 @@ The **Discord** tab can mute, deafen and push-to-talk you through Discord Client
 1. **One-time authorization:** keep the Discord desktop app open and approve OSC Stats when Discord asks. While the application is unapproved, add the signed-in Discord account under **Developer Portal → OSC Stats → App Testers** (being the app/team owner alone is not enough), then click **Reconnect / authorize**.
 2. **Controls:** use the **Mute / unmute**, **Deafen / undeafen** and **Hold to talk** buttons on the tab, or the SteamVR buttons **Discord: mute / unmute**, **Discord: deafen / undeafen** and **Discord: push to talk (hold)**.
 3. **Auto push-to-talk in VR** (on by default):
-   - Once VRChat is running in VR (steady for 4 seconds), Discord is muted. You talk while holding your push-to-talk button.
-   - When VRChat closes or leaves VR, or OSC Stats quits, you're unmuted again.
-   - Discord stays on Voice Activity; this works through mute.
+   - Once VRChat is running in VR (steady for 4 seconds), the push-to-talk action becomes active without changing your current Discord mute state. Holding it temporarily unmutes you, then restores that state.
+   - When VRChat closes or leaves VR, the current Discord mute state is left alone.
+   - Discord stays on Voice Activity; the hold action temporarily unmutes a muted mic.
 - **Discord PTT follows SteamVR** is optional and off by default. When enabled, SteamVR connecting changes Discord's own input mode to Push to Talk; SteamVR disconnecting changes it back to Voice Activity through Local RPC.
 - **Staying in sync:** OSC Stats polls Discord's actual `mute` and `deaf` settings through RPC. **Reconnect / authorize** restarts the local authorization if the connection is lost.
 - **Cancelling authorization:** if the Discord prompt is declined or cancelled, OSC Stats stays disconnected and does not ask again until you press **Reconnect / authorize**.

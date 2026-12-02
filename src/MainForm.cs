@@ -1050,10 +1050,10 @@ namespace OscStats
             page.Controls.Add(c.Finish());
 
             SettingsSection p = new SettingsSection("Push-to-talk", null);
-            BoolSetting(p, "Auto push-to-talk in VR", "When VRChat is running in VR: Discord is muted, and you talk while holding your push-to-talk button", "discord.autoPushToTalk", true);
+            BoolSetting(p, "Auto push-to-talk in VR", "When VRChat is running in VR, enables the hold-to-talk action without changing your current mute state", "discord.autoPushToTalk", true);
             BoolSetting(p, "Push-to-talk always on", "Use push-to-talk even outside VR", "discord.pushToTalk", false);
             BoolSetting(p, "Discord PTT follows SteamVR", "SteamVR opens: Discord Push to Talk. SteamVR closes: Discord Voice Activity", "discord.pushToTalkFollowsSteamVr", false);
-            p.Text("Push-to-talk works by muting Discord and unmuting it while the button is held, so Discord can stay on Voice Activity. When push-to-talk switches off (VRChat closed or out of VR, or OSC Stats quits), you're unmuted again.");
+            p.Text("Turning push-to-talk on keeps your current Discord mute state. Holding the action temporarily unmutes you, then restores the state you had before you held it.");
             page.Controls.Add(p.Finish());
 
             SettingsSection pp = new SettingsSection("Discord popups in VR",
@@ -1283,22 +1283,7 @@ namespace OscStats
             ColorSwatch swB = col.Row("Background", null, ColorSetting("ui.colors.background", Theme.DefBg, false));
             ColorSwatch swP = col.Row("Panels", "The cards and sections", ColorSetting("ui.colors.panels", Theme.DefCard, false));
             ColorSwatch swT = col.Row("Text", null, ColorSetting("ui.colors.text", Theme.DefText, false));
-            col.Text("Quick accent colors:");
-            FlowLayoutPanel presets = new FlowLayoutPanel(); presets.BackColor = Color.Transparent; presets.Height = Theme.S(34);
-            foreach (string[] pr in AccentPresets)
-            {
-                string hex = pr[1], name = pr[0];
-                Pill pill = new Pill(name); pill.Toggles = false; pill.ForeColor = Theme.FromHex(hex, Theme.Accent);
-                pill.Click += delegate
-                {
-                    store.Set("ui.colors.accent", hex); ScheduleSave();
-                    swA.Value = Theme.FromHex(hex, swA.Value); swA.Invalidate();
-                    RefreshThemeIcons();
-                    Engine.Log("Accent color: " + name + ". Restart to see it in this window.");
-                };
-                presets.Controls.Add(pill);
-            }
-            col.Wide(presets);
+            col.Text("Click the Accent swatch to choose any color from the full rainbow color picker.");
             FlatButton resetCol = new FlatButton("Reset colors", false);
             resetCol.Click += delegate
             {
@@ -1482,10 +1467,6 @@ namespace OscStats
             });
             t.IsBackground = true; t.Start();
         }
-
-        public static readonly string[][] AccentPresets = {
-            new[] { "Teal", "#2DD4BF" }, new[] { "Blue", "#60A5FA" }, new[] { "Purple", "#A78BFA" }, new[] { "Pink", "#F472B6" },
-            new[] { "Red", "#F87171" }, new[] { "Orange", "#FB923C" }, new[] { "Yellow", "#FACC15" }, new[] { "Green", "#4ADE80" } };
 
         // closes and starts again (the new copy waits for this one to let go)
         void RestartApp()
@@ -2307,13 +2288,6 @@ namespace OscStats
                 int step; if (!int.TryParse(a.Substring(14), out step)) return;
                 double v = Math.Round(0.05 + Math.Max(0, Math.Min(995, step)) * 0.01, 2);
                 store.Set("vrchat.heightValueMeters", v); if (vrcHeightSlider != null) vrcHeightSlider.SetSilently(v);
-                ScheduleSave(); return;
-            }
-            if (a.StartsWith("space:heightset:"))
-            {
-                int step; if (!int.TryParse(a.Substring(16), out step)) return;
-                double v = Math.Round(-2 + Math.Max(0, Math.Min(400, step)) * 0.01, 2);
-                store.Set("playspace.height", v); if (spaceHeight != null) spaceHeight.SetSilently(v);
                 ScheduleSave(); return;
             }
             if (a.StartsWith("vrc:height:"))

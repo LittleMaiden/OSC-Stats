@@ -7,6 +7,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
+using System.Globalization;
 
 namespace OscStats
 {
@@ -42,7 +43,7 @@ namespace OscStats
         public List<string> ChatMics = new List<string>();   // "Windows default" + every microphone
         public int StatusSeconds = 10, StatusCount, SpeechConf = 50;
         // Playspace
-        public bool SpDrag, SpGravity, SpHideBoundary, SpCenter; public double SpSens = 1, SpGrav = 9.8, SpHeight, SpBedH = 0.6; public bool SpBed;
+        public bool SpDrag, SpGravity, SpHideBoundary, SpCenter; public double SpSens = 1, SpGrav = 9.8, SpBedH = 0.6; public bool SpBed;
         public string SpStatus = "", SpFloor = "", SpMeasuredHeight = "";
         // VRChat
         public bool VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcReply, VcAccept; public double VcEye = double.NaN; public int VcWhitelistCount;
@@ -63,7 +64,7 @@ namespace OscStats
                 SmoothOn, SmoothHmd, SmoothCtrl, SmoothTrk, SmoothStatus, CalStatus, CalRef, CalTarget, CalBusy, CalEnabled, CalContinuous, CalHide,
                 CalCheck, CalMm, LossOn, LossStatus, LossStrength, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcEmotes, DcRpc, DcPopupStatus, DcVoiceStatus,
                 CheckUpdates, Version, UpdateStatus, ChatListen, ChatToChatbox, ChatTranslate, StatusOn, ChatTo, ChatSpeechStatus, ChatPartial, StatusNow, ChatProvider, ChatMic,
-                string.Join("¦", ChatLines.ToArray()), string.Join("¦", ChatMics.ToArray()), StatusSeconds, StatusCount, SpeechConf, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpHeight, SpStatus, SpFloor, SpMeasuredHeight, SpBed, SpBedH,
+                string.Join("¦", ChatLines.ToArray()), string.Join("¦", ChatMics.ToArray()), StatusSeconds, StatusCount, SpeechConf, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpStatus, SpFloor, SpMeasuredHeight, SpBed, SpBedH,
                 VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcReply, VcAccept, VcEye, VcWhitelistCount, VcRelaunchStatus, VcLastWorld, VcAvatarStatus, VcAccount, VcInviteStatus, VcHeightOn, VcHeightMeters,
                 string.Join("¦", VcFriends.ToArray()), string.Join("¦", VcWhitelist.ToArray()), VcFriendsStatus })
                 b.Append(o).Append('|');
@@ -121,17 +122,22 @@ namespace OscStats
         readonly Dictionary<string, RectangleF> sliderRects = new Dictionary<string, RectangleF>();
         readonly Dictionary<string, KeyValuePair<int, DateTime>> sliderOverride = new Dictionary<string, KeyValuePair<int, DateTime>>();
         string dragSlider;
+        RectangleF colorWheelScreen;
+        bool dragColorWheel;
+        string wheelHex;
+        DateTime wheelSentAt = DateTime.MinValue;
+        static Bitmap colorWheel;
 
         void SliderAt(float x)
         {
             RectangleF r;
             if (dragSlider == null || !sliderRects.TryGetValue(dragSlider, out r)) return;
-            int steps = dragSlider == "vrcheight" ? 995 : dragSlider == "spaceheight" ? 400 : 100;
+            int steps = dragSlider == "vrcheight" ? 995 : 100;
             int v = (int)Math.Round(Math.Max(0, Math.Min(1, (x - r.X) / r.Width)) * steps);
             KeyValuePair<int, DateTime> cur;
             if (sliderOverride.TryGetValue(dragSlider, out cur) && cur.Key == v) return;
             sliderOverride[dragSlider] = new KeyValuePair<int, DateTime>(v, DateTime.Now);
-            lock (Actions) Actions.Enqueue(dragSlider == "vrcheight" ? "dash:vrc:heightset:" + v : dragSlider == "spaceheight" ? "dash:space:heightset:" + v : dragSlider == "lossstr" ? "dash:loss:strset:" + v : "dash:smooth:" + dragSlider + ":" + v);
+            lock (Actions) Actions.Enqueue(dragSlider == "vrcheight" ? "dash:vrc:heightset:" + v : dragSlider == "lossstr" ? "dash:loss:strset:" + v : "dash:smooth:" + dragSlider + ":" + v);
             Dirty = true;
         }
         int SliderValue(string name, int saved)
@@ -148,17 +154,20 @@ namespace OscStats
             string before = HitAt(mouse);
             mouse = new PointF(x, y);
             if (dragSlider != null) { SliderAt(x); return; }
+            if (dragColorWheel) { ColorWheelAt(x, y, false); return; }
             if (HitAt(mouse) != before) Dirty = true;
         }
         public void MouseDown(float x, float y)
         {
             mouse = new PointF(x, y); pressed = HitAt(mouse); Dirty = true;
             if (pressed != null && pressed.StartsWith("slider:")) { dragSlider = pressed.Substring(7); SliderAt(x); }
+            else if (pressed == "colorwheel") { dragColorWheel = true; ColorWheelAt(x, y, true); }
         }
         public void MouseUp(float x, float y)
         {
             mouse = new PointF(x, y);
             if (dragSlider != null) { SliderAt(x); dragSlider = null; pressed = null; Dirty = true; return; }
+            if (dragColorWheel) { ColorWheelAt(x, y, true); dragColorWheel = false; pressed = null; Dirty = true; return; }
             string a = HitAt(mouse);
             if (a == "arm-quit" && a == pressed) quitArmedUntil = DateTime.Now.AddSeconds(4);   // handled here, no action
             else if (a == "arm-clear" && a == pressed) clearArmedUntil = DateTime.Now.AddSeconds(4);
@@ -176,7 +185,22 @@ namespace OscStats
             else if (a != null && a == pressed) { if (a == "cal:clear") clearArmedUntil = DateTime.MinValue; lock (Actions) Actions.Enqueue(a); }
             pressed = null; Dirty = true;
         }
-        public void MouseLeave() { if (HitAt(mouse) != null) Dirty = true; mouse = new PointF(-1, -1); pressed = null; dragSlider = null; }
+        public void MouseLeave() { if (HitAt(mouse) != null) Dirty = true; mouse = new PointF(-1, -1); pressed = null; dragSlider = null; dragColorWheel = false; }
+
+        void ColorWheelAt(float x, float y, bool force)
+        {
+            if (colorWheelScreen.Width <= 0) return;
+            double dx = x - (colorWheelScreen.X + colorWheelScreen.Width / 2), dy = y - (colorWheelScreen.Y + colorWheelScreen.Height / 2);
+            double radius = colorWheelScreen.Width / 2, distance = Math.Sqrt(dx * dx + dy * dy);
+            double saturation = Math.Min(1, distance / radius);
+            double hue = Math.Atan2(dy, dx) * 180 / Math.PI; if (hue < 0) hue += 360;
+            Color c = FromHsv(hue, saturation, 1);
+            string hex = string.Format("#{0:X2}{1:X2}{2:X2}", c.R, c.G, c.B);
+            wheelHex = hex; Dirty = true;
+            if (!force && (DateTime.Now - wheelSentAt).TotalMilliseconds < 70) return;
+            wheelSentAt = DateTime.Now;
+            lock (Actions) Actions.Enqueue("dash:opt:accent:" + hex);
+        }
 
         // SteamVR sends controller touchpad/thumbstick scrolling as overlay scroll events.
         // Move one friend per notch/gesture so the dropdown behaves like a normal scrolling list.
@@ -555,18 +579,20 @@ namespace OscStats
             ry += 30;
             ry = SwitchRow(g, body, right, ry, "Hide the boundary", s.SpHideBoundary, "dash:space:hideboundary", 56);
             ry = SwitchRow(g, body, right, ry, "Mark the center", s.SpCenter, "dash:space:center", 56);
-            int sh = SliderValue("spaceheight", (int)Math.Round((s.SpHeight + 2) * 100));
-            double shownHeight = Math.Round(-2 + Math.Max(0, Math.Min(400, sh)) * 0.01, 2);
-            g.DrawString("HEIGHT  ·  calibrated " + (s.SpMeasuredHeight.Length > 0 ? s.SpMeasuredHeight : "--"), small, Brush(Muted), right.X + 24, ry + 2);
-            string sv = (shownHeight >= 0 ? "+" : "") + shownHeight.ToString("0.00") + " m";
-            SizeF svs = g.MeasureString(sv, body); g.DrawString(sv, body, Brush(Accent), right.Right - 24 - svs.Width, ry - 2);
+            double measured = ParseMeters(s.SpMeasuredHeight);
+            g.DrawString("CALIBRATED HEIGHT", small, Brush(Muted), right.X + 24, ry + 2);
+            string sv = double.IsNaN(measured) ? "--" : measured.ToString("0.00", CultureInfo.InvariantCulture) + " m";
+            SizeF svs = g.MeasureString(sv, body); g.DrawString(sv, body, Brush(double.IsNaN(measured) ? Muted : Accent), right.Right - 24 - svs.Width, ry - 2);
             RectangleF shHit = new RectangleF(right.X + 24, ry + 30, right.Width - 48, 42);
             RectangleF strack = new RectangleF(shHit.X + 14, shHit.Y + shHit.Height / 2 - 6, shHit.Width - 28, 12);
             FillRound(g, strack, 6, Off, Off);
-            float sfx = strack.X + strack.Width * sh / 400f;
-            if (sh > 0) FillRound(g, new RectangleF(strack.X, strack.Y, Math.Max(12, sfx - strack.X), strack.Height), 6, Accent, Accent);
-            using (SolidBrush sb = new SolidBrush(Text)) g.FillEllipse(sb, sfx - 15, strack.Y + strack.Height / 2 - 15, 30, 30);
-            sliderRects["spaceheight"] = strack; AddHit(shHit, "slider:spaceheight");
+            if (!double.IsNaN(measured))
+            {
+                float ratio = (float)Math.Max(0, Math.Min(1, (measured - 0.5) / 2.0));
+                float sfx = strack.X + strack.Width * ratio;
+                if (ratio > 0) FillRound(g, new RectangleF(strack.X, strack.Y, Math.Max(12, sfx - strack.X), strack.Height), 6, Accent, Accent);
+                using (SolidBrush sb = new SolidBrush(Text)) g.FillEllipse(sb, sfx - 12, strack.Y + strack.Height / 2 - 12, 24, 24);
+            }
         }
 
         // ---- CHAT: speech to text + translator (left), status messages (right)
@@ -833,19 +859,20 @@ namespace OscStats
             FillRound(g, right, 18, Card, Border);
             float ry = right.Y + 18;
             g.DrawString("ACCENT COLOR", section, Brush(Muted), right.X + 24, ry); ry += 50;
-            string[][] presets = MainForm.AccentPresets;
-            float cw = (right.Width - 48 - 3 * 12) / 4;
-            for (int i = 0; i < presets.Length; i++)
-            {
-                RectangleF r = new RectangleF(right.X + 24 + (i % 4) * (cw + 12), ry + (i / 4) * 96, cw, 84);
-                Color c = Theme.FromHex(presets[i][1], Accent);
-                bool on = string.Equals(s.ColAccent, presets[i][1], StringComparison.OrdinalIgnoreCase);
-                FillRound(g, r, 14, Hover(r) ? CardHover : Bg, on ? c : Border);
-                using (SolidBrush b = new SolidBrush(c)) g.FillEllipse(b, r.X + r.Width / 2 - 18, r.Y + 10, 36, 36);
-                Center(g, presets[i][0].ToUpperInvariant(), pill, on ? c : Muted, new RectangleF(r.X, r.Y + 48, r.Width, 32));
-                AddHit(r, "dash:opt:accent:" + presets[i][1]);
-            }
-            ry += 2 * 96 + 8;
+            if (!dragColorWheel && wheelHex != null && (string.Equals(s.ColAccent, wheelHex, StringComparison.OrdinalIgnoreCase) || (DateTime.Now - wheelSentAt).TotalSeconds > 1)) wheelHex = null;
+            if (colorWheel == null) colorWheel = MakeColorWheel(300);
+            RectangleF wheel = new RectangleF(right.X + (right.Width - 300) / 2, ry, 300, 300);
+            g.DrawImage(colorWheel, wheel);
+            colorWheelScreen = Screen(wheel); AddHit(wheel, "colorwheel");
+            Color selected = Theme.FromHex(wheelHex ?? s.ColAccent, Accent);
+            double hue, sat, val; ToHsv(selected, out hue, out sat, out val);
+            double rad = hue * Math.PI / 180, rr = sat * wheel.Width / 2;
+            float mx = wheel.X + wheel.Width / 2 + (float)(Math.Cos(rad) * rr), my = wheel.Y + wheel.Height / 2 + (float)(Math.Sin(rad) * rr);
+            using (Pen dark = new Pen(Color.FromArgb(220, 0, 0, 0), 7)) g.DrawEllipse(dark, mx - 12, my - 12, 24, 24);
+            using (Pen light = new Pen(Color.White, 3)) g.DrawEllipse(light, mx - 12, my - 12, 24, 24);
+            ry += 314;
+            Center(g, wheelHex ?? s.ColAccent.ToUpperInvariant(), pill, selected, new RectangleF(right.X + 24, ry, right.Width - 48, 34));
+            ry += 42;
             Button(g, pill, new RectangleF(right.X + 24, ry, right.Width - 48, 56), "RESET COLORS", false, "dash:opt:colors:reset");
             ry += 72;
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
@@ -909,9 +936,49 @@ namespace OscStats
                 g.FillEllipse(b, on ? r.Right - k - 5 : r.X + 5, r.Y + 5, k, k);
         }
 
+        static double ParseMeters(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return double.NaN;
+            double parsed; return double.TryParse(value.Split(' ')[0], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed) ? parsed : double.NaN;
+        }
+
+        static Bitmap MakeColorWheel(int size)
+        {
+            Bitmap bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+            double radius = size / 2.0;
+            for (int y = 0; y < size; y++) for (int x = 0; x < size; x++)
+            {
+                double dx = x + 0.5 - radius, dy = y + 0.5 - radius, d = Math.Sqrt(dx * dx + dy * dy);
+                if (d > radius) continue;
+                double h = Math.Atan2(dy, dx) * 180 / Math.PI; if (h < 0) h += 360;
+                bmp.SetPixel(x, y, FromHsv(h, Math.Min(1, d / radius), 1));
+            }
+            return bmp;
+        }
+
+        static Color FromHsv(double h, double s, double v)
+        {
+            double c = v * s, x = c * (1 - Math.Abs((h / 60) % 2 - 1)), m = v - c, r = 0, g = 0, b = 0;
+            if (h < 60) { r = c; g = x; } else if (h < 120) { r = x; g = c; } else if (h < 180) { g = c; b = x; }
+            else if (h < 240) { g = x; b = c; } else if (h < 300) { r = x; b = c; } else { r = c; b = x; }
+            return Color.FromArgb(255, (int)Math.Round((r + m) * 255), (int)Math.Round((g + m) * 255), (int)Math.Round((b + m) * 255));
+        }
+
+        static void ToHsv(Color c, out double h, out double s, out double v)
+        {
+            double r = c.R / 255.0, g = c.G / 255.0, b = c.B / 255.0, max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b)), d = max - min;
+            h = 0; if (d > 0) { if (max == r) h = 60 * (((g - b) / d) % 6); else if (max == g) h = 60 * ((b - r) / d + 2); else h = 60 * ((r - g) / d + 4); if (h < 0) h += 360; }
+            s = max == 0 ? 0 : d / max; v = max;
+        }
+
         static void DrawIcon(Graphics g, RectangleF r)
         {
             Color acc = Accent.IsEmpty ? Theme.FromHex(Theme.DefAccent, Color.Teal) : Accent, bg = Bg.IsEmpty ? Theme.FromHex(Theme.DefBg, Color.Black) : Bg;
+            DrawIcon(g, r, acc, bg);
+        }
+
+        static void DrawIcon(Graphics g, RectangleF r, Color acc, Color bg)
+        {
             FillRound(g, r, r.Width * 0.22f, acc, acc);
             float w = r.Width * 0.14f, gap = r.Width * 0.07f, x = r.X + r.Width * 0.2f, bottom = r.Y + r.Height * 0.8f;
             float[] h = { 0.3f, 0.5f, 0.42f };
@@ -920,14 +987,14 @@ namespace OscStats
         }
 
         // 256x256 icon for the dashboard's apps bar
-        public static Bitmap Thumbnail()
+        public static Bitmap Thumbnail(Color accent, Color background)
         {
             Bitmap bmp = new Bitmap(256, 256, PixelFormat.Format32bppArgb);
             using (Graphics g = Graphics.FromImage(bmp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.Clear(Color.Transparent);
-                DrawIcon(g, new RectangleF(16, 16, 224, 224));
+                DrawIcon(g, new RectangleF(16, 16, 224, 224), accent, background);
             }
             return bmp;
         }

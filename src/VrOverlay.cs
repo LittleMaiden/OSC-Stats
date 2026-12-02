@@ -40,8 +40,13 @@ namespace OscStats
 
         public void ApplyConfig(Config c)
         {
+            string oldAccent = cfg == null ? null : cfg.ColAccent, oldBg = cfg == null ? null : cfg.ColBg;
             cfg = c;
-            if (Connected) { ApplyPlacement(); ApplyPopupPlacement(); ApplyBatteryPlacement(); lastText = null; lastBattery = null; }
+            if (Connected)
+            {
+                ApplyPlacement(); ApplyPopupPlacement(); ApplyBatteryPlacement(); lastText = null; lastBattery = null;
+                if (oldAccent != c.ColAccent || oldBg != c.ColBg) UpdateDashboardIcon();
+            }
         }
 
         // Connects only when SteamVR is already running (never starts SteamVR by itself).
@@ -118,8 +123,16 @@ namespace OscStats
             OpenVR.Overlay.SetOverlayFlag(dashMain, VROverlayFlags.ShowTouchPadScrollWheel, true);
             HmdVector2_t scale = new HmdVector2_t(); scale.v0 = VrDashboard.W; scale.v1 = VrDashboard.H;
             OpenVR.Overlay.SetOverlayMouseScale(dashMain, ref scale);
-            using (Bitmap icon = VrDashboard.Thumbnail()) Upload(dashThumb, icon);
+            UpdateDashboardIcon();
             Dash.Dirty = true;
+        }
+
+        void UpdateDashboardIcon()
+        {
+            if (dashThumb == 0) return;
+            Color accent = Theme.FromHex(cfg == null ? Theme.DefAccent : cfg.ColAccent, Theme.Accent);
+            Color background = Theme.FromHex(cfg == null ? Theme.DefBg : cfg.ColBg, Theme.Bg);
+            using (Bitmap icon = VrDashboard.Thumbnail(accent, background)) Upload(dashThumb, icon);
         }
 
         public bool DashboardOpen

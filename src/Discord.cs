@@ -33,6 +33,7 @@ namespace OscStats
         NamedPipeClientStream pipe;
         string connectedAppId, accessToken;
         DateTime tokenUntil = DateTime.MinValue;
+        string loadedTokenForApp;
         Thread thread;
         volatile bool stopping, reconnect, authorizationDeclined;
         readonly JavaScriptSerializer json = new JavaScriptSerializer();
@@ -40,7 +41,7 @@ namespace OscStats
         public void Apply(Config c)
         {
             string next = string.IsNullOrWhiteSpace(c.RpcAppId) ? DefaultAppId : c.RpcAppId.Trim();
-            if (next != AppId) { AppId = next; authorizationDeclined = false; reconnect = true; }
+            if (next != AppId) { AppId = next; accessToken = null; tokenUntil = DateTime.MinValue; loadedTokenForApp = null; authorizationDeclined = false; reconnect = true; }
             AutoPtt = c.DiscordAutoPtt; ManualPtt = c.DiscordManualPtt;
             PttFollowsSteamVr = c.DiscordPttFollowsSteamVr;
             if (thread == null)
@@ -63,7 +64,7 @@ namespace OscStats
 
         public void Reconnect()
         {
-            accessToken = null; tokenUntil = DateTime.MinValue; authorizationDeclined = false; reconnect = true;
+            accessToken = null; tokenUntil = DateTime.MinValue; loadedTokenForApp = AppId; DeleteSavedToken(); authorizationDeclined = false; reconnect = true;
             Status = "reconnecting — approve OSC Stats in Discord if asked…";
         }
 
@@ -81,7 +82,8 @@ namespace OscStats
         public void Ptt(bool down)
         {
             if (!PttActive || down == Talking) return;
-            Talking = down; Request(!down, null);
+            if (down) { pttOriginalMuted = Muted; Talking = true; Request(false, null); }
+            else { Talking = false; Request(pttOriginalMuted, null); }
         }
 
         // Only the lightweight VR/PTT state machine runs on the engine thread; all pipe I/O is separate.
@@ -105,13 +107,14 @@ namespace OscStats
 
             if (want && !PttActive)
             {
-                pttOriginalMuted = Muted; PttActive = true; Talking = false; Request(true, null);
-                Engine.Log("Push-to-talk on: Discord RPC muted, hold your push-to-talk button to talk.");
+                PttActive = true; Talking = false;
+                Engine.Log("Push-to-talk on: Discord RPC kept the current mute state; hold your push-to-talk button to talk.");
             }
             else if (!want && PttActive)
             {
-                PttActive = false; Talking = false; Request(pttOriginalMuted, null);
-                Engine.Log("Push-to-talk off: Discord RPC restored the previous mute state.");
+                if (Talking) Request(pttOriginalMuted, null);
+                PttActive = false; Talking = false;
+                Engine.Log("Push-to-talk off: Discord RPC kept the current mute state.");
             }
         }
 
@@ -186,11 +189,13 @@ namespace OscStats
             if (!IsEvent(ready, "READY")) throw new Exception(ErrorOf(ready));
             connectedAppId = AppId;
 
+            LoadSavedToken();
+
             bool authenticated = false;
             if (!string.IsNullOrEmpty(accessToken) && DateTime.Now < tokenUntil)
             {
-                try { Authenticate(accessToken); authenticated = true; }
-                catch { accessToken = null; }
+                try { Authenticate(accessToken); authenticated = true; SaveToken(); }
+                catch { accessToken = null; tokenUntil = DateTime.MinValue; DeleteSavedToken(); }
             }
             if (!authenticated)
             {
@@ -205,7 +210,7 @@ namespace OscStats
                 Dictionary<string, object> data = Data(Call("AUTHORIZE", args));
                 string code = Str(data, "code");
                 if (string.IsNullOrEmpty(code)) throw new Exception("Discord authorization returned no code");
-                accessToken = ExchangeCode(code, verifier); tokenUntil = DateTime.Now.AddHours(1); Authenticate(accessToken);
+                accessToken = ExchangeCode(code, verifier); tokenUntil = DateTime.Now.AddHours(1); Authenticate(accessToken); SaveToken();
             }
             nextPoll = DateTime.MinValue; Status = "Local RPC connected";
         }
@@ -247,6 +252,50 @@ namespace OscStats
                 string detail = ""; try { using (StreamReader r = new StreamReader(e.Response.GetResponseStream())) detail = r.ReadToEnd(); } catch { }
                 throw new Exception("OAuth token exchange failed" + (detail.Length > 0 ? ": " + detail : ""));
             }
+        }
+
+        static string TokenPath
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OSC Stats", "discord_rpc_token.bin"); }
+        }
+
+        void LoadSavedToken()
+        {
+            if (loadedTokenForApp == AppId) return;
+            loadedTokenForApp = AppId;
+            try
+            {
+                if (!File.Exists(TokenPath)) return;
+                byte[] clear = ProtectedData.Unprotect(File.ReadAllBytes(TokenPath), null, DataProtectionScope.CurrentUser);
+                Dictionary<string, object> saved = json.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(clear));
+                if (Str(saved, "app_id") != AppId) return;
+                string token = Str(saved, "access_token");
+                long ticks;
+                if (token.Length == 0 || !long.TryParse(Str(saved, "expires_ticks"), out ticks)) return;
+                DateTime expires = new DateTime(ticks, DateTimeKind.Local);
+                if (expires <= DateTime.Now.AddMinutes(1)) { DeleteSavedToken(); return; }
+                accessToken = token; tokenUntil = expires;
+            }
+            catch (Exception e) { Engine.Log("Discord RPC: couldn't restore saved authorization: " + e.Message); DeleteSavedToken(); }
+        }
+
+        void SaveToken()
+        {
+            if (string.IsNullOrEmpty(accessToken) || tokenUntil <= DateTime.Now) return;
+            try
+            {
+                string dir = Path.GetDirectoryName(TokenPath); if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                Dictionary<string, object> saved = new Dictionary<string, object>();
+                saved["app_id"] = AppId; saved["access_token"] = accessToken; saved["expires_ticks"] = tokenUntil.Ticks.ToString(CultureInfo.InvariantCulture);
+                byte[] clear = Encoding.UTF8.GetBytes(json.Serialize(saved));
+                File.WriteAllBytes(TokenPath, ProtectedData.Protect(clear, null, DataProtectionScope.CurrentUser));
+            }
+            catch (Exception e) { Engine.Log("Discord RPC: couldn't save authorization: " + e.Message); }
+        }
+
+        static void DeleteSavedToken()
+        {
+            try { if (File.Exists(TokenPath)) File.Delete(TokenPath); } catch { }
         }
 
         Dictionary<string, object> Call(string cmd, Dictionary<string, object> args)

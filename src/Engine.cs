@@ -583,7 +583,7 @@ namespace OscStats
                 EtwFps.Stop();
                 vd.Shutdown();
                 vrcUsage.Dispose();
-                try { Discord.Shutdown(); } catch { }   // unmute if push-to-talk had muted you
+                try { Discord.Shutdown(); } catch { }
                 try { Popups.Stop(); } catch { }
                 try { Presence.Shutdown(); } catch { }   // remove the activity from your profile
                 vr.Dispose();
@@ -714,7 +714,7 @@ namespace OscStats
             s.StatusCount = cfg.StatusMessages.FindAll(m => m.Trim().Length > 0).Count;
             // Playspace
             s.SpDrag = cfg.DragEnabled; s.SpGravity = cfg.GravityOn; s.SpHideBoundary = cfg.HideBoundary; s.SpCenter = cfg.MarkCenter;
-            s.SpSens = cfg.DragSensitivity; s.SpGrav = cfg.Gravity; s.SpHeight = cfg.SpaceHeight; s.SpBed = cfg.BedOn; s.SpBedH = cfg.BedHeight;s.SpStatus = Space.Status ?? ""; s.SpFloor = Space.FixFloorStatus ?? ""; s.SpMeasuredHeight = Space.MeasuredHeight ?? "";
+            s.SpSens = cfg.DragSensitivity; s.SpGrav = cfg.Gravity; s.SpBed = cfg.BedOn; s.SpBedH = cfg.BedHeight;s.SpStatus = Space.Status ?? ""; s.SpFloor = Space.FixFloorStatus ?? ""; s.SpMeasuredHeight = Space.MeasuredHeight ?? "";
             // VRChat
             s.VcRelaunch = cfg.VrcRelaunch; s.VcRelaunchStatus = Vrc.RelaunchStatus ?? ""; s.VcLastWorld = Vrc.LastWorld ?? "";
             s.VcHeightOn = cfg.VrcHeightOn; s.VcHeightMeters = cfg.VrcHeightMeters;
