@@ -327,7 +327,7 @@ namespace OscStats
             RectangleF panel = new RectangleF(230, 150, 820, 510);
             FillRound(g, panel, 22, Card, Accent);
             Center(g, "HOW FLOOR CALIBRATION WORKS", section, Accent, new RectangleF(panel.X + 30, panel.Y + 28, panel.Width - 60, 36));
-            string help = "FIX FLOOR\n1. Click Fix Floor.\n2. Put either controller on the real floor.\n3. Hold the Playspace calibration keybind on that controller for 3 seconds and keep it still. Trigger is the default; remap it in SteamVR Controller Bindings.\n\nReleasing the keybind resets the hold. This works with the dashboard open or closed. A vibration confirms selection and completion.\n\nCALIBRATE HEIGHT\nComplete the same floor step, then release the keybind and stand upright during the second 3-second countdown. Automatic height makes Fix Floor continue into this phase.";
+            string help = "FIX FLOOR\n1. Click Fix Floor.\n2. Wait for the 2-second arming countdown so the UI click is ignored.\n3. Put either controller on the real floor and click its trigger once. The floor is captured immediately.\n\nTrigger is the default calibration keybind and can be remapped in SteamVR Controller Bindings. This works with the dashboard open or closed.\n\nCALIBRATE HEIGHT\nUse the same single-click floor capture, then stand upright during the 3-second countdown. Automatic height makes Fix Floor continue into this phase.";
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 g.DrawString(help, small, Brush(Text), new RectangleF(panel.X + 48, panel.Y + 92, panel.Width - 96, 315), wrap);
             RectangleF close = new RectangleF(panel.X + 210, panel.Bottom - 78, panel.Width - 420, 54);
@@ -617,15 +617,15 @@ namespace OscStats
             Button(g, pill, new RectangleF(right.X + 24, ry, half, 56), "FIX FLOOR", false, "space:fixfloor");
             Button(g, pill, new RectangleF(right.X + 24 + half + 12, ry, half, 56), "CALIBRATE HEIGHT", false, "space:heightcal");
             ry += 62;
-            string floorText = s.SpFloor.Length > 0 ? s.SpFloor : "Hold the calibration keybind for 3 seconds (default: trigger)";
-            bool floorBusy = floorText.StartsWith("Put") || floorText.StartsWith("Calibration") || floorText.StartsWith("Keep") || floorText.StartsWith("Floor captured") || floorText.StartsWith("Hold still");
+            string floorText = s.SpFloor.Length > 0 ? s.SpFloor : "Click, wait 2 seconds, then click the floor controller's trigger once";
+            bool floorBusy = floorText.StartsWith("Get") || floorText.StartsWith("Put") || floorText.StartsWith("Controller") || floorText.StartsWith("Floor captured") || floorText.StartsWith("Hold still");
             bool floorError = floorText.StartsWith("Headset") || floorText.StartsWith("No controller") || floorText.StartsWith("SteamVR rejected") || floorText.StartsWith("That's");
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 g.DrawString(floorText, small, Brush(floorBusy ? Warn : floorError ? Danger : Muted), new RectangleF(right.X + 24, ry, right.Width - 48, 50), wrap);
             ry += 54;
             if (s.SpCalActive)
             {
-                string progressLabel = s.SpStandPhase ? "STAND STRAIGHT" : s.SpTriggerDetected ? "KEYBIND DETECTED" : "WAITING FOR KEYBIND";
+                string progressLabel = s.SpStandPhase ? "STAND STRAIGHT" : s.SpTriggerDetected ? "TRIGGER CLICK DETECTED" : floorText.StartsWith("Get") ? "ARMING TRIGGER" : "WAITING FOR TRIGGER CLICK";
                 g.DrawString(progressLabel, small, Brush(s.SpTriggerDetected || s.SpStandPhase ? Warn : Muted), right.X + 24, ry);
                 string pct = Math.Max(0, Math.Min(100, s.SpCalProgress)) + "%";
                 SizeF ps = g.MeasureString(pct, small); g.DrawString(pct, small, Brush(Text), right.Right - 24 - ps.Width, ry);

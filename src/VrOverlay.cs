@@ -25,7 +25,7 @@ namespace OscStats
 
         ulong handle;
         ulong actionSet, actToggleOverlay, actToggleChatbox, actCycleAttach, actPauseForChat;
-        ulong actCalibrationHold, sourceLeft, sourceRight;
+        ulong actCalibrationClick, sourceLeft, sourceRight;
         CalibrationActionDebug calibrationLeftDebug, calibrationRightDebug;
         RawTriggerDebug rawLeftDebug, rawRightDebug;
         readonly ulong[] actCustom = new ulong[6];
@@ -89,10 +89,10 @@ namespace OscStats
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/ToggleBattery", ref actToggleBattery);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceDragLeft", ref actDragLeft);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceDragRight", ref actDragRight);
-            EVRInputError calibrationHandleError = OpenVR.Input.GetActionHandle("/actions/oscstats/in/CalibrationHold", ref actCalibrationHold);
+            EVRInputError calibrationHandleError = OpenVR.Input.GetActionHandle("/actions/oscstats/in/CalibrationClick", ref actCalibrationClick);
             EVRInputError leftSourceError = OpenVR.Input.GetInputSourceHandle("/user/hand/left", ref sourceLeft);
             EVRInputError rightSourceError = OpenVR.Input.GetInputSourceHandle("/user/hand/right", ref sourceRight);
-            Log("SteamVR calibration input setup: action=" + calibrationHandleError + " handle=" + actCalibrationHold +
+            Log("SteamVR calibration input setup: action=" + calibrationHandleError + " handle=" + actCalibrationClick +
                 ", leftSource=" + leftSourceError + " handle=" + sourceLeft +
                 ", rightSource=" + rightSourceError + " handle=" + sourceRight + ".");
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceReset", ref actSpaceReset);
@@ -191,7 +191,10 @@ namespace OscStats
                 switch ((EVREventType)ev.eventType)
                 {
                     case EVREventType.VREvent_MouseMove: Dash.MouseMove(x, y); break;
-                    case EVREventType.VREvent_MouseButtonDown: Dash.MouseDown(x, y); break;
+                    case EVREventType.VREvent_MouseButtonDown:
+                        QueueCalibrationClick(OpenVR.Overlay.GetPrimaryDashboardDevice(), "dashboard trigger click");
+                        Dash.MouseDown(x, y);
+                        break;
                     case EVREventType.VREvent_MouseButtonUp: Dash.MouseUp(x, y); break;
                     case EVREventType.VREvent_ScrollDiscrete: Dash.MouseScroll(ev.data.scroll.ydelta, false); break;
                     case EVREventType.VREvent_ScrollSmooth: Dash.MouseScroll(ev.data.scroll.ydelta, true); break;
@@ -229,6 +232,9 @@ namespace OscStats
             uint size = (uint)Marshal.SizeOf(typeof(VREvent_t));
             while (OpenVR.System.PollNextEvent(ref ev, size))
             {
+                if (ev.eventType == (uint)EVREventType.VREvent_ButtonPress &&
+                    ev.data.controller.button == (uint)EVRButtonId.k_EButton_SteamVR_Trigger)
+                    QueueCalibrationClick(ev.trackedDeviceIndex, "SteamVR button event");
                 if (ev.eventType == (uint)EVREventType.VREvent_Quit)
                 {
                     OpenVR.System.AcknowledgeQuit_Exiting();
@@ -257,8 +263,11 @@ namespace OscStats
             // playspace: held while dragging
             DragLeftHeld = IsDown(actDragLeft);
             DragRightHeld = IsDown(actDragRight);
-            CalibrationLeftHeld = ReadCalibrationAction("left", sourceLeft, ref calibrationLeftDebug);
-            CalibrationRightHeld = ReadCalibrationAction("right", sourceRight, ref calibrationRightDebug);
+            bool leftClicked, rightClicked;
+            CalibrationLeftHeld = ReadCalibrationAction("left", sourceLeft, ref calibrationLeftDebug, out leftClicked);
+            CalibrationRightHeld = ReadCalibrationAction("right", sourceRight, ref calibrationRightDebug, out rightClicked);
+            if (leftClicked) QueueCalibrationClick(OpenVR.System.GetTrackedDeviceIndexForControllerRole(ETrackedControllerRole.LeftHand), "SteamVR action");
+            if (rightClicked) QueueCalibrationClick(OpenVR.System.GetTrackedDeviceIndexForControllerRole(ETrackedControllerRole.RightHand), "SteamVR action");
             PollRawTrigger("left", ETrackedControllerRole.LeftHand, ref rawLeftDebug);
             PollRawTrigger("right", ETrackedControllerRole.RightHand, ref rawRightDebug);
             if (Pressed(actSpaceReset)) ResetSpacePressed = true;
@@ -267,6 +276,27 @@ namespace OscStats
         ulong actDragLeft, actDragRight, actSpaceReset;
         public volatile bool DragLeftHeld, DragRightHeld, ResetSpacePressed;
         public volatile bool CalibrationLeftHeld, CalibrationRightHeld;
+        int calibrationClickDevice = -1;
+
+        void QueueCalibrationClick(uint device, string source)
+        {
+            if (device >= OpenVR.k_unMaxTrackedDeviceCount) return;
+            ETrackedControllerRole role = OpenVR.System.GetControllerRoleForTrackedDeviceIndex(device);
+            if (role != ETrackedControllerRole.LeftHand && role != ETrackedControllerRole.RightHand) return;
+            System.Threading.Interlocked.Exchange(ref calibrationClickDevice, (int)device);
+            Log("SteamVR calibration trigger click: device=" + device + ", hand=" + role + ", source=" + source + ".");
+        }
+
+        public uint ConsumeCalibrationClick()
+        {
+            int device = System.Threading.Interlocked.Exchange(ref calibrationClickDevice, -1);
+            return device < 0 ? OpenVR.k_unTrackedDeviceIndexInvalid : (uint)device;
+        }
+
+        public void ClearCalibrationClick()
+        {
+            System.Threading.Interlocked.Exchange(ref calibrationClickDevice, -1);
+        }
 
         struct CalibrationActionDebug
         {
@@ -282,11 +312,11 @@ namespace OscStats
             public int Axis, ValueBucket;
         }
 
-        bool ReadCalibrationAction(string hand, ulong source, ref CalibrationActionDebug previous)
+        bool ReadCalibrationAction(string hand, ulong source, ref CalibrationActionDebug previous, out bool clicked)
         {
             InputDigitalActionData_t data = new InputDigitalActionData_t();
-            EVRInputError error = actCalibrationHold == 0 ? EVRInputError.InvalidHandle :
-                OpenVR.Input.GetDigitalActionData(actCalibrationHold, ref data, (uint)Marshal.SizeOf(typeof(InputDigitalActionData_t)), source);
+            EVRInputError error = actCalibrationClick == 0 ? EVRInputError.InvalidHandle :
+                OpenVR.Input.GetDigitalActionData(actCalibrationClick, ref data, (uint)Marshal.SizeOf(typeof(InputDigitalActionData_t)), source);
             if (!previous.Seen || error != previous.Error || data.bActive != previous.Active || data.bState != previous.State ||
                 data.activeOrigin != previous.Origin || data.bChanged)
             {
@@ -296,6 +326,7 @@ namespace OscStats
             }
             previous.Seen = true; previous.Error = error; previous.Active = data.bActive;
             previous.State = data.bState; previous.Origin = data.activeOrigin;
+            clicked = error == EVRInputError.None && data.bActive && data.bChanged && data.bState;
             return error == EVRInputError.None && data.bActive && data.bState;
         }
 

@@ -151,8 +151,8 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **Reset space**: back to your real space. Also a SteamVR keybind, "Playspace: reset the space".
   - **Gravity** (off by default; strength slider in m/s², Earth = 9.8): after you drag yourself up, you fall back to the floor, never below it.
   - **Height adjustment** (−2 to +2 m, 0.01 m steps): raise or lower yourself on desktop; VR shows the latest calibrated height as a meter.
-  - **Fix floor**: click, put either controller on the floor, then hold the **Playspace calibration: hold** SteamVR keybind continuously for 3 seconds. It is bound to trigger on either controller by default and can be remapped in SteamVR Controller Bindings. A live VR progress bar confirms detection and hold time, even when the OSC Stats dashboard is closed. The floor height is corrected permanently.
-  - **Calibrate height**: click, hold the calibration keybind on the floor controller for 3 seconds, then release it and stand upright during a second 3-second countdown. The progress bar follows both phases, and the floor and measured height are updated together.
+  - **Fix floor**: click, wait for the 2-second arming countdown, put either controller on the floor, then click its trigger once. The delay ignores the trigger used to press the UI button, and the selected controller's floor pose is captured immediately. **Playspace calibration: trigger click** is bound to either trigger by default and can be remapped in SteamVR Controller Bindings.
+  - **Calibrate height**: click, wait 2 seconds, click the floor controller's trigger once, then stand upright during the 3-second countdown. The floor and measured height are updated together.
   - **Automatic height calibration** (off by default): when enabled, Fix Floor automatically continues into the stand-up height phase. When off, use Calibrate Height separately.
   - **Bed Height** (off by default): sets the game floor to your bed height by lowering the playspace by the mattress height. **Measure bed** uses a controller placed flat on the bed.
   - **Hide the boundary** (off by default): turns SteamVR's boundary walls off. Turning it back off restores your previous setting.
@@ -378,7 +378,7 @@ Keybinds are **SteamVR controller buttons**, set in SteamVR's keybinds.
   - Discord mute, deafen, push to talk (hold) and Rich Presence on / off
   - show / hide the battery overlay
   - Playspace: drag the space (hold, left or right hand) and reset the space
-  - Playspace calibration: hold
+  - Playspace calibration: trigger click
 
 **Default controller bindings:**
 - **Left thumbstick click:** turns chatbox stats on/off.
@@ -400,7 +400,7 @@ Keybinds are **SteamVR controller buttons**, set in SteamVR's keybinds.
    - **Custom toggle 1–6**: these switch the stat cards you picked in their Customize panels on and off
    - **Discord: mute / unmute**, **deafen / undeafen**, **push to talk (hold)** and **Rich Presence on / off**
    - **Show / hide battery overlay**
-   - **Playspace calibration: hold**: held for 3 seconds on the controller used for floor or height calibration; trigger is the default
+   - **Playspace calibration: trigger click**: after the 2-second arming delay, click once on the controller used for floor or height calibration; trigger is the default
    - **Playspace: drag the space (hold, left / right hand)** and **Playspace: reset the space**
 
 ## Updates
