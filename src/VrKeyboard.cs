@@ -11,7 +11,11 @@ namespace OscStats
         public static readonly string[] LayoutNames = { "100% Full size", "80% Tenkeyless", "65% Compact" };
         public const int DefaultScale = 100, MinScale = 60, MaxScale = 120;
         internal static readonly int[] RenderScales = { 50, 75, 100, 150, 200 };
-        internal static readonly string[] ResolutionNames = { "50% · 495 × 165", "75% · 743 × 248", "100% · 990 × 330", "150% · 1485 × 495", "200% · 1980 × 660" };
+        internal static string[] ResolutionLabels(int layout)
+        {
+            var native = new Size(LogicalWidth(layout), LogicalHeight(layout));
+            return Array.ConvertAll(RenderScales, percent => MonitorRenderSettings.ScaleLabel(native, percent));
+        }
         internal static readonly int[] AntialiasingLevels = { 0, 2, 4, 8 };
         internal static readonly string[] AntialiasingNames = { "Off", "2×", "4×", "8×" };
         internal static int RenderScale(int value) { return Array.IndexOf(RenderScales, value) < 0 ? 200 : value; }

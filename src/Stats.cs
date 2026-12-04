@@ -29,6 +29,12 @@ namespace OscStats
         [DllImport("kernel32.dll")]
         static extern bool GetPhysicallyInstalledSystemMemory(out ulong totalKb);
 
+        internal static long PhysicalMemoryBytes()
+        {
+            var memory = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX)) };
+            return GlobalMemoryStatusEx(ref memory) ? (long)memory.ullTotalPhys : 0;
+        }
+
         // physically installed RAM in GB (can be more than the usable total)
         public double? InstalledGb()
         {

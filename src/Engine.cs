@@ -318,6 +318,20 @@ namespace OscStats
             nextPopupRetry = DateTime.Now.AddSeconds(10);
         }
         public readonly System.Collections.Concurrent.ConcurrentQueue<string> EngineRequests = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        Tuple<DesktopResourceBudgets> desktopBudgetPreview;
+
+        internal void PreviewDesktopBudgets(DesktopResourceBudgets budgets)
+        {
+            Volatile.Write(ref desktopBudgetPreview, Tuple.Create(budgets));
+        }
+
+        DesktopResourceBudgets CurrentDesktopBudgets(Config config)
+        {
+            var live = Volatile.Read(ref desktopBudgetPreview);
+            if (live == null) return config.DesktopBudgets;
+            if (live.Item1.Equals(config.DesktopBudgets)) Interlocked.CompareExchange(ref desktopBudgetPreview, null, live);
+            return live.Item1;
+        }
         bool uiPtt;      // SteamVR's "start with SteamVR" for OSC Stats: -1 unknown, 0 off, 1 on
         // settings changes clicked in the SteamVR dashboard panel, applied by the window (it owns config.json)
         public readonly System.Collections.Concurrent.ConcurrentQueue<string> UiRequests = new System.Collections.Concurrent.ConcurrentQueue<string>();
@@ -492,7 +506,7 @@ namespace OscStats
 
                     bool wasConnected = vr.Connected;
                     vr.TryConnect(); vr.Poll(); // always: SteamVR FPS works even when the overlay is off
-                    vr.UpdateDesktop(Config.DesktopFpsLimit(Vrc.Api.UserId));
+                    vr.UpdateDesktop(Config.DesktopFpsLimit(Vrc.Api.UserId), CurrentDesktopBudgets(cfg));
                     if (RosterPlayerId != null && (rosterRoom != CurrentInstance || rosterAccount != Vrc.Api.UserId))
                         SelectRosterPlayer(rosterRoom != CurrentInstance ? null : RosterPlayerId);
                     UpdateSleep(cfg, vr);
@@ -610,6 +624,7 @@ namespace OscStats
                             else if (act == "quit") QuitRequested = true;
                             else if (act == "bindings") vr.OpenBindingUI(false);
                             else if (act == "desktop:view") vr.ShowDesktop();
+                            else if (act == "roster:close") vr.CloseGameRoster();
                             else if (act.StartsWith("attach:")) { vr.SetAttach(act.Substring(7)); SaveOverlayAttachment(vr); }
                             else if (act == "discord:mute") Discord.ToggleMute();
                             else if (act == "discord:deafen") Discord.ToggleDeafen();
@@ -631,10 +646,11 @@ namespace OscStats
                             vr.Dash.Dirty = true;
                         }
                         vr.Dash.Tick();
-                        if ((vr.DashboardOpen || vr.DesktopActive) && (vr.Dash.Dirty || DateTime.Now >= nextDash))
+                        if ((vr.DashboardOpen || vr.DesktopActive || vr.GameRosterVisible) && (vr.Dash.Dirty || DateTime.Now >= nextDash))
                         {
                             nextDash = DateTime.Now.AddSeconds(1);
                             DashState ds = BuildDash(cfg, vr, guard, values);
+                            vr.UpdateDesktopUsage(ds);
                             if (vr.Dash.Changed(ds) || vr.Dash.Dirty) vr.DrawDashboard(ds);
                         }
                     }
@@ -936,8 +952,15 @@ namespace OscStats
         {
             DashState s = new DashState();
             s.PreferredTabs = cfg.PreferredTabs;
+            if (vr.Dash.Page == "rendering")
+            {
+                s.DesktopRenderDisplays = VrDesktop.RenderDisplays();
+                s.DesktopMonitorRendering = cfg.DesktopMonitorRendering;
+            }
             s.DesktopMaxFps = Config.DesktopFpsLimit(Vrc.Api.UserId);
             s.DesktopFps = Math.Min(s.DesktopMaxFps, cfg.DesktopRefreshRate);
+            s.DesktopRenderBoost = cfg.DesktopRenderBoost;
+            s.DesktopBudgets = CurrentDesktopBudgets(cfg);
             s.DesktopAdmin = cfg.DesktopAdmin;
             s.SleepEnabled = cfg.VrcSleepEnabled; s.SleepStatusEnabled = cfg.VrcSleepAutoStatus; s.SleepMute = cfg.VrcSleepMute;
             s.IdleMinutes = cfg.VrcSleepIdleMinutes; s.WakeSeconds = cfg.VrcSleepWakeSeconds;

@@ -4,6 +4,13 @@
     "/actions/oscstats": {
       "sources": [
         {
+          "path": "/user/hand/right/input/b",
+          "mode": "button",
+          "inputs": {
+            "long": { "output": "/actions/oscstats/in/opendesktop" }
+          }
+        },
+        {
           "path": "/user/hand/left/input/b",
           "mode": "button",
           "inputs": {

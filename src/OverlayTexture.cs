@@ -95,15 +95,111 @@ namespace OscStats
         delegate void UpdateSubresourceFn(IntPtr self, IntPtr dst, uint sub, IntPtr box, IntPtr src, uint rowPitch, uint depthPitch);
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         delegate void FlushFn(IntPtr self);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        delegate int SetGpuThreadPriorityFn(IntPtr self, int priority);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        delegate int GetAdapterFn(IntPtr self, out IntPtr adapter);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        delegate int GetAdapterDescriptionFn(IntPtr self, out AdapterDescription description);
 
-        static IntPtr device, context;
-        static CreateTexture2DFn createTexture;
-        static UpdateSubresourceFn updateSubresource;
-        static FlushFn flush;
-        static bool d3dFailed;
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct AdapterDescription
+        {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Description;
+            public uint VendorId, DeviceId, SubSystemId, Revision;
+            public UIntPtr VideoMemory, SystemMemory, SharedMemory;
+            public long Luid;
+        }
 
+        sealed class UploadDevice : IDisposable
+        {
+            static readonly Guid DxgiDevice = new Guid("54ec77fa-1377-44e6-8c32-88fd5f44c84c");
+            internal IntPtr Device, Context;
+            internal CreateTexture2DFn CreateTexture;
+            internal UpdateSubresourceFn UpdateSubresource;
+            internal FlushFn Flush;
+            internal bool Failed;
+
+            internal bool Initialize(int priority = 0)
+            {
+                if (Failed) return false;
+                if (Device != IntPtr.Zero) return true;
+                try
+                {
+                    int level;
+                    if (D3D11CreateDevice(IntPtr.Zero, 1 /* HARDWARE */, IntPtr.Zero, 0x20 /* BGRA */, IntPtr.Zero, 0, 7,
+                                          out Device, out level, out Context) < 0)
+                        return Fail();
+                    if (priority != 0 && !SetPriority(priority)) return Fail();
+                    CreateTexture = Method<CreateTexture2DFn>(Device, 5);            // ID3D11Device::CreateTexture2D
+                    UpdateSubresource = Method<UpdateSubresourceFn>(Context, 48);   // ID3D11DeviceContext::UpdateSubresource
+                    Flush = Method<FlushFn>(Context, 111);                          // ID3D11DeviceContext::Flush
+                    return true;
+                }
+                catch (Exception e)
+                {
+                    Engine.Log("Direct3D overlay textures unavailable (" + e.Message + ").");
+                    return Fail();
+                }
+            }
+
+            bool SetPriority(int priority)
+            {
+                Guid iid = DxgiDevice;
+                IntPtr dxgi;
+                if (Marshal.QueryInterface(Device, ref iid, out dxgi) < 0) return false;
+                try { return Method<SetGpuThreadPriorityFn>(dxgi, 10)(dxgi, priority) >= 0; } // IDXGIDevice::SetGPUThreadPriority
+                finally { Marshal.Release(dxgi); }
+            }
+
+            internal long VideoMemoryCapacity()
+            {
+                Guid iid = DxgiDevice;
+                IntPtr dxgi;
+                if (Marshal.QueryInterface(Device, ref iid, out dxgi) < 0) return 0;
+                try
+                {
+                    IntPtr adapter;
+                    if (Method<GetAdapterFn>(dxgi, 7)(dxgi, out adapter) < 0) return 0;
+                    try
+                    {
+                        AdapterDescription info;
+                        if (Method<GetAdapterDescriptionFn>(adapter, 8)(adapter, out info) < 0) return 0;
+                        ulong video = info.VideoMemory.ToUInt64();
+                        return (long)(video == 0 ? info.SharedMemory.ToUInt64() : video);
+                    }
+                    finally { Marshal.Release(adapter); }
+                }
+                finally { Marshal.Release(dxgi); }
+            }
+
+            bool Fail()
+            {
+                Failed = true;
+                Dispose();
+                return false;
+            }
+
+            public void Dispose()
+            {
+                if (Context != IntPtr.Zero) { Marshal.Release(Context); Context = IntPtr.Zero; }
+                if (Device != IntPtr.Zero) { Marshal.Release(Device); Device = IntPtr.Zero; }
+            }
+        }
+
+        static readonly UploadDevice sharedDevice = new UploadDevice();
+        static long? adapterMemoryBytes;
+        UploadDevice dedicatedDevice;
+        bool desktopBoost;
         readonly IntPtr[] tex = new IntPtr[2];
         int texW, texH, next;
+
+        internal static long VideoMemoryBytes()
+        {
+            if (!adapterMemoryBytes.HasValue)
+                adapterMemoryBytes = sharedDevice.Initialize() ? sharedDevice.VideoMemoryCapacity() : 0;
+            return adapterMemoryBytes.Value;
+        }
 
         static T Method<T>(IntPtr obj, int index) where T : class
         {
@@ -111,21 +207,13 @@ namespace OscStats
             return Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(vtbl, index * IntPtr.Size), typeof(T)) as T;
         }
 
-        static bool InitD3D()
+        internal void SetDesktopBoost(bool enabled)
         {
-            if (device != IntPtr.Zero) return true;
-            if (d3dFailed) return false;
-            try
-            {
-                int lvl;
-                if (D3D11CreateDevice(IntPtr.Zero, 1 /* HARDWARE */, IntPtr.Zero, 0x20 /* BGRA */, IntPtr.Zero, 0, 7,
-                                      out device, out lvl, out context) < 0) { d3dFailed = true; return false; }
-                createTexture = Method<CreateTexture2DFn>(device, 5);            // ID3D11Device::CreateTexture2D
-                updateSubresource = Method<UpdateSubresourceFn>(context, 48);    // ID3D11DeviceContext::UpdateSubresource
-                flush = Method<FlushFn>(context, 111);                           // ID3D11DeviceContext::Flush
-                return true;
-            }
-            catch (Exception e) { d3dFailed = true; Engine.Log("Direct3D overlay textures unavailable (" + e.Message + "); using fallback."); return false; }
+            if (enabled == desktopBoost) return;
+            Release();
+            if (dedicatedDevice != null) dedicatedDevice.Dispose();
+            dedicatedDevice = enabled ? new UploadDevice() : null;
+            desktopBoost = enabled;
         }
 
         void Release()
@@ -136,11 +224,12 @@ namespace OscStats
         public void Upload(ulong handle, Bitmap bmp)
         {
             if (handle == 0) return;
+            UploadDevice gpu = dedicatedDevice != null && dedicatedDevice.Initialize(1) ? dedicatedDevice : sharedDevice;
             int w = bmp.Width, h = bmp.Height;
             BitmapData data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
             try
             {
-                if (InitD3D())
+                if (gpu.Initialize())
                 {
                     if (w != texW || h != texH) { Release(); texW = w; texH = h; }
                     IntPtr t = tex[next];
@@ -150,17 +239,18 @@ namespace OscStats
                         d.Width = (uint)w; d.Height = (uint)h; d.MipLevels = 1; d.ArraySize = 1;
                         d.Format = 87; // DXGI_FORMAT_B8G8R8A8_UNORM (same byte order as GDI+)
                         d.SampleCount = 1; d.Usage = 0 /* DEFAULT */; d.BindFlags = 8 /* SHADER_RESOURCE */;
-                        if (createTexture(device, ref d, IntPtr.Zero, out t) < 0) throw new Exception("CreateTexture2D failed");
+                        if (gpu.CreateTexture(gpu.Device, ref d, IntPtr.Zero, out t) < 0) throw new Exception("CreateTexture2D failed");
                         tex[next] = t;
                     }
-                    updateSubresource(context, t, 0, IntPtr.Zero, data.Scan0, (uint)data.Stride, 0);
-                    flush(context);
+                    gpu.UpdateSubresource(gpu.Context, t, 0, IntPtr.Zero, data.Scan0, (uint)data.Stride, 0);
+                    gpu.Flush(gpu.Context);
                     Texture_t vt = new Texture_t();
                     vt.handle = t; vt.eType = ETextureType.DirectX; vt.eColorSpace = EColorSpace.Auto;
                     EVROverlayError e = OpenVR.Overlay.SetOverlayTexture(handle, ref vt);
                     if (e == EVROverlayError.None) { next = (next + 1) % tex.Length; return; }
                     Engine.Log("SetOverlayTexture: " + e + "; using fallback.");
-                    d3dFailed = true;
+                    gpu.Failed = true;
+                    Release();
                 }
                 // fallback: raw RGBA upload
                 byte[] buf = new byte[w * h * 4];
@@ -172,12 +262,17 @@ namespace OscStats
             }
             catch (Exception ex)
             {
-                d3dFailed = true;
+                gpu.Failed = true;
+                Release();
                 Engine.Log("Overlay texture upload failed: " + ex.Message);
             }
             finally { bmp.UnlockBits(data); }
         }
 
-        public void Dispose() { Release(); }
+        public void Dispose()
+        {
+            if (desktopBoost) SetDesktopBoost(false);
+            else Release();
+        }
     }
 }

@@ -2,7 +2,7 @@
 
 A VRChat companion for Windows. It shows FPS, hardware stats and activity in the VRChat chatbox and SteamVR overlay. It also includes desktop interaction in VR, Discord controls, battery monitoring, tracking calibration and playspace tools.
 
-[What's new in OSC Stats 1.3.5](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.3.5)
+[What's new in OSC Stats 1.3.6](RELEASE_NOTES_1.3.6.md) · [Download v1.3.6](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.3.6)
 
 ## Features
 
@@ -44,7 +44,7 @@ A VRChat companion for Windows. It shows FPS, hardware stats and activity in the
   - **auto invite**: pick friends from a searchable desktop list or the scrollable VR dropdown with check marks; they're invited as soon as they request one. Optional reply message for everyone else, and accepting invites from the list (VRChat login with 2FA)
 - **Your colors:** pick the accent, background, panel and text colors for the window and the VR panel.
 - **Every tab in VR:** the SteamVR dashboard includes **Games** for SteamVR, VRChat, and Beat Saber, **Stream** for Twitch chat and moderation, and **Input** for the OSC Stats keyboard.
-- **Desktop environment:** open **Desktop** in the SteamVR dashboard. Use **Settings** to return or **Pin in game** to keep the primary display available when the dashboard closes. Click a text field or use **Keyboard** to type. **Overlay Rendering → Desktop environment** controls resolution, antialiasing and the 30–144 FPS refresh target, which defaults to 60 FPS. The **Options** gear includes an optional administrator launch for interacting with elevated Windows apps.
+- **Desktop environment:** capture and rendering are temporarily disabled in this build. **Overlay Rendering → Desktop environment** still shows the saved settings.
 - **Updates:** automatically checks this repo's Releases and opens the same Accept / Decline prompt on desktop and in the SteamVR dashboard. Your settings are always kept.
 
 ## Screenshots
@@ -361,6 +361,12 @@ In the **Stream** tab, select **Sign in to Twitch** and complete the device-code
 
 Turn on the chat overlay and attach it to your headset, left hand, or right hand. The desktop app and SteamVR dashboard both have sliders for position, rotation, window scale, and font size. Choose the font family in the desktop tab. Each attachment keeps its own position, rotation, and window scale.
 
+Under **Overlay Rendering → Desktop environment**, select a monitor to save its capture and VR output resolution separately. Capture percentages use the monitor's native dimensions. VR output percentages use the 1280 × 812 base texture. **All monitors** has its own combined VR output resolution and a default capture percentage for displays without a custom capture setting.
+
+**Prioritize desktop rendering** is off by default. It gives desktop capture higher CPU priority, uses finer frame timing, and requests higher GPU priority for desktop uploads where the graphics driver supports it. It applies while the Desktop view is visible and uses the selected refresh target.
+
+The **CPU, GPU, VRAM and RAM budgets** range from 0.1% to 100%. CPU targets a share of one logical core for desktop capture. The GPU budget uses Windows' OSC Stats process GPU reading to slow capture as needed. RAM and VRAM limit desktop-owned frame buffers and upload textures. Tight memory budgets can reduce VR output resolution or skip intermediate capture and antialiasing buffers. The Desktop **Performance** readout shows the resulting frame rate and texture size.
+
 Search recent messages in **Twitch chat**. In SteamVR, select a message to open actions for its author or delete that message. **Moderation** also lists recent chatters and supports timeout, ban, and untimeout/unban. The timeout starts at **600 seconds** and can be edited. Deleted messages disappear from the chat views. Twitch requires you to own or moderate the channel.
 
 Select **Mod users** beside **Moderation** to add a Twitch moderator by username in your own channel. Use **Authorize Twitch** if prompted to grant access to manage moderators.
@@ -428,6 +434,7 @@ Keybinds are **SteamVR controller buttons**, set in SteamVR's keybinds.
    - **Show / hide battery overlay**
    - **Playspace calibration: trigger click**: after the 2-second arming delay, click once on the controller used for floor or height calibration; trigger is the default
    - **Playspace: drag the space (left / right hand)** and **Playspace: reset the space**
+   - **VRChat: open the instance player list** opens the roster in the SteamVR dashboard or directly in game when the dashboard is closed. Press it again to close the in-game roster. **Open Desktop** is reserved while Desktop capture is paused in 1.3.6.
 
 ## Updates
 

@@ -120,7 +120,7 @@ namespace OscStats
     ""keyboardOffset"": [0, 0, 0], ""keyboardPinned"": false },
   ""ui"": { ""closeToTray"": true, ""startMinimized"": false, ""askInstallLhm"": true, ""autoUpdates"": true, ""lightTheme"": true,
     ""colors"": { ""accent"": ""#2DD4BF"", ""background"": ""#0E1316"", ""panels"": ""#19242C"", ""text"": ""#E6EEF2"" } },
-  ""overlayRendering"": { ""resolutionPercent"": 200, ""antialiasing"": 0, ""lowLatency"": false, ""desktopFps"": 60 },
+  ""overlayRendering"": { ""resolutionPercent"": 200, ""antialiasing"": 0, ""lowLatency"": false, ""desktopFps"": 60, ""desktopRenderBoost"": false },
   ""streaming"": {
     ""channel"": """", ""chatOverlay"": true, ""attachTo"": ""hmd"",
     ""fontName"": ""Segoe UI"", ""fontSize"": 29, ""backgroundOpacity"": 55, ""heightMeters"": 0.24,

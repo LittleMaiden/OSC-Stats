@@ -36,7 +36,7 @@ namespace OscStats
         DateTime calibrationMessageUntil = DateTime.MinValue;
         readonly OverlayTexture splashTex = new OverlayTexture(), calibrationMessageTex = new OverlayTexture();
         ulong actionSet, actToggleOverlay, actToggleChatbox, actCycleAttach, actPauseForChat;
-        ulong actCalibrationClick, actInstancePlayers;
+        ulong actCalibrationClick, actInstancePlayers, actOpenDesktop;
         readonly ulong[] actCustom = new ulong[6];
         ulong actDiscordMute, actDiscordDeafen, actDiscordPtt, actDiscordPresence;
         public volatile bool DiscordMutePressed, DiscordDeafenPressed, DiscordPttDown, DiscordPresencePressed;
@@ -54,6 +54,7 @@ namespace OscStats
             this.baseDir = baseDir;
             keyboard = new VrKeyboardWindow(Dash);
             desktop.MonitorChanged = name => { lock (Dash.Actions) Dash.Actions.Enqueue("dash:desktop:monitor:" + Uri.EscapeDataString(name)); };
+            desktop.PerformanceChanged = enabled => { lock (Dash.Actions) Dash.Actions.Enqueue("dash:desktop:performance:" + (enabled ? "1" : "0")); };
         }
 
         internal static EVROverlayError CreateFrontFacingOverlay(string key, string name, ref ulong overlay)
@@ -71,6 +72,8 @@ namespace OscStats
         public void ApplyConfig(Config c)
         {
             string oldAccent = cfg == null ? null : cfg.ColAccent, oldBg = cfg == null ? null : cfg.ColBg;
+            if (cfg != null && (!cfg.DesktopBudgets.Equals(c.DesktopBudgets) || cfg.DesktopRefreshRate != c.DesktopRefreshRate))
+                desktop.InvalidateSchedule();
             if (cfg != null && (!cfg.OverlayProfiles[OverlayRenderProfile.Notifications].Equals(c.OverlayProfiles[OverlayRenderProfile.Notifications]) ||
                 !cfg.OverlayProfiles[OverlayRenderProfile.NowPlaying].Equals(c.OverlayProfiles[OverlayRenderProfile.NowPlaying])))
                 popupTextureDirty = true;
@@ -125,6 +128,7 @@ namespace OscStats
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceReset", ref actSpaceReset);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/CalibrationClick", ref actCalibrationClick);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/InstancePlayers", ref actInstancePlayers);
+            OpenVR.Input.GetActionHandle("/actions/oscstats/in/OpenDesktop", ref actOpenDesktop);
 
             EVROverlayError oerr = CreateFrontFacingOverlay(AppKey + ".stats", "OSC Stats", ref handle);
             if (oerr != EVROverlayError.None)
@@ -192,9 +196,16 @@ namespace OscStats
         public readonly VrDashboard Dash = new VrDashboard();
         readonly VrKeyboardWindow keyboard;
         readonly VrDesktop desktop = new VrDesktop();
+        enum GamePanel { Default, Hidden, Desktop, Roster }
+        GamePanel gamePanel;
+        ulong gameRosterHandle;
+        internal bool GameRosterVisible { get; private set; }
+        readonly OverlayTexture gameRosterTexture = new OverlayTexture();
         ulong desktopTarget;
         bool desktopInDashboard;
-        internal bool DesktopActive { get { return Connected && desktopTarget != 0; } }
+        DesktopResourceBudgets desktopBudgets = DesktopResourceBudgets.Unlimited;
+        bool dashboardLaserDotHidden;
+        internal bool DesktopActive { get { return VrDesktop.Available && Connected && desktopTarget != 0; } }
         bool keyboardContextWasOpen;
         internal bool KeyboardDragging { get { return keyboard.Grabbed; } }
         bool autoLaunch;
@@ -231,7 +242,13 @@ namespace OscStats
 
         public void DrawDashboard(DashState s)
         {
-            if (!Connected || dashMain == 0) return;
+            if (!Connected) return;
+            if (GameRosterVisible)
+            {
+                using (Bitmap bmp = Dash.RenderInGameRoster(s)) gameRosterTexture.Upload(gameRosterHandle, bmp);
+                return;
+            }
+            if (dashMain == 0 && !desktop.GameVisible) return;
             Dash.SpatialKeyboard = Dash.KeyboardFocused && keyboard.Prepare(AppKey + ".keyboard");
             if (DashboardOpen && desktop.SettingsView)
             {
@@ -240,55 +257,131 @@ namespace OscStats
             keyboard.Draw(s, DashboardOpen ? dashMain : desktop.GameHandle);
         }
 
+        internal void UpdateDesktopUsage(DashState state)
+        {
+            if (DesktopActive) desktop.UpdateUsage(state);
+        }
+
         internal void ShowDesktop()
         {
+            if (!VrDesktop.Available) return;
             Dash.BlurText();
             desktop.SettingsView = false;
+            SetDashboardDesktopPointer(true);
             Dash.Dirty = true;
+        }
+
+        void SetDashboardDesktopPointer(bool desktopView)
+        {
+            if (dashMain == 0 || dashboardLaserDotHidden == desktopView) return;
+            if (OpenVR.Overlay.SetOverlayFlag(dashMain, VROverlayFlags.HideLaserIntersection, desktopView) == EVROverlayError.None)
+                dashboardLaserDotHidden = desktopView;
+        }
+
+        void ToggleDesktopShortcut()
+        {
+            if (!VrDesktop.Available) return;
+            if (OpenVR.Overlay.IsDashboardVisible())
+            {
+                if (dashMain == 0) return;
+                ShowDesktop();
+                OpenVR.Overlay.ShowDashboard(AppKey + ".dashboard");
+                return;
+            }
+            gamePanel = WantsGameDesktop ? GamePanel.Hidden : GamePanel.Desktop;
+        }
+
+        bool WantsGameDesktop
+        {
+            get { return gamePanel == GamePanel.Desktop || (gamePanel == GamePanel.Default && desktop.Pinned); }
+        }
+
+        internal void CloseGameRoster()
+        {
+            if (gamePanel != GamePanel.Roster) return;
+            gamePanel = GamePanel.Default;
+            SetGameRosterVisible(false);
         }
 
         void ShowInstancePlayers()
         {
+            if (!OpenVR.Overlay.IsDashboardVisible())
+            {
+                if (gamePanel == GamePanel.Roster) CloseGameRoster();
+                else gamePanel = GamePanel.Roster;
+                return;
+            }
             if (dashMain == 0) return;
             desktop.SettingsView = true;
+            SetDashboardDesktopPointer(false);
             desktop.CloseKeyboard(Dash);
             desktop.ReleaseMouse();
             Dash.OpenRoster();
             OpenVR.Overlay.ShowDashboard(AppKey + ".dashboard");
         }
 
-        internal void UpdateDesktop(int maxFps)
+        void SetGameRosterVisible(bool show)
+        {
+            if (show == GameRosterVisible) return;
+            if (show)
+            {
+                if (!ShowGamePanel(ref gameRosterHandle, AppKey + ".instanceplayers", "OSC Stats Instance Players")) return;
+                Dash.OpenRoster();
+            }
+            else
+            {
+                OpenVR.Overlay.HideOverlay(gameRosterHandle);
+                OpenVR.Overlay.ClearOverlayTexture(gameRosterHandle);
+                Dash.ResetPanelInput();
+                gameRosterTexture.Dispose();
+            }
+            GameRosterVisible = show;
+        }
+
+        bool ShowGamePanel(ref ulong overlayHandle, string key, string title, bool desktopPointer = false)
+        {
+            var overlay = OpenVR.Overlay;
+            if (overlayHandle == 0)
+            {
+                if (CreateFrontFacingOverlay(key, title, ref overlayHandle) != EVROverlayError.None) return false;
+                overlay.SetOverlayWidthInMeters(overlayHandle, 1.65f);
+                overlay.SetOverlayInputMethod(overlayHandle, VROverlayInputMethod.Mouse);
+                overlay.SetOverlayFlag(overlayHandle, VROverlayFlags.MakeOverlaysInteractiveIfVisible, true);
+                overlay.SetOverlayFlag(overlayHandle, VROverlayFlags.SendVRDiscreteScrollEvents, true);
+                overlay.SetOverlayFlag(overlayHandle, VROverlayFlags.EnableClickStabilization, true);
+                if (desktopPointer) overlay.SetOverlayFlag(overlayHandle, VROverlayFlags.HideLaserIntersection, true);
+                var scale = new HmdVector2_t { v0 = VrDashboard.W, v1 = VrDashboard.H };
+                overlay.SetOverlayMouseScale(overlayHandle, ref scale);
+            }
+            var origin = ETrackingUniverseOrigin.TrackingUniverseStanding;
+            OpenVR.System.GetDeviceToAbsoluteTrackingPose(origin, 0, headPose);
+            if (!headPose[0].bPoseIsValid) return false;
+            HmdMatrix34_t pose = headPose[0].mDeviceToAbsoluteTracking;
+            double yaw = Math.Atan2(pose.m2, pose.m10);
+            var placement = new HmdMatrix34_t { m0 = (float)Math.Cos(yaw), m2 = (float)Math.Sin(yaw), m5 = 1,
+                m8 = -(float)Math.Sin(yaw), m10 = (float)Math.Cos(yaw), m7 = pose.m7 - .20f };
+            placement.m3 = pose.m3 - 1.65f * placement.m2; placement.m11 = pose.m11 - 1.65f * placement.m10;
+            overlay.SetOverlayTransformAbsolute(overlayHandle, origin, ref placement);
+            return overlay.ShowOverlay(overlayHandle) == EVROverlayError.None;
+        }
+
+        internal void UpdateDesktop(int maxFps, DesktopResourceBudgets budgets)
         {
             if (!Connected || cfg == null) return;
+            if (!desktopBudgets.Equals(budgets))
+            {
+                desktopBudgets = budgets;
+                desktop.InvalidateSchedule();
+            }
             bool dashboardOpen = DashboardOpen;
-            bool game = desktop.Pinned && !OpenVR.Overlay.IsDashboardVisible();
+            bool dashboardVisible = OpenVR.Overlay.IsDashboardVisible();
+            bool showRoster = !dashboardVisible && gamePanel == GamePanel.Roster;
+            if (!showRoster) SetGameRosterVisible(false);
+            bool game = VrDesktop.Available && !dashboardVisible && WantsGameDesktop;
             if (game && !desktop.GameVisible)
             {
-                if (desktop.GameHandle == 0)
-                {
-                    if (CreateFrontFacingOverlay(AppKey + ".desktop", "OSC Stats Desktop", ref desktop.GameHandle) != EVROverlayError.None) return;
-                    var overlay = OpenVR.Overlay;
-                    overlay.SetOverlayWidthInMeters(desktop.GameHandle, 1.65f);
-                    overlay.SetOverlayInputMethod(desktop.GameHandle, VROverlayInputMethod.Mouse);
-                    overlay.SetOverlayFlag(desktop.GameHandle, VROverlayFlags.MakeOverlaysInteractiveIfVisible, true);
-                    overlay.SetOverlayFlag(desktop.GameHandle, VROverlayFlags.SendVRDiscreteScrollEvents, true);
-                    overlay.SetOverlayFlag(desktop.GameHandle, VROverlayFlags.EnableClickStabilization, true);
-                    var scale = new HmdVector2_t { v0 = VrDashboard.W, v1 = VrDashboard.H };
-                    overlay.SetOverlayMouseScale(desktop.GameHandle, ref scale);
-                }
-                var standing = new TrackedDevicePose_t[1];
-                var origin = ETrackingUniverseOrigin.TrackingUniverseStanding;
-                OpenVR.System.GetDeviceToAbsoluteTrackingPose(origin, 0, standing);
-                if (!standing[0].bPoseIsValid) return;
-                HmdMatrix34_t pose = standing[0].mDeviceToAbsoluteTracking;
-                double yaw = Math.Atan2(pose.m2, pose.m10);
-                var placement = new HmdMatrix34_t { m0 = (float)Math.Cos(yaw), m2 = (float)Math.Sin(yaw), m5 = 1,
-                    m8 = -(float)Math.Sin(yaw), m10 = (float)Math.Cos(yaw), m7 = pose.m7 - .20f };
-                placement.m3 = pose.m3 - 1.65f * placement.m2; placement.m11 = pose.m11 - 1.65f * placement.m10;
-                OpenVR.Overlay.SetOverlayTransformAbsolute(desktop.GameHandle, origin, ref placement);
-                OpenVR.Overlay.ShowOverlay(desktop.GameHandle);
-                desktop.GameVisible = true;
-                Dash.Dirty = true;
+                desktop.GameVisible = ShowGamePanel(ref desktop.GameHandle, AppKey + ".desktop", "OSC Stats Desktop", true);
+                if (desktop.GameVisible) Dash.Dirty = true;
             }
             else if (!game && desktop.GameVisible)
             {
@@ -296,7 +389,9 @@ namespace OscStats
                 desktop.GameVisible = false;
                 desktop.ReleaseMouse();
             }
-            bool active = desktop.WantsFrame(dashboardOpen);
+            if (showRoster) SetGameRosterVisible(true);
+            if (GameRosterVisible) PollPanelEvents(gameRosterHandle);
+            bool active = VrDesktop.Available && desktop.WantsFrame(dashboardOpen);
             if (!active)
             {
                 desktopTarget = 0;
@@ -314,19 +409,27 @@ namespace OscStats
             desktop.SyncKeyboard(Dash);
             desktopTarget = dashboardOpen ? dashMain : desktop.GameHandle;
             desktopInDashboard = dashboardOpen;
-            desktop.Draw(desktopTarget, desktopInDashboard, cfg, Math.Min(maxFps, cfg.DesktopRefreshRate));
+            desktop.Draw(desktopTarget, desktopInDashboard, cfg, Math.Min(maxFps, cfg.DesktopRefreshRate), desktopBudgets);
         }
 
         internal void PaceDesktop(int maxFps)
         {
             int limit = Math.Min(maxFps, cfg.DesktopRefreshRate);
             var clock = Stopwatch.StartNew();
-            while (clock.ElapsedMilliseconds < 12)
+            while (clock.Elapsed.TotalMilliseconds < 12)
             {
-                int wait = Math.Max(1, Math.Min(desktop.WaitForFrame(), 12 - (int)clock.ElapsedMilliseconds));
-                Thread.Sleep(wait);
-                if (clock.ElapsedMilliseconds >= 12) break;
-                desktop.Draw(desktopTarget, desktopInDashboard, cfg, limit);
+                double wait = Math.Min(desktop.MillisecondsUntilFrame(), 12 - clock.Elapsed.TotalMilliseconds);
+                if (cfg.DesktopRenderBoost && wait < 1)
+                {
+                    if (wait > 0)
+                    {
+                        Thread.SpinWait(64);
+                        continue;
+                    }
+                }
+                else Thread.Sleep(Math.Max(1, (int)(cfg.DesktopRenderBoost ? Math.Floor(wait) : Math.Ceiling(wait))));
+                if (clock.Elapsed.TotalMilliseconds >= 12) break;
+                desktop.Draw(desktopTarget, desktopInDashboard, cfg, limit, desktopBudgets);
             }
         }
 
@@ -334,7 +437,10 @@ namespace OscStats
         {
             bool wasSettings = desktop.SettingsView;
             bool hadKeyboard = Dash.KeyboardFocused;
-            desktop.Event(ev, dashboard, Dash);
+            bool wasPinned = desktop.Pinned;
+            if (desktop.Event(ev, dashboard, Dash)) gamePanel = GamePanel.Hidden;
+            if (dashboard && wasSettings != desktop.SettingsView) SetDashboardDesktopPointer(!desktop.SettingsView);
+            if (dashboard && wasPinned != desktop.Pinned) gamePanel = GamePanel.Default;
             if (wasSettings != desktop.SettingsView || hadKeyboard != Dash.KeyboardFocused) Dash.Dirty = true;
         }
 
@@ -499,12 +605,17 @@ namespace OscStats
                 if (a != autoLaunch) { autoLaunch = a; Dash.Dirty = true; }
             }
             if (dashMain == 0) return;
+            if (!GameRosterVisible) PollPanelEvents(dashMain);
+        }
+
+        void PollPanelEvents(ulong panel)
+        {
             VREvent_t ev = new VREvent_t();
             uint size = (uint)Marshal.SizeOf(typeof(VREvent_t));
-            while (OpenVR.Overlay.PollNextOverlayEvent(dashMain, ref ev, size))
+            while (OpenVR.Overlay.PollNextOverlayEvent(panel, ref ev, size))
             {
                 // SteamVR's mouse origin is bottom-left; the panel's is top-left
-                if (!desktop.SettingsView)
+                if (panel == dashMain && !desktop.SettingsView)
                 {
                     DesktopEvent(ev, true);
                     continue;
@@ -544,10 +655,14 @@ namespace OscStats
             try { if (calibrationMessageHandle != 0) OpenVR.Overlay.DestroyOverlay(calibrationMessageHandle); } catch { }
             try { if (idleHandle != 0) OpenVR.Overlay.DestroyOverlay(idleHandle); } catch { }
             try { if (desktop.GameHandle != 0) OpenVR.Overlay.DestroyOverlay(desktop.GameHandle); } catch { }
+            try { if (gameRosterHandle != 0) OpenVR.Overlay.DestroyOverlay(gameRosterHandle); } catch { }
             try { OpenVR.Shutdown(); } catch { }
             connected = false;
             desktop.GameHandle = 0; desktop.GameVisible = keyboardContextWasOpen = false;
             desktopTarget = 0;
+            dashboardLaserDotHidden = false;
+            gameRosterHandle = 0; GameRosterVisible = false; gamePanel = GamePanel.Default;
+            gameRosterTexture.Dispose();
             idleHandle = 0; idleVisible = false;
             handle = dashMain = dashThumb = popupHandle = batteryHandle = splashHandle = calibrationMessageHandle = 0;
             twitchHandle = 0; twitchVisible = false; lastTwitchChat = null;
@@ -655,6 +770,7 @@ namespace OscStats
             if (Pressed(actDiscordPresence)) DiscordPresencePressed = true;
             if (Pressed(actToggleBattery)) ToggleBatteryPressed = true;
             if (Pressed(actInstancePlayers)) ShowInstancePlayers();
+            if (Pressed(actOpenDesktop)) ToggleDesktopShortcut();
             // Drag stays active while the bound button is held.
             bool resetSpace = Pressed(actSpaceReset);
             bool releaseDrag = Interlocked.Exchange(ref releaseSpaceDrag, 0) != 0;
@@ -1482,6 +1598,7 @@ namespace OscStats
             Disconnect();
             statsTex.Dispose(); dashTex.Dispose(); popupTex.Dispose(); batteryTex.Dispose(); twitchTexture.Dispose(); idleTexture.Dispose();
             desktop.Dispose();
+            gameRosterTexture.Dispose();
             ClearMediaCaches();
         }
     }

@@ -512,6 +512,7 @@ namespace OscStats
         void SelectTab(int i)
         {
             if (i == OptionsTab) { ShowOptions(null); return; }
+            if (i == RenderingTab) RefreshKeyboardResolutionLabels();
             for (int k = 0; k < tabs.Length; k++)
             {
                 if (tabs[k] == null) continue;
@@ -683,8 +684,20 @@ namespace OscStats
             quitBtn.ForeColor = Theme.Danger;
             quitBtn.Click += delegate { QuitApp(); };
             h.Controls.Add(quitBtn);
-            FlatButton community = new FlatButton("Discord", false);
+            FlatButton community = new FlatButton("", false);
+            community.Size = new Size(Theme.S(38), Theme.S(30));
+            community.Image = Ui.LoadDiscordSymbol();
+            community.AccessibleName = "Join the Discord server";
+            community.AccessibleRole = AccessibleRole.PushButton;
+            community.TabStop = true;
             community.Click += delegate { OpenCommunity(); };
+            community.KeyDown += (sender, e) =>
+            {
+                if (e.KeyCode != Keys.Enter && e.KeyCode != Keys.Space) return;
+                e.SuppressKeyPress = true;
+                OpenCommunity();
+            };
+            community.Disposed += delegate { community.Image.Dispose(); };
             h.Controls.Add(community);
             optionsGear = new FlatButton("⚙", false);
             optionsGear.Font = new Font("Segoe UI Symbol", 16f);
@@ -2021,17 +2034,124 @@ namespace OscStats
         }
 
         readonly ComboBox[,] renderingControls = new ComboBox[OverlayRenderProfile.Keys.Length, 4];
+        bool refreshingRenderChoices;
         ValueSlider desktopFps;
+        readonly ValueSlider[] desktopBudgetSliders = new ValueSlider[4];
+        ComboBox renderMonitor, renderMonitorInput, renderMonitorOutput;
+        bool loadingMonitorRendering;
+
+        const string MonitorRenderingPath = "overlayRendering.desktop.monitors";
+
+        MonitorRenderSettings ReadMonitorRendering(string id)
+        {
+            object profile;
+            if (!store.Section(MonitorRenderingPath).TryGetValue(id, out profile)) return new MonitorRenderSettings();
+            return MonitorRenderSettings.From(profile as Dictionary<string, object>);
+        }
+
+        void SaveMonitorRendering(string id, bool capture, int percent)
+        {
+            if (string.IsNullOrEmpty(id)) return;
+            MonitorRenderSettings existing = ReadMonitorRendering(id);
+            var settings = capture ? new MonitorRenderSettings(percent, existing.Output) : new MonitorRenderSettings(existing.Capture, percent);
+            var monitors = store.Section(MonitorRenderingPath);
+            if (settings.Capture == 0 && settings.Output == 0) monitors.Remove(id);
+            else monitors[id] = new Dictionary<string, object> { { "capturePercent", settings.Capture }, { "outputPercent", settings.Output } };
+            ScheduleSave();
+        }
+
+        void BuildMonitorRendering(SettingsSection section)
+        {
+            renderMonitor = Ui.Combo(new string[0], -1);
+            renderMonitorInput = Ui.Combo(new string[0], -1);
+            renderMonitorOutput = Ui.Combo(new string[0], -1);
+            renderMonitor.Width = renderMonitorInput.Width = renderMonitorOutput.Width = Theme.S(255);
+            section.Row("Monitor", "Select a display to edit its VR profile", renderMonitor);
+            section.Row("Capture resolution", "Percentage of the monitor’s native resolution", renderMonitorInput);
+            section.Row("VR output resolution", "Percentage of the 1280 × 812 VR texture", renderMonitorOutput);
+            renderMonitor.DropDown += delegate { RefreshRenderMonitorList(); };
+            renderMonitor.SelectedIndexChanged += delegate { if (!loadingMonitorRendering) RefreshMonitorResolutionChoices(); };
+            renderMonitorInput.SelectedIndexChanged += delegate { SaveSelectedMonitorResolution(true); };
+            renderMonitorOutput.SelectedIndexChanged += delegate { SaveSelectedMonitorResolution(false); };
+            RefreshRenderMonitorList();
+        }
+
+        void RefreshRenderMonitorList()
+        {
+            var selected = renderMonitor.SelectedItem as DesktopDisplay;
+            string id = selected == null ? store.GetStr("ui.desktopMonitor", "") : selected.Id;
+            DesktopDisplay[] displays = VrDesktop.RenderDisplays();
+            loadingMonitorRendering = true;
+            try
+            {
+                renderMonitor.Items.Clear();
+                renderMonitor.Items.AddRange(displays);
+                if (displays.Length != 0) renderMonitor.SelectedIndex = Math.Max(0, Array.FindIndex(displays, display => display.Id == id));
+            }
+            finally { loadingMonitorRendering = false; }
+            RefreshMonitorResolutionChoices();
+        }
+
+        void RefreshMonitorResolutionChoices()
+        {
+            DesktopDisplay display = renderMonitor.SelectedItem as DesktopDisplay;
+            loadingMonitorRendering = true;
+            try
+            {
+                renderMonitorInput.Items.Clear();
+                renderMonitorOutput.Items.Clear();
+                renderMonitorInput.Enabled = renderMonitorOutput.Enabled = display != null;
+                if (display == null) return;
+                bool all = display.Id == MonitorRenderSettings.All;
+                MonitorRenderSettings saved = ReadMonitorRendering(display.Id);
+                int fallback = VrKeyboard.RenderScale((int)store.GetNum("overlayRendering.desktop.resolutionPercent", 100));
+                renderMonitorInput.Items.AddRange(MonitorRenderSettings.CaptureLabels(display.Size, all));
+                renderMonitorOutput.Items.AddRange(MonitorRenderSettings.OutputLabels(fallback));
+                renderMonitorInput.SelectedIndex = Array.IndexOf(MonitorRenderSettings.Inputs, saved.Capture);
+                renderMonitorOutput.SelectedIndex = Array.IndexOf(MonitorRenderSettings.Outputs, saved.Output);
+            }
+            finally { loadingMonitorRendering = false; }
+        }
+
+        void SaveSelectedMonitorResolution(bool capture)
+        {
+            if (loadingMonitorRendering) return;
+            DesktopDisplay display = renderMonitor.SelectedItem as DesktopDisplay;
+            int index = (capture ? renderMonitorInput : renderMonitorOutput).SelectedIndex;
+            if (display != null && index >= 0)
+                SaveMonitorRendering(display.Id, capture, (capture ? MonitorRenderSettings.Inputs : MonitorRenderSettings.Outputs)[index]);
+        }
+
+        void RefreshKeyboardResolutionLabels()
+        {
+            ComboBox choice = renderingControls[OverlayRenderProfile.Keyboard, 0];
+            if (choice == null) return;
+            string[] labels = VrKeyboard.ResolutionLabels((int)store.GetNum("input.keyboardLayout", 100));
+            if (choice.Items.Count == labels.Length && Equals(choice.Items[0], labels[0])) return;
+            int selected = choice.SelectedIndex;
+            refreshingRenderChoices = true;
+            try
+            {
+                choice.Items.Clear();
+                choice.Items.AddRange(labels);
+                choice.SelectedIndex = selected;
+            }
+            finally { refreshingRenderChoices = false; }
+        }
 
         void BuildOverlayRenderingPage(FlowLayoutPanel page)
         {
             for (int i = 0; i < OverlayRenderProfile.Keys.Length; i++)
             {
-                var section = new SettingsSection(OverlayRenderProfile.Labels[i], null);
+                string unavailable = i == OverlayRenderProfile.Desktop && !VrDesktop.Available ?
+                    "Desktop capture is temporarily disabled in this build." : null;
+                var section = new SettingsSection(OverlayRenderProfile.Labels[i], unavailable);
                 string path = OverlayRenderProfile.Path(i);
                 bool chat = i == OverlayRenderProfile.TwitchChat || i == OverlayRenderProfile.Desktop;
-                string[] resolutions = i == OverlayRenderProfile.Keyboard ? VrKeyboard.ResolutionNames : OverlayRenderProfile.PercentNames;
-                renderingControls[i, 0] = RenderChoice(section, "Resolution", path + ".resolutionPercent", resolutions,
+                bool desktop = i == OverlayRenderProfile.Desktop;
+                string[] resolutions = i == OverlayRenderProfile.Keyboard ? VrKeyboard.ResolutionLabels((int)store.GetNum("input.keyboardLayout", 100)) :
+                    desktop ? Array.ConvertAll(VrKeyboard.RenderScales, pct => MonitorRenderSettings.ScaleLabel(new Size(VrDashboard.W, VrDashboard.H), pct)) : OverlayRenderProfile.PercentNames;
+                renderingControls[i, 0] = RenderChoice(section, desktop ? "Default VR output resolution" : "Resolution scale", path + ".resolutionPercent", resolutions,
                     VrKeyboard.RenderScales, VrKeyboard.RenderScale((int)store.GetNum(path + ".resolutionPercent",
                         chat ? 100 : store.GetNum("overlayRendering.resolutionPercent", 200))));
                 renderingControls[i, 1] = RenderChoice(section, "Antialiasing", path + ".antialiasing", VrKeyboard.AntialiasingNames,
@@ -2041,9 +2161,28 @@ namespace OscStats
                     BoolSetting(section, "Latency reduction", "Polls keyboard input more often while it is open", "overlayRendering.lowLatency", false);
                 if (i == OverlayRenderProfile.Desktop)
                 {
+                    BuildMonitorRendering(section);
+                    renderingControls[i, 0].SelectedIndexChanged += delegate { RefreshMonitorResolutionChoices(); };
                     desktopFps = new ValueSlider(30, Config.DesktopFpsLimit(engine.Vrc.Api.UserId), 1, 0, store.GetNum("overlayRendering.desktopFps", 60));
                     desktopFps.ValueChanged += delegate { store.Set("overlayRendering.desktopFps", desktopFps.Value); ScheduleSave(); };
                     section.Row("Desktop refresh rate", "Frames per second in game and in the dashboard", desktopFps);
+                    BoolSetting(section, "Prioritize desktop rendering", "Uses more CPU and GPU time while visible", "overlayRendering.desktopRenderBoost", false);
+                    var budgetHints = new[] { "Target share of one logical CPU core", "Paces capture using OSC Stats’ GPU usage",
+                        "Desktop textures as a share of video memory", "Desktop frame buffers as a share of system RAM" };
+                    for (int budget = 0; budget < DesktopResourceBudgets.Keys.Length; budget++)
+                    {
+                        string setting = "overlayRendering.desktopBudgets." + DesktopResourceBudgets.Keys[budget];
+                        var slider = new ValueSlider(.1, 100, .1, 1, store.GetNum(setting, 100));
+                        desktopBudgetSliders[budget] = slider;
+                        slider.ValueChanged += delegate
+                        {
+                            store.Set(setting, slider.Value);
+                            engine.PreviewDesktopBudgets(new DesktopResourceBudgets(desktopBudgetSliders[0].Value, desktopBudgetSliders[1].Value,
+                                desktopBudgetSliders[2].Value, desktopBudgetSliders[3].Value));
+                            ScheduleSave();
+                        };
+                        section.Row(DesktopResourceBudgets.Labels[budget] + " budget (%)", budgetHints[budget], slider);
+                    }
                 }
                 AddUpscalerControls(section, i, path);
                 page.Controls.Add(section.Finish());
@@ -2058,6 +2197,7 @@ namespace OscStats
             providers.Text("Frame Gen · DLSS-FG, FSR Frame Generation, XeSS-FG");
             providers.Text("Latency reduction · Reflex, Anti-Lag 2, XeLL, LatencyFleX");
             providers.Text("Frame Gen is unavailable. OptiScaler requires game-rendered frame data.");
+            providers.Text("DLSS Frame Generation in supported games requires Windows Hardware-accelerated GPU scheduling to be enabled.");
             page.Controls.Add(providers.Finish());
         }
 
@@ -2067,7 +2207,7 @@ namespace OscStats
             choice.Width = Theme.S(190);
             choice.SelectedIndexChanged += delegate
             {
-                if (choice.SelectedIndex < 0) return;
+                if (refreshingRenderChoices || choice.SelectedIndex < 0) return;
                 store.Set(path, values[choice.SelectedIndex]);
                 ScheduleSave();
             };
@@ -2151,7 +2291,7 @@ namespace OscStats
         void BuildOptionsPage(FlowLayoutPanel page)
         {
             var desktop = new SettingsSection("Desktop environment", "Restart OSC Stats to apply the administrator setting. Windows asks for approval at startup.");
-            BoolSetting(desktop, "Run as administrator", "Allows the desktop controls to interact with elevated Windows apps", "ui.desktopAdmin", false);
+            BoolSetting(desktop, "Run as administrator", "Interact with elevated Windows apps", "ui.desktopAdmin", false);
             page.Controls.Add(desktop.Finish());
 
             var order = new SettingsSection("Tab order", "Changes apply to desktop and SteamVR.");
@@ -3669,6 +3809,12 @@ namespace OscStats
                 ScheduleSave();
                 return;
             }
+            if (a.StartsWith("desktop:performance:", StringComparison.Ordinal))
+            {
+                store.Set("ui.desktopPerformance", a == "desktop:performance:1");
+                ScheduleSave();
+                return;
+            }
             if (a.StartsWith("vrc:roster:select:", StringComparison.Ordinal))
             {
                 engine.SelectRosterPlayer(Uri.UnescapeDataString(a.Substring("vrc:roster:select:".Length)));
@@ -3725,6 +3871,38 @@ namespace OscStats
                 int fps;
                 if (int.TryParse(a.Substring("render:desktopfps:".Length), out fps))
                     desktopFps.Value = Math.Max(30, Math.Min(Config.DesktopFpsLimit(engine.Vrc.Api.UserId), fps));
+                return;
+            }
+            if (a == "render:desktopboost")
+            {
+                const string path = "overlayRendering.desktopRenderBoost";
+                bool enabled = !store.GetBool(path, false);
+                store.Set(path, enabled);
+                boolSwitches[path].SetSilently(enabled);
+                ScheduleSave();
+                return;
+            }
+            if (a.StartsWith("render:desktopbudget:", StringComparison.Ordinal))
+            {
+                string[] parts = a.Split(':');
+                int amount;
+                if (parts.Length == 4 && int.TryParse(parts[3], out amount))
+                {
+                    int index = Array.IndexOf(DesktopResourceBudgets.Keys, parts[2]);
+                    if (index >= 0) desktopBudgetSliders[index].Value = (amount + 1) / 10.0;
+                }
+                return;
+            }
+            if (a.StartsWith("render:monitor:", StringComparison.Ordinal))
+            {
+                string[] parts = a.Split(':');
+                int percent;
+                if (parts.Length == 5 && (parts[2] == "capture" || parts[2] == "output") && int.TryParse(parts[4], out percent))
+                {
+                    string id = Uri.UnescapeDataString(parts[3]);
+                    SaveMonitorRendering(id, parts[2] == "capture", percent);
+                    RefreshMonitorResolutionChoices();
+                }
                 return;
             }
             const string offsetAction = "cal:offset:apply:";

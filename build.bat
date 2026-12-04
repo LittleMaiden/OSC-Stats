@@ -46,6 +46,7 @@ if errorlevel 1 ( echo ICON BUILD FAILED & pause & exit /b 1 )
   "/r:%WM%\Windows.Storage.winmd" "/r:%WM%\Windows.Globalization.winmd" "/r:%WM%\Windows.Security.winmd" ^
   /resource:src\openvr_api.dll,OscStats.openvr_api.dll /resource:OSCStats.ico,OscStats.app.ico /resource:actions.json,OscStats.actions.json ^
   /resource:oscstats.vrmanifest,OscStats.oscstats.vrmanifest ^
+  /resource:src\discord-symbol.png,OscStats.discord-symbol.png ^
   /resource:OSCStats.ico,OscStats.Package.OSCStats.ico /resource:OSCStats.png,OscStats.Package.OSCStats.png ^
   /resource:README.md,OscStats.Package.README.md /resource:LICENSE,OscStats.Package.LICENSE /resource:THIRD_PARTY_NOTICES.txt,OscStats.Package.THIRD_PARTY_NOTICES.txt ^
   "/resource:Run as admin (desktop FPS).bat,OscStats.Package.Run as admin (desktop FPS).bat" ^

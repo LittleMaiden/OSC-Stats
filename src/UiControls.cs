@@ -594,6 +594,13 @@ namespace OscStats
 
     public static class Ui
     {
+        internal static Bitmap LoadDiscordSymbol()
+        {
+            using (Stream stream = typeof(Ui).Assembly.GetManifestResourceStream("OscStats.discord-symbol.png"))
+            using (Image image = Image.FromStream(stream))
+                return new Bitmap(image);
+        }
+
         [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr handle);
         public static Label Label(string text, Font font, Color color)
         {

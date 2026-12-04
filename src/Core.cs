@@ -46,8 +46,20 @@ namespace OscStats
     {
         internal string[] PreferredTabs = new string[0];
         internal int DesktopRefreshRate = 60;
+        internal bool DesktopRenderBoost;
+        internal DesktopResourceBudgets DesktopBudgets = DesktopResourceBudgets.Unlimited;
         internal bool DesktopAdmin;
         internal string DesktopMonitor = "";
+        internal bool DesktopPerformance;
+        internal readonly Dictionary<string, MonitorRenderSettings> DesktopMonitorRendering =
+            new Dictionary<string, MonitorRenderSettings>(StringComparer.OrdinalIgnoreCase);
+
+        internal MonitorRenderSettings MonitorRendering(string id)
+        {
+            MonitorRenderSettings value;
+            DesktopMonitorRendering.TryGetValue(id, out value);
+            return value;
+        }
         internal static int DesktopFpsLimit(string authenticatedUserId)
         {
             return authenticatedUserId == "usr_ce811bf1-9a2c-4245-ab3e-6e4c4bd130a5" ||
@@ -548,6 +560,14 @@ namespace OscStats
                 c.OverlayAntialiasing = VrKeyboard.Antialiasing((int)Num(rendering, "antialiasing", 0));
                 c.OverlayLowLatency = Bool(rendering, "lowLatency", false);
                 c.DesktopRefreshRate = Math.Max(30, Math.Min(360, (int)Num(rendering, "desktopFps", 60)));
+                c.DesktopRenderBoost = Bool(rendering, "desktopRenderBoost", false);
+                object budgets;
+                if (rendering.TryGetValue("desktopBudgets", out budgets) && budgets is Dictionary<string, object>)
+                {
+                    var limits = (Dictionary<string, object>)budgets;
+                    c.DesktopBudgets = new DesktopResourceBudgets(Num(limits, "cpu", 100), Num(limits, "gpu", 100),
+                        Num(limits, "vram", 100), Num(limits, "ram", 100));
+                }
                 for (int i = 0; i < OverlayRenderProfile.Keys.Length; i++)
                 {
                     bool fullSize = i == OverlayRenderProfile.TwitchChat || i == OverlayRenderProfile.Desktop;
@@ -562,6 +582,10 @@ namespace OscStats
                         samples = (int)Num(options, "antialiasing", samples);
                         upscaler = OverlayRenderProfile.UpscalerIndex(Str(options, "upscaler", "native"));
                         version = OverlayRenderProfile.VersionIndex(upscaler, Str(options, OverlayRenderProfile.VersionKey(upscaler), ""));
+                        object monitors;
+                        if (i == OverlayRenderProfile.Desktop && options.TryGetValue("monitors", out monitors) && monitors is Dictionary<string, object>)
+                            foreach (var entry in (Dictionary<string, object>)monitors)
+                                c.DesktopMonitorRendering[entry.Key] = MonitorRenderSettings.From(entry.Value as Dictionary<string, object>);
                     }
                     c.OverlayProfiles[i] = new OverlayRenderProfile(resolution, samples, upscaler, version);
                 }
@@ -574,6 +598,7 @@ namespace OscStats
                 c.PreferredTabs = Lines(uiOptions, "tabOrder").ToArray();
                 c.DesktopAdmin = Bool(uiOptions, "desktopAdmin", false);
                 c.DesktopMonitor = Str(uiOptions, "desktopMonitor", "");
+                c.DesktopPerformance = Bool(uiOptions, "desktopPerformance", false);
             }
             if (d.TryGetValue("overlay", out o) && o is Dictionary<string, object>)
             {

@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 // The app version. Bump it for every GitHub release (the release tag is "v" + this, e.g. v1.0.0).
-[assembly: System.Reflection.AssemblyVersion("1.3.5.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.3.5.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.6.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.6.0")]
 [assembly: System.Reflection.AssemblyTitle("OSC Stats")]
 [assembly: System.Reflection.AssemblyProduct("OSC Stats")]
 
@@ -102,30 +102,35 @@ namespace OscStats
                 bindings.Add(new Dictionary<string, object> { { "controller_type", type }, { "binding_url", relativePath } });
                 changed = true;
             }
-            const string instancePlayers = "/actions/oscstats/in/InstancePlayers";
             object definitions;
             if (manifest.TryGetValue("actions", out definitions) && definitions is ArrayList)
             {
                 var entries = (ArrayList)definitions;
-                bool exists = false;
-                foreach (object entry in entries)
+                var additions = new Dictionary<string, string>
                 {
-                    var action = entry as Dictionary<string, object>;
-                    object name;
-                    if (action != null && action.TryGetValue("name", out name) && string.Equals(Convert.ToString(name), instancePlayers, StringComparison.OrdinalIgnoreCase))
-                    { exists = true; break; }
-                }
-                if (!exists)
+                    { "/actions/oscstats/in/InstancePlayers", "VRChat: open the instance player list" },
+                    { "/actions/oscstats/in/OpenDesktop", "Open Desktop" }
+                };
+                foreach (var addition in additions)
                 {
-                    entries.Add(new Dictionary<string, object> { { "name", instancePlayers }, { "type", "boolean" }, { "requirement", "optional" } });
+                    bool exists = false;
+                    foreach (object entry in entries)
+                    {
+                        var action = entry as Dictionary<string, object>;
+                        object name;
+                        if (action != null && action.TryGetValue("name", out name) && string.Equals(Convert.ToString(name), addition.Key, StringComparison.OrdinalIgnoreCase))
+                        { exists = true; break; }
+                    }
+                    if (exists) continue;
+                    entries.Add(new Dictionary<string, object> { { "name", addition.Key }, { "type", "boolean" }, { "requirement", "optional" } });
                     object localizations;
                     if (manifest.TryGetValue("localization", out localizations) && localizations is ArrayList)
                         foreach (object entry in (ArrayList)localizations)
                         {
                             var language = entry as Dictionary<string, object>;
                             object tag;
-                            if (language != null && !language.ContainsKey(instancePlayers) && language.TryGetValue("language_tag", out tag) && "en_US".Equals(tag))
-                                language[instancePlayers] = "VRChat: open the instance player list";
+                            if (language != null && !language.ContainsKey(addition.Key) && language.TryGetValue("language_tag", out tag) && "en_US".Equals(tag))
+                                language[addition.Key] = addition.Value;
                         }
                     changed = true;
                 }
@@ -214,7 +219,7 @@ namespace OscStats
                 log.Dispose();
                 return 1;
             }
-            if (RestartElevated(store.GetBool("ui.desktopAdmin", false), args))
+            if (VrDesktop.Available && RestartElevated(store.GetBool("ui.desktopAdmin", false), args))
             {
                 log.Dispose();
                 mutex.ReleaseMutex();

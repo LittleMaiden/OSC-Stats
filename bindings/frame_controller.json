@@ -90,6 +90,13 @@
           }
         },
         {
+          "path": "/user/hand/right/input/a",
+          "mode": "button",
+          "inputs": {
+            "long": { "output": "/actions/oscstats/in/opendesktop" }
+          }
+        },
+        {
           "path": "/user/hand/right/input/b",
           "mode": "button",
           "inputs": {
