@@ -1,51 +1,70 @@
 # OSC Stats
 
-A VRChat companion for Windows. It shows FPS, hardware stats and activity in the VRChat chatbox and SteamVR overlay. It also includes desktop interaction in VR, Discord controls, battery monitoring, tracking calibration and playspace tools.
+[A quick guide to OSC Stats features](#feature-guide) · [v1.3.7 changes](#whats-new-in-137) · [Download v1.3.7](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.3.7) · [Full release notes](RELEASE_NOTES_1.3.7.md)
 
-[What's new in OSC Stats 1.3.6](RELEASE_NOTES_1.3.6.md) · [Download v1.3.6](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.3.6)
+OSC Stats is a Windows companion for VRChat. It puts live stats and activity in the VRChat chatbox and SteamVR, with tools for tracking, playspace, Discord, media, streaming, and more.
 
-## Features
+## What's new in 1.3.7
 
-- **Chatbox and overlay stats.** Each line can be turned on or off, renamed, reordered and sent to the chatbox, the overlay or both:
-  - **FPS:** VRChat FPS (SteamVR in VR, desktop via ETW), frame time, averages, SteamVR fps and reprojection
-  - **Hardware:** CPU and GPU (load, temperature, power, short model names), RAM and VRAM. Any sensor can come from LibreHardwareMonitor.
-  - **VRChat:** VRChat's own CPU, GPU, RAM and VRAM use, time in VRChat, and the current world with instance type, region and players / max
-  - **Now playing:** Spotify, YouTube, SoundCloud, TIDAL and other music apps, plus the title of the video playing in VRChat's video player
-  - **Virtual Desktop latency** (optional), the clock, and your own custom lines
-  - **Your own messages come first:** stats pause while you type in the chatbox
-- **SteamVR overlay:** on your head or either hand, with sliders for position, rotation and size. It can fit to its text, is automatically invisible from behind, and the hand positions can be kept mirrored.
-- **In VR:**
-  - a themed, icon-only startup splash on SteamVR connection, fading in and out over 3 seconds
-  - an OSC Stats panel in the SteamVR dashboard
-  - SteamVR keybinds for every action
-  - an option to start with SteamVR
-- **Discord:**
-  - mute, deafen and push-to-talk from your controllers (auto push-to-talk in VR)
-  - Discord **message and call popups in VR** through native SteamVR overlays, without XSOverlay or another popup app. Popups show profile pictures, emoji and custom emotes, and their position is adjustable.
-- **Now Playing overlay:** shows media changes and ScoreSaber browser replays. Turn it on or off and adjust its position and rotation under **Overlay → Now Playing**. Existing installs start with their previous popup position and rotation.
-  - **Rich Presence** with your world, instance and fps
-- **Devices and battery:** the battery of your headset and every controller and tracker (no limit), on a **wrist-watch overlay** (left or right hand) with **low-battery popups** at a % you choose (5–25%). Rename or hide each device from desktop or VR; the overlay stays hidden when no enabled device has battery data.
-- **Tracking:**
-  - **Smooth tracking** for the headset, controllers and trackers (three live sliders, using the OpenVR-SmoothTracking driver)
-  - **Space calibration** built in, for mixing tracking systems (like Lighthouse trackers with a Quest). It can run **continuously**, check every few seconds, and **recalibrate on its own** when it drifts too far.
-  - **Hides the calibration tracker** from VRChat and other games, so it can't be picked in full-body calibration
-  - **Tracking Estimation** estimates where trackers move while tracking is lost, instead of letting them freeze or fly off, with a **strength** slider
-- **Playspace**:
-  - **space drag** with a sensitivity slider (up to 20×), and **reset**
-  - **gravity** with a strength slider, a **height adjustment** in meters (up or down), and a **bed height** for lying in bed
-  - **fix floor**, **height calibration** (controller on the floor, stand up straight), **hide the boundary**, and **mark the center** of your playspace
-- **Chat:**
-  - **typed messages** and a session transcript on desktop and in SteamVR
-  - **rotating chatbox status messages**
-- **VRChat:**
-  - **crash relaunch** straight back into the instance you were in (VR or desktop, like before)
-  - **avatar height** from VRChat's OSC, with an enforced 0.03–10.00 m target in 0.01 m steps
-  - **sleep detection**, optional status and microphone changes, and an exit avatar
-  - **auto invite**: pick friends from a searchable desktop list or the scrollable VR dropdown with check marks; they're invited as soon as they request one. Optional reply message for everyone else, and accepting invites from the list (VRChat login with 2FA)
-- **Your colors:** pick the accent, background, panel and text colors for the window and the VR panel.
-- **Every tab in VR:** the SteamVR dashboard includes **Games** for SteamVR, VRChat, and Beat Saber, **Stream** for Twitch chat and moderation, and **Input** for the OSC Stats keyboard.
-- **Desktop environment:** capture and rendering are temporarily disabled in this build. **Overlay Rendering → Desktop environment** still shows the saved settings.
-- **Updates:** automatically checks this repo's Releases and opens the same Accept / Decline prompt on desktop and in the SteamVR dashboard. Your settings are always kept.
+- **Sleep Mode:** an inactivity prompt, manual start/stop, wake detection, and optional VRChat status, microphone, and SteamVR resolution changes. Previous status and resolution are restored on wake.
+- **Invite requests:** review other VRChat invite requests with the requester's name and icon, then accept or deny.
+- **Reorder tabs:** drag tabs or use move controls; the order is shared by the desktop window and SteamVR dashboard.
+- **Install from setup:** choose a local OSC Stats Setup file from App maintenance; settings and SteamVR bindings are preserved.
+- **Discord Rich Presence:** uses the built-in application ID, so no developer portal setup is needed.
+- Removed saved VRChat player safety presets.
+
+## Feature guide
+
+### Stats and chatbox
+
+- Monitor VRChat FPS, frame time and averages; desktop FPS; SteamVR FPS and reprojection; CPU, GPU, RAM and VRAM; VRChat resource use; world, instance and player count; avatar height; and time in VRChat.
+- Add cards for Spotify, YouTube, SoundCloud, other media, VRChat video, Virtual Desktop latency, the clock, and custom lines.
+- Choose whether each card appears in the VRChat chatbox, SteamVR overlay, or both. Rename cards and customize separate chatbox and overlay formats.
+- Pause stats while typing so your own chatbox message stays visible. Send rotating status messages and view a session transcript.
+
+### SteamVR overlays and dashboard
+
+- Place the stats, battery, Now Playing, Discord popup, keyboard, calibration, and Twitch chat overlays on your head or either hand, with adjustable position, rotation, size, opacity, and rendering quality where supported.
+- Fit the stats overlay to its text. Overlays are hidden from behind; battery and other device overlays have live controls.
+- Open the OSC Stats dashboard from SteamVR for stats, overlay, devices, tracking, playspace, chat, VRChat, Discord, options, games, stream, and input controls.
+- Bind actions in SteamVR, start OSC Stats with SteamVR, and reorder dashboard tabs from the desktop Options page.
+
+### VRChat
+
+- Relaunch after a crash or rejoin the last instance. Save up to three accounts, with account-specific invite lists.
+- Set an avatar eye-height target; read native eye and face tracking status; or configure VRCFaceTracking.
+- Use Sleep Mode with an inactivity prompt, manual controls, configurable wake detection, and optional status, microphone, and SteamVR resolution changes.
+- Manage invite requests with a whitelist, automatic replies, accept controls, and requester prompts. Browse instance players and their profile actions.
+
+### Tracking and playspace
+
+- Smooth headset, controller, and tracker movement; estimate tracker movement during tracking loss; and calibrate mixed tracking systems continuously or manually.
+- Hide a calibration tracker from games while still using it for calibration. Align a tracker set and recover automatically from calibration drift.
+- Drag the playspace, adjust drag sensitivity and floor height, use gravity or bed height, fix the floor, calibrate standing height, hide the boundary, and mark the room center.
+
+### Devices and battery
+
+- List every SteamVR headset, controller, and tracker. Rename or hide devices and show their battery on a left- or right-wrist overlay.
+- Set low-battery popups and thresholds. Device names and visibility are saved per device.
+
+### Discord
+
+- Control mute, deafen, and push-to-talk through Discord Local RPC, with optional automatic push-to-talk in VR and SteamVR-following behavior.
+- Show Discord message and call popups as native SteamVR overlays. Emotes, emoji, profile pictures, popup placement, and test notifications are supported.
+- Show VRChat world and session details on your Discord profile with Rich Presence. No application ID setup is needed.
+
+### Media and streaming
+
+- Detect Spotify and supported browser media, including YouTube, SoundCloud, TIDAL, and other Windows media sessions. Show VRChat video titles and playback time.
+- Connect Twitch chat, search recent messages, moderate a channel, display emotes and activity alerts, and attach a configurable chat overlay in VR.
+
+### Desktop and app tools
+
+- Choose a tab order that is shared with SteamVR. Customize the app theme, keyboard layout, overlay rendering, and hardware-monitor sensors.
+- Check for updates and install, repair, reinstall, or uninstall OSC Stats. Install a version from a local setup file while preserving settings and SteamVR bindings.
+- Desktop capture and rendering are temporarily disabled in this build; saved desktop settings are preserved.
+
+**Quick links:** [Download and start](#download) · [Screenshots](#screenshots) · [SteamVR controls](#in-vr) · [Window settings](#the-window) · [Placeholders](#placeholders) · [Discord setup](#discord) · [Twitch](#stream)
 
 ## Screenshots
 
