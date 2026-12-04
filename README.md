@@ -2,7 +2,7 @@
 
 A VRChat companion for Windows. It shows FPS, hardware stats and activity in the VRChat chatbox and SteamVR overlay. It also includes desktop interaction in VR, Discord controls, battery monitoring, tracking calibration and playspace tools.
 
-[What's new in OSC Stats 1.3.5](RELEASE_NOTES_1.3.5.md)
+[What's new in OSC Stats 1.3.5](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.3.5)
 
 ## Features
 
