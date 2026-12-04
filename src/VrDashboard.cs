@@ -1,6 +1,6 @@
 // The OSC Stats panel inside the SteamVR dashboard (icon in the apps bar). Drawn with GDI+,
 // clicked with the controller laser (SteamVR sends mouse events). One tab per tab of the window:
-// Stats, Overlay, Devices, Tracking, Discord, Options. Uses your colors (Options → Colors). (C# 5)
+// SteamVR dashboard and Options popup. Uses your colors. (C# 5)
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -14,63 +14,134 @@ namespace OscStats
     // Everything the panel shows; built by the engine.
     public class DashState
     {
+        internal string[] PreferredTabs = new string[0];
+        internal int DesktopFps = 60, DesktopMaxFps = 144;
+        internal bool DesktopAdmin;
+        internal int IdleMinutes = 30, WakeSeconds = 30, SleepColor = 2;
+        internal bool SleepEnabled, SleepStatusEnabled, SleepMute, AutoAvatar;
+        internal string ExitAvatar = "", VrcAutomationStatus = "";
+        internal string[] SafetyPresets = new string[0];
+        internal string SelectedSafetyPreset = "", SafetyStatus = "";
         // colors
         public string ColAccent = Theme.DefAccent, ColBg = Theme.DefBg, ColCard = Theme.DefCard, ColText = Theme.DefText;
+        public bool LightTheme = true;
         // Stats
         public bool ChatboxOn, OverlayVisible, Paused, AutoLaunch, AutoLaunchKnown;
         public string OutputMode = "both", Attach = "hmd";
         public string ChatboxPreview = "", StatusLine = "";
+        internal string OscStatus = "";
+        internal double? AppCpu, AppGpu, AppVram, AppRam;
         public List<string> ModuleTitles = new List<string>();
         public List<bool> ModuleEnabled = new List<bool>();
         // Overlay
         public bool OvFit; public int OvOpacity = 100; public double OvWidth = 0.17; public string OverlayPreview = "";
+        public bool NowPlayingOverlay = true;
+        public Config.Placement NowPlayingPlacement = Config.DefaultPopupPlacement();
+        public TwitchChatState Twitch = new TwitchChatState("Sign in to Twitch.", "", "", false, new string[0]);
+        public bool StreamOverlay;
+        public string StreamAttach = "hmd", StreamFont = "Segoe UI", StreamChannel = "", StreamModerationStatus = "";
+        internal TwitchRoleAccess StreamRoleAccess;
+        internal bool StreamRedeemAuthorization;
+        public int StreamFontSize = 29;
+        public double StreamHeight = 0.24;
+        internal TwitchActivity StreamAlertPopups;
+        public int StreamBackgroundOpacity = Config.DefaultFloatingBackgroundOpacity;
+        public Config.Placement StreamPlacement = Config.DefaultTwitchPlacement("hmd");
         // Devices
         public List<VrDevice> Devices = new List<VrDevice>();
+        public string TrackerPowerStatus = "";
         public bool BatShow, BatRight, BatLow; public int BatWarn = 20;
         // Tracking
         public bool SmoothOn; public int SmoothHmd, SmoothCtrl, SmoothTrk; public string SmoothStatus = "";
         public string CalStatus = "", CalRef = "", CalTarget = "";
+        public string CalRefSerial = "", CalTargetSerial = "";
+        public bool CalQuick;
+        public string CalOffsetSystem = "";
+        public double[] CalOffset = new double[6];
+        public readonly List<CalDevice> CalReferences = new List<CalDevice>(), CalTargets = new List<CalDevice>(), CalTrackers = new List<CalDevice>();
         public bool CalBusy, CalEnabled, CalContinuous, CalHide;
-        public int CalCheck = 5; public double CalMm = 5;
+        public int CalCheck = 5; public double CalMm = 5, CalQuickContactCm = 6;
         public bool LossOn; public string LossStatus = ""; public int LossStrength = 100;
         // Discord
-        public bool DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcEmotes, DcRpc;
+        public bool DcVoiceEnabled, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcEmotes, DcRpc;
         public string DcPopupStatus = "", DcVoiceStatus = "";
         // Chat
-        public bool ChatListen, ChatToChatbox, ChatTranslate, StatusOn;
-        public string ChatTo = "", ChatSpeechStatus = "", ChatPartial = "", StatusNow = "", ChatProvider = "", ChatMic = "";
+        public bool StatusOn;
+        public string StatusNow = "";
         public List<string> ChatLines = new List<string>();
-        public List<string> ChatMics = new List<string>();   // "Windows default" + every microphone
-        public int StatusSeconds = 10, StatusCount, SpeechConf = 50;
+        public int StatusSeconds = 10;
         // Playspace
         public bool SpDrag, SpGravity, SpHideBoundary, SpCenter; public double SpSens = 1, SpGrav = 9.8, SpBedH = 0.6; public bool SpBed;
-        public bool SpCalActive, SpTriggerDetected, SpStandPhase, SpAutoHeight; public int SpCalProgress;
-        public string SpStatus = "", SpFloor = ""; public double SpMeasuredHeight = double.NaN;
+        public bool SpCalActive, SpTriggerDetected, SpStandPhase, SpAutoHeight, SpBothFloor, SpCapturingBoth; public int SpCalProgress;
+        public string SpStatus = "", SpFloor = ""; public double SpMeasuredHeight = double.NaN, SpHeightOffset;
         // VRChat
         public bool VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcReply, VcAccept; public double VcEye = double.NaN; public int VcWhitelistCount;
         public string VcRelaunchStatus = "", VcLastWorld = "", VcAvatarStatus = "", VcAccount = "", VcInviteStatus = "";
+        internal string VcUserId = "";
+        internal KeyValuePair<string, string>[] VcSavedAccounts = new KeyValuePair<string, string>[0];
+        internal InstancePlayer[] RosterPlayers = new InstancePlayer[0];
+        internal InstanceProfile RosterPlayer;
+        internal string RosterWorld = "", RosterPlayerId, RosterStatus = "";
+        public bool GamesBusy, GameSteamVrRunning, GameVrChatRunning, GameBeatSaberRunning;
+        public string GamesStatus = "";
+        public string VrcFaceStatus = "";
         public bool VcHeightOn; public double VcHeightMeters = 1.6;
         public List<string> VcFriends = new List<string>();   // "usr_...|Display name"
         public List<string> VcWhitelist = new List<string>();
         public string VcFriendsStatus = "";
         // Options
         public bool CheckUpdates, UpdatePrompt; public string Version = "", UpdateStatus = "", UpdateTag = "", UpdateNotes = "";
+        public int KeyboardLayout = 100, KeyboardScale = VrKeyboard.DefaultScale;
+        internal float[] KeyboardOffset = new float[3];
+        internal bool KeyboardSavedPin;
+        public string KeyboardColor = "";
+        internal int OverlayRenderScale = 200, OverlayAntialiasing;
+        internal bool OverlayLowLatency;
+        internal OverlayRenderProfile[] OverlayProfiles = OverlayRenderProfile.Defaults();
+        internal VrKeyboard.Rotation KeyboardRotation;
+        public bool SpaceDragDriverInstalled, CalibrationDriverInstalled, ExternalCalibrationDriver;
+        internal Engine.DriverInstall InstallingDriver;
+        public string DriverInstallStatus = "";
 
         public string Sig()
         {
             System.Text.StringBuilder b = new System.Text.StringBuilder();
-            foreach (object o in new object[] { ColAccent, ColBg, ColCard, ColText, ChatboxOn, OverlayVisible, Paused, AutoLaunch, OutputMode, Attach,
-                ChatboxPreview, StatusLine, string.Join(",", ModuleTitles.ToArray()), string.Join(",", ModuleEnabled.ConvertAll(x => x ? "1" : "0").ToArray()),
-                OvFit, OvOpacity, OvWidth, OverlayPreview, BatShow, BatRight, BatLow, BatWarn,
-                SmoothOn, SmoothHmd, SmoothCtrl, SmoothTrk, SmoothStatus, CalStatus, CalRef, CalTarget, CalBusy, CalEnabled, CalContinuous, CalHide,
-                CalCheck, CalMm, LossOn, LossStatus, LossStrength, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcEmotes, DcRpc, DcPopupStatus, DcVoiceStatus,
-                CheckUpdates, Version, UpdateStatus, UpdatePrompt, UpdateTag, UpdateNotes, ChatListen, ChatToChatbox, ChatTranslate, StatusOn, ChatTo, ChatSpeechStatus, ChatPartial, StatusNow, ChatProvider, ChatMic,
-                string.Join("¦", ChatLines.ToArray()), string.Join("¦", ChatMics.ToArray()), StatusSeconds, StatusCount, SpeechConf, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpStatus, SpFloor, SpMeasuredHeight, SpBed, SpBedH, SpCalActive, SpTriggerDetected, SpStandPhase, SpAutoHeight, SpCalProgress,
+            foreach (object o in new object[] { ColAccent, ColBg, ColCard, ColText, LightTheme, ChatboxOn, OverlayVisible, Paused, AutoLaunch, OutputMode, Attach,
+                ChatboxPreview, StatusLine, OscStatus, ResourceValue(AppCpu, false), ResourceValue(AppGpu, false), ResourceValue(AppVram, true), ResourceValue(AppRam, true),
+                string.Join(",", ModuleTitles.ToArray()), string.Join(",", ModuleEnabled.ConvertAll(x => x ? "1" : "0").ToArray()),
+                OvFit, OvOpacity, OvWidth, OverlayPreview, BatShow, BatRight, BatLow, BatWarn, TrackerPowerStatus,
+                NowPlayingOverlay, NowPlayingPlacement.X, NowPlayingPlacement.Y, NowPlayingPlacement.Z, NowPlayingPlacement.Pitch, NowPlayingPlacement.Yaw, NowPlayingPlacement.Roll,
+                Twitch.Status, Twitch.Login, Twitch.Channel, Twitch.SigningIn, string.Join("¦", Twitch.Lines), StreamOverlay, StreamAttach, StreamFont, StreamFontSize, StreamBackgroundOpacity,
+                StreamChannel, StreamModerationStatus, StreamRoleAccess, StreamRedeemAuthorization, StreamHeight, StreamAlertPopups, Twitch.Chatters.Length, Twitch.Revision,
+                StreamPlacement.X, StreamPlacement.Y, StreamPlacement.Z, StreamPlacement.Pitch, StreamPlacement.Yaw, StreamPlacement.Roll, StreamPlacement.Width,
+                SmoothOn, SmoothHmd, SmoothCtrl, SmoothTrk, SmoothStatus, CalStatus, CalRef, CalTarget, CalRefSerial, CalTargetSerial, CalBusy, CalQuick, CalEnabled, CalContinuous, CalHide,
+                CalCheck, CalMm, CalQuickContactCm, CalOffsetSystem, string.Join(",", CalOffset), LossOn, LossStatus, LossStrength, DcVoiceEnabled, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcEmotes, DcRpc, DcPopupStatus, DcVoiceStatus,
+                CheckUpdates, Version, UpdateStatus, UpdatePrompt, UpdateTag, UpdateNotes, KeyboardLayout, KeyboardScale, KeyboardColor, KeyboardRotation,
+                string.Join(",", KeyboardOffset), KeyboardSavedPin,
+                OverlayRenderScale, OverlayAntialiasing, OverlayLowLatency, DesktopFps, DesktopMaxFps, DesktopAdmin, string.Join(",", OverlayProfiles), SpaceDragDriverInstalled, CalibrationDriverInstalled, ExternalCalibrationDriver, InstallingDriver, DriverInstallStatus,
+                StatusOn, StatusNow, string.Join("¦", ChatLines.ToArray()), StatusSeconds, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpStatus, SpFloor, SpMeasuredHeight, SpHeightOffset, SpBed, SpBedH, SpCalActive, SpTriggerDetected, SpStandPhase, SpAutoHeight, SpBothFloor, SpCapturingBoth, SpCalProgress,
                 VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcReply, VcAccept, VcEye, VcWhitelistCount, VcRelaunchStatus, VcLastWorld, VcAvatarStatus, VcAccount, VcInviteStatus, VcHeightOn, VcHeightMeters,
-                string.Join("¦", VcFriends.ToArray()), string.Join("¦", VcWhitelist.ToArray()), VcFriendsStatus })
+                VcUserId, string.Join("¦", Array.ConvertAll(VcSavedAccounts, a => a.Key + ":" + a.Value)),
+                string.Join("¦", Array.ConvertAll(RosterPlayers, p => p.Id + ":" + p.Name + ":" + p.Avatar)),
+                RosterWorld, RosterPlayerId, RosterStatus, RosterPlayer == null ? "" : RosterPlayer.About + RosterPlayer.AvatarId + RosterPlayer.Friend,
+                SleepEnabled, SleepStatusEnabled, SleepMute, IdleMinutes, WakeSeconds, SleepColor, AutoAvatar, ExitAvatar, VrcAutomationStatus,
+                string.Join("¦", SafetyPresets), SelectedSafetyPreset, SafetyStatus,
+                GamesBusy, GamesStatus, GameSteamVrRunning, GameVrChatRunning, GameBeatSaberRunning,
+                string.Join("¦", VcFriends.ToArray()), string.Join("¦", VcWhitelist.ToArray()), VcFriendsStatus, VrcFaceStatus })
                 b.Append(o).Append('|');
-            foreach (VrDevice d in Devices) b.Append(d.Name).Append(d.Percent).Append(d.Charging).Append(d.Show).Append(';');
+            foreach (VrDevice d in Devices) b.Append(d.Serial).Append('|').Append(d.Name).Append(d.Percent).Append(d.Charging).Append(d.Show).Append(d.CanPowerOff).Append(';');
+            foreach (CalDevice d in CalReferences) b.Append('|').Append(d.Serial).Append(':').Append(d.DisplayName);
+            b.Append('|');
+            foreach (CalDevice d in CalTargets) b.Append('|').Append(d.Serial).Append(':').Append(d.DisplayName);
+            foreach (CalDevice d in CalTrackers) b.Append('|').Append(d.Serial).Append(':').Append(d.DisplayName);
             return b.ToString();
+        }
+
+        internal static string ResourceValue(double? value, bool memory)
+        {
+            if (!value.HasValue) return "—";
+            return memory ? (value.Value * 1024).ToString("0", CultureInfo.CurrentCulture) + " MiB" :
+                value.Value.ToString("0.0", CultureInfo.CurrentCulture) + "%";
         }
     }
 
@@ -82,27 +153,74 @@ namespace OscStats
         float oy;                    // offset of what's being drawn right now (0 = header, ContentY = page)
         PointF mouse = new PointF(-1, -1);
         string pressed;
+        internal sealed class TextField
+        {
+            public string Id, Label, Value;
+            public int Limit;
+            public RectangleF Bounds;
+            public Action<string> Change, Commit;
+            public bool SelectExisting;
+        }
+        readonly Dictionary<string, TextField> textFields = new Dictionary<string, TextField>();
+        readonly Dictionary<string, VrKeyboard.Key> keyboardKeys = new Dictionary<string, VrKeyboard.Key>();
+        readonly List<KeyValuePair<RectangleF, string>> spatialKeys = new List<KeyValuePair<RectangleF, string>>();
+        internal bool SpatialKeyboard;
+        internal bool KeyboardFocused { get { return focusedText != null; } }
+        internal bool DesktopKeyboardFocused { get { return desktopTyping != null; } }
+        Action<string, bool> desktopTyping;
+        sealed class KeyboardPointer
+        {
+            public PointF Position = new PointF(-1, -1);
+            public string Pressed;
+            public string Modifier;
+            public VrKeyboard.Key Repeat;
+            public string RepeatText;
+            public DateTime RepeatAt;
+        }
+        readonly KeyboardPointer[] keyboardPointers = { new KeyboardPointer(), new KeyboardPointer() };
+        internal bool KeyboardPinned;
+        TextField focusedText;
+        bool keyboardShift, keyboardCaps, keyboardCtrl, selectAll;
+        int caret;
+        string keyboardPreview = "";
         public readonly Queue<string> Actions = new Queue<string>();
         public bool Dirty = true;
         DateTime quitArmedUntil = DateTime.MinValue, clearArmedUntil = DateTime.MinValue;
         bool wasArmed;
         bool spaceHelpOpen;
+        bool optionsOpen;
+        int renderTarget;
+        string gameRestartPending;
+        DateTime gameRestartUntil;
 
         public static readonly string[][] Pages = {
             new[] { "stats", "STATS" }, new[] { "overlay", "OVERLAY" }, new[] { "devices", "DEVICES" },
-            new[] { "tracking", "TRACKING" }, new[] { "playspace", "PLAYSPACE" }, new[] { "chat", "CHAT" }, new[] { "vrchat", "VRCHAT" }, new[] { "discord", "DISCORD" }, new[] { "options", "OPTIONS" } };
+            new[] { "tracking", "TRACKING" }, new[] { "playspace", "PLAYSPACE" }, new[] { "chat", "CHAT" }, new[] { "vrchat", "VRCHAT" }, new[] { "games", "GAMES" }, new[] { "discord", "DISCORD" }, new[] { "streaming", "STREAM" },
+            new[] { "rendering", "OVERLAY RENDERING" }, new[] { "input", "INPUT" } };
         public string Page = "stats";
+        internal bool RosterOpen { get { return Page == "vrchat" && openMenu == "roster"; } }
+
+        internal void OpenRoster()
+        {
+            BlurText();
+            optionsOpen = false;
+            Page = "vrchat"; openMenu = "roster"; menuOffset = 0;
+            Dirty = true;
+        }
 
         // The close / clear buttons disarm themselves after 4 s; tells the engine to redraw when that happens.
         public void Tick()
         {
             bool armed = DateTime.Now < quitArmedUntil || DateTime.Now < clearArmedUntil;
             if (armed != wasArmed) { wasArmed = armed; Dirty = true; }
+            if (gameRestartPending != null && DateTime.UtcNow >= gameRestartUntil) { gameRestartPending = null; Dirty = true; }
+            if (rosterConfirmation != null && DateTime.UtcNow >= rosterConfirmationUntil) { rosterConfirmation = null; Dirty = true; }
+            RepeatKeyboard(DateTime.UtcNow);
         }
 
         // colors: from your settings (same mix as the window)
         static Color Bg, Card, CardHover, Border, Accent, AccentDim, Text, Muted, Off;
-        static readonly Color Warn = Color.FromArgb(251, 191, 36), Danger = Color.FromArgb(248, 113, 113);
+        static Color Warn, Danger;
         static string colorSig;
         static void UseColors(DashState s)
         {
@@ -115,37 +233,66 @@ namespace OscStats
             Text = Theme.FromHex(s.ColText, Theme.FromHex(Theme.DefText, Color.White));
             CardHover = Theme.Mix(Card, Text, 0.05);
             Border = Theme.Mix(Card, Text, 0.07);
-            AccentDim = Theme.Mix(Card, Accent, 0.3);
-            Muted = Theme.Mix(Card, Text, 0.55);
+            bool lightBackground = Bg.GetBrightness() > 0.5f;
+            AccentDim = Theme.Mix(Card, Accent, lightBackground ? 0.15 : 0.30);
+            Muted = Theme.Mix(Card, Text, lightBackground ? 0.70 : 0.55);
             Off = Theme.Mix(Card, Text, 0.15);
+            Warn = Theme.WarnOn(Bg);
+            Danger = Theme.DangerOn(Bg);
         }
 
         // ---- sliders (Tracking page): drag with the laser; the value shows right away, then follows the saved setting
         readonly Dictionary<string, RectangleF> sliderRects = new Dictionary<string, RectangleF>();
         readonly Dictionary<string, KeyValuePair<int, DateTime>> sliderOverride = new Dictionary<string, KeyValuePair<int, DateTime>>();
         string dragSlider;
-        RectangleF colorWheelScreen;
+        RectangleF colorWheelScreen, brightnessScreen;
         bool dragColorWheel;
-        string wheelHex;
+        string wheelHex, wheelAction;
+        double keyboardHue, keyboardSaturation;
         DateTime wheelSentAt = DateTime.MinValue;
         static Bitmap colorWheel;
+        internal static readonly string[] StreamAxes = { "x", "y", "z", "pitch", "yaw", "roll", "width", "font", "height" };
+        internal static int StreamSteps(int axis) { return axis < 3 ? 200 : axis < 6 ? 360 : axis == 6 ? 97 : axis == 7 ? 28 : 90; }
+        string streamSliderAttach;
+        MaintenanceAction? maintenancePrompt;
+        const string RotationSliderPrefix = "input:rotation:set:";
 
         void SliderAt(float x)
         {
             RectangleF r;
             if (dragSlider == null || !sliderRects.TryGetValue(dragSlider, out r)) return;
-            int steps = dragSlider == "vrcheight" ? 995 : dragSlider == "calheight" ? 200 : 100;
+            bool streaming = dragSlider.StartsWith("stream:", StringComparison.Ordinal);
+            bool rotation = dragSlider.StartsWith(RotationSliderPrefix, StringComparison.Ordinal);
+            int rotationRange = rotation ? VrKeyboard.RotationRange(dragSlider[RotationSliderPrefix.Length] - '0') : 0;
+            int steps = streaming ? StreamSteps(Array.IndexOf(StreamAxes, dragSlider.Substring(7))) :
+                rotation ? rotationRange * 2 : dragSlider == "vrcheight" ? Config.VrcHeightSteps : dragSlider == "standingheight" ? 200 :
+                dragSlider == "flooroffset" ? 400 : dragSlider == "input:scale" ? VrKeyboard.MaxScale - VrKeyboard.MinScale :
+                dragSlider == "space:sens" ? Config.DragSensitivitySteps : dragSlider == "desktopfps" ? desktopFpsSteps :
+                dragSlider == "vrcidle" ? 45 : dragSlider == "vrcwake" ? 115 : 100;
             int v = (int)Math.Round(Math.Max(0, Math.Min(1, (x - r.X) / r.Width)) * steps);
             KeyValuePair<int, DateTime> cur;
             if (sliderOverride.TryGetValue(dragSlider, out cur) && cur.Key == v) return;
             sliderOverride[dragSlider] = new KeyValuePair<int, DateTime>(v, DateTime.Now);
-            lock (Actions) Actions.Enqueue(dragSlider == "vrcheight" ? "dash:vrc:heightset:" + v : dragSlider == "calheight" ? "dash:cal:height:" + v : dragSlider == "lossstr" ? "dash:loss:strset:" + v : "dash:smooth:" + dragSlider + ":" + v);
+            lock (Actions) Actions.Enqueue(rotation ? "dash:" + dragSlider + ":" + (v - rotationRange) :
+                streaming ? "dash:" + dragSlider + ":" + v :
+                dragSlider == "standingheight" ? "dash:number:space:standingheight:" + ((v + 50) / 100.0).ToString("0.00", CultureInfo.InvariantCulture) :
+                dragSlider == "flooroffset" ? "dash:number:space:flooroffset:" + ((v - 200) / 100.0).ToString("0.00", CultureInfo.InvariantCulture) :
+                dragSlider == "input:scale" ? "dash:input:scaleset:" + (VrKeyboard.MinScale + v) :
+                dragSlider == "space:sens" ? "dash:number:space:sens:" + (Config.MinDragSensitivity + v * Config.DragSensitivityStep).ToString("0.00", CultureInfo.InvariantCulture) :
+                dragSlider == "desktopfps" ? "dash:render:desktopfps:" + (v + 30) :
+                dragSlider == "vrcidle" ? "dash:vrc:automation:idle:" + (v + 15) :
+                dragSlider == "vrcwake" ? "dash:vrc:automation:wake:" + (v + 5) :
+                dragSlider == "vrcheight" ? "dash:vrc:heightset:" + v : dragSlider == "lossstr" ? "dash:loss:strset:" + v : "dash:smooth:" + dragSlider + ":" + v);
             Dirty = true;
         }
         int SliderValue(string name, int saved)
         {
             KeyValuePair<int, DateTime> o;
-            if (sliderOverride.TryGetValue(name, out o) && (DateTime.Now - o.Value).TotalSeconds < 3 && o.Key != saved) return o.Key;
+            if (sliderOverride.TryGetValue(name, out o))
+            {
+                if ((DateTime.Now - o.Value).TotalSeconds < 3 && o.Key != saved) return o.Key;
+                if (dragSlider != name) sliderOverride.Remove(name);
+            }
             return saved;
         }
 
@@ -162,8 +309,18 @@ namespace OscStats
         public void MouseDown(float x, float y)
         {
             mouse = new PointF(x, y); pressed = HitAt(mouse); Dirty = true;
-            if (pressed != null && pressed.StartsWith("slider:")) { dragSlider = pressed.Substring(7); SliderAt(x); }
-            else if (pressed == "colorwheel") { dragColorWheel = true; ColorWheelAt(x, y, true); }
+            if (focusedText != null && pressed != focusedText.Id &&
+                (pressed == null || (!pressed.StartsWith("keyboard:", StringComparison.Ordinal) &&
+                    pressed != "dash:input:rotation:reset" &&
+                    (Page != "input" || (pressed != "colorwheel" && pressed != "keybrightness")) &&
+                    !pressed.StartsWith("slider:" + RotationSliderPrefix, StringComparison.Ordinal)))) BlurText();
+            if (pressed != null && pressed.StartsWith("slider:"))
+            {
+                dragSlider = pressed.Substring(7);
+                if (dragSlider.StartsWith(RotationSliderPrefix, StringComparison.Ordinal)) sliderOverride.Remove(dragSlider);
+                SliderAt(x);
+            }
+            else if (pressed == "colorwheel" || pressed == "keybrightness") { dragColorWheel = true; ColorWheelAt(x, y, true); }
         }
         public void MouseUp(float x, float y)
         {
@@ -171,57 +328,331 @@ namespace OscStats
             if (dragSlider != null) { SliderAt(x); dragSlider = null; pressed = null; Dirty = true; return; }
             if (dragColorWheel) { ColorWheelAt(x, y, true); dragColorWheel = false; pressed = null; Dirty = true; return; }
             string a = HitAt(mouse);
-            if (a == "arm-quit" && a == pressed) quitArmedUntil = DateTime.Now.AddSeconds(4);   // handled here, no action
+            if (a == "dash:input:rotation:reset" && a == pressed) ClearRotationPreview();
+            TextField field;
+            VrKeyboard.Key key;
+            if (a == "keyboard:done" && a == pressed) BlurText();
+            else if (a != null && a == pressed && keyboardKeys.TryGetValue(a, out key)) PressKey(key);
+            else if (a == "keyboard:panel" && a == pressed) { }
+            else if (a != null && a == pressed && textFields.TryGetValue(a, out field)) FocusText(field);
+            else if (a == "arm-quit" && a == pressed) quitArmedUntil = DateTime.Now.AddSeconds(4);   // handled here, no action
             else if (a == "arm-clear" && a == pressed) clearArmedUntil = DateTime.Now.AddSeconds(4);
-            else if (a != null && a == pressed && a.StartsWith("page:")) { Page = a.Substring(5); openMenu = null; }
+            else if (a == pressed && (a == "options:toggle" || a == "options:close"))
+            {
+                optionsOpen = a == "options:toggle" && !optionsOpen;
+                openMenu = null;
+                BlurText();
+            }
+            else if (a == "chat:submit" && a == pressed)
+            {
+                if (chatDraft.Trim().Length != 0)
+                {
+                    lock (Actions) Actions.Enqueue("dash:chat:send:" + Uri.EscapeDataString(chatDraft.Trim()));
+                    chatDraft = "";
+                }
+            }
+            else if (a == "options:panel" && a == pressed) { }
+            else if (a == "streamtests:inside" && a == pressed) { }
+            else if (a != null && a == pressed && a.StartsWith("dash:stream:test:", StringComparison.Ordinal))
+            {
+                if (a.StartsWith("dash:stream:test:chat:", StringComparison.Ordinal)) streamQuery = "";
+                openMenu = null;
+                lock (Actions) Actions.Enqueue(a);
+            }
+            else if (a != null && a == pressed && a.StartsWith("page:")) { Page = a.Substring(5); openMenu = null; gameRestartPending = null; }
+            else if (a != null && a == pressed && a.StartsWith("dash:render:select:", StringComparison.Ordinal))
+            {
+                openMenu = null;
+                lock (Actions) Actions.Enqueue(a);
+            }
+            else if (a != null && a == pressed && a.StartsWith("renderTarget:", StringComparison.Ordinal))
+            {
+                renderTarget = int.Parse(a.Substring("renderTarget:".Length), CultureInfo.InvariantCulture);
+                openMenu = null;
+            }
+            else if (a != null && a == pressed && VrGames.IsGameRestart(a))
+            {
+                if (gameRestartPending == a && DateTime.UtcNow < gameRestartUntil)
+                {
+                    gameRestartPending = null;
+                    lock (Actions) Actions.Enqueue(a);
+                }
+                else
+                {
+                    gameRestartPending = a;
+                    gameRestartUntil = DateTime.UtcNow.AddSeconds(8);
+                }
+            }
             else if (a != null && a == pressed && a.StartsWith("menu:"))
             {
                 string menu = a.Substring(5);
-                if (a == "menu:close" || openMenu == menu) openMenu = null;
-                else { openMenu = menu; if (menu == "friends") { friendOffset = 0; friendScrollRemainder = 0; } }
+                if (a == "menu:close" || openMenu == menu) openMenu = openMenu == "vrcsafety" ? "vrcautomation" : null;
+                else
+                {
+                    openMenu = menu;
+                    if (menu == "caloffset") calibrationOffsetDraft = null;
+                    if (menu == "grantmod") { grantUsername = grantChannel = grantError = ""; }
+                    menuOffset = CalibrationMenuOpen ? -1 : 0;
+                    menuScrollRemainder = 0;
+                }
             }
-            else if (a == "friendpage:prev" && a == pressed) friendOffset = Math.Max(0, friendOffset - 5);
-            else if (a == "friendpage:next" && a == pressed) friendOffset += 5;
+            else if (a == "caloffset:apply" && a == pressed && calibrationOffsetDraft != null)
+            {
+                lock (Actions) Actions.Enqueue("dash:cal:offset:apply:" + Uri.EscapeDataString(calibrationOffsetSystem) + ":" +
+                    string.Join(":", Array.ConvertAll(calibrationOffsetDraft, n => n.ToString("R", CultureInfo.InvariantCulture))));
+                openMenu = null;
+            }
+            else if (a == "menupage:prev" && a == pressed) menuOffset = Math.Max(0, menuOffset - MenuPageSize);
+            else if (a == "menupage:next" && a == pressed) menuOffset += MenuPageSize;
+            else if (a != null && a == pressed && a.StartsWith("dash:vrc:safety:select:", StringComparison.Ordinal))
+            { openMenu = "vrcautomation"; lock (Actions) Actions.Enqueue(a); }
+            else if (a != null && a == pressed && a.StartsWith("dash:vrc:account:use:", StringComparison.Ordinal))
+            { openMenu = null; lock (Actions) Actions.Enqueue(a); }
+            else if (a != null && a == pressed && a.StartsWith("dash:vrc:roster:action:", StringComparison.Ordinal))
+            {
+                bool confirm = a.EndsWith(":block", StringComparison.Ordinal) || a.EndsWith(":unfriend", StringComparison.Ordinal);
+                if (!confirm || (a == rosterConfirmation && DateTime.UtcNow < rosterConfirmationUntil))
+                { rosterConfirmation = null; lock (Actions) Actions.Enqueue(a); }
+                else { rosterConfirmation = a; rosterConfirmationUntil = DateTime.UtcNow.AddSeconds(4); }
+            }
+            else if (a != null && a == pressed && a.StartsWith("moduser:", StringComparison.Ordinal)) OpenModeration(a.Substring(8));
+            else if (a != null && a == pressed && a.StartsWith("modmsg:", StringComparison.Ordinal)) OpenMessageModeration(a.Substring(7));
+            else if (a == "mod:close" && a == pressed) moderationTarget = null;
+            else if (a == "mod:timeout" && a == pressed) SendModeration(false);
+            else if (a == "mod:ban" && a == pressed) SendModeration(true);
+            else if (a == "mod:untimeout" && a == pressed) SendUserModeration(TwitchStreaming.Untimeout);
+            else if (a == "mod:delete" && a == pressed && moderationTarget != null && moderationMessageId.Length > 0)
+            {
+                lock (Actions) Actions.Enqueue("dash:stream:delete:" + moderationTarget.ChannelId + ":" + moderationTarget.Id + ":" +
+                    Uri.EscapeDataString(moderationMessageId));
+                moderationTarget = null;
+            }
+            else if (a == "grantmod:authorize" && a == pressed)
+            {
+                openMenu = null;
+                lock (Actions) Actions.Enqueue("dash:stream:modauth");
+            }
+            else if (a == "grantmod:add" && a == pressed)
+            {
+                string login;
+                if (!TwitchStreaming.TryModeratorLogin(grantUsername, out login)) grantError = "Enter a Twitch username.";
+                else
+                {
+                    openMenu = null;
+                    lock (Actions) Actions.Enqueue("dash:stream:grantmod:" + grantChannel + ":" + login);
+                }
+            }
             else if (a == "space-help" && a == pressed) spaceHelpOpen = true;
             else if (a == "space-help-close" && a == pressed) spaceHelpOpen = false;
-            else if (a != null && a == pressed && a.StartsWith("dash:chat:mic:set:")) { openMenu = null; lock (Actions) Actions.Enqueue(a); }
+            else if (a != null && a == pressed && a.StartsWith("maintenance:", StringComparison.Ordinal))
+            {
+                string choice = a.Substring(12);
+                if (choice == "confirm" && maintenancePrompt.HasValue)
+                    lock (Actions) Actions.Enqueue("dash:opt:maintenance:" + maintenancePrompt.Value);
+                MaintenanceAction action;
+                maintenancePrompt = Enum.TryParse(choice, out action) ? (MaintenanceAction?)action : null;
+            }
+            else if (a != null && a == pressed && (a.StartsWith("dash:cal:ref:set:") || a.StartsWith("dash:cal:target:set:") || a.StartsWith("dash:cal:quick:set:")))
+            { openMenu = null; lock (Actions) Actions.Enqueue(a); }
             else if (a != null && a == pressed && a.StartsWith("dash:vrc:friend:")) { lock (Actions) Actions.Enqueue(a); }
             else if (a != null && a == pressed) { if (a == "cal:clear") clearArmedUntil = DateTime.MinValue; lock (Actions) Actions.Enqueue(a); }
             pressed = null; Dirty = true;
         }
         public void MouseLeave() { if (HitAt(mouse) != null) Dirty = true; mouse = new PointF(-1, -1); pressed = null; dragSlider = null; dragColorWheel = false; }
 
+        void FocusText(TextField field)
+        {
+            if (focusedText != null && focusedText.Id == field.Id) return;
+            BlurText();
+            focusedText = field;
+            caret = field.Value.Length;
+            keyboardShift = keyboardCaps = keyboardCtrl = selectAll = false;
+            selectAll = field.SelectExisting;
+            Dirty = true;
+        }
+
+        internal void BlurText()
+        {
+            TextField field = focusedText;
+            if (field == null) return;
+            focusedText = null;
+            desktopTyping = null;
+            ClearKeyboardPointers();
+            Dirty = true;
+            if (field.Commit != null) field.Commit(field.Value);
+        }
+
+        internal void FocusDesktopKeyboard(Action<string, bool> type)
+        {
+            if (desktopTyping != null) return;
+            FocusText(new TextField { Id = "desktop-keyboard", Label = "Desktop keyboard", Value = "" });
+            desktopTyping = type;
+        }
+
+        void PressKey(VrKeyboard.Key key, string repeatText = null)
+        {
+            if (focusedText == null) return;
+            string text = focusedText.Value;
+            string value = key.Input;
+            if (desktopTyping != null && value != "shift" && value != "caps" && value != "ctrl")
+            {
+                if (value == "esc") BlurText();
+                else
+                {
+                    bool control = keyboardCtrl || KeyboardModifierDown("ctrl");
+                    desktopTyping(repeatText ?? (value == "character" ? key.Display(keyboardShift || KeyboardModifierDown("shift"), keyboardCaps) : value), control);
+                    keyboardShift = keyboardCtrl = false;
+                }
+                Dirty = true;
+                return;
+            }
+            switch (value)
+            {
+                case "esc":
+                    if (focusedText.SelectExisting) focusedText.Commit = null;
+                    BlurText(); return;
+                case "enter": BlurText(); return;
+                case "tab":
+                    TextField next = null, first = null;
+                    foreach (TextField field in textFields.Values)
+                    {
+                        if (field.Id == focusedText.Id) continue;
+                        if (first == null || FieldOrder(field, first) < 0) first = field;
+                        if (FieldOrder(field, focusedText) > 0 && (next == null || FieldOrder(field, next) < 0)) next = field;
+                    }
+                    if ((next ?? first) == null) BlurText(); else FocusText(next ?? first);
+                    return;
+                case "shift": keyboardShift = !keyboardShift; break;
+                case "caps": keyboardCaps = !keyboardCaps; break;
+                case "ctrl": keyboardCtrl = !keyboardCtrl; break;
+                case "home": caret = 0; selectAll = false; break;
+                case "end": caret = text.Length; selectAll = false; break;
+                case "left": caret = selectAll ? 0 : PreviousCharacter(text, caret); selectAll = false; break;
+                case "right": caret = selectAll ? text.Length : NextCharacter(text, caret); selectAll = false; break;
+                case "backspace": case "delete":
+                    int start = selectAll ? 0 : value == "backspace" ? PreviousCharacter(text, caret) : caret;
+                    int end = selectAll ? text.Length : value == "delete" ? NextCharacter(text, caret) : caret;
+                    SetKeyboardValue(text.Remove(start, end - start), start);
+                    selectAll = false;
+                    break;
+                default:
+                    if (repeatText == null && (keyboardCtrl || KeyboardModifierDown("ctrl")))
+                    {
+                        if (key.Label == "a") selectAll = true;
+                        keyboardCtrl = false;
+                        break;
+                    }
+                    string insert = repeatText ?? (value == "character" ? key.Display(keyboardShift || KeyboardModifierDown("shift"), keyboardCaps) : value);
+                    int index = selectAll ? 0 : caret;
+                    string result = selectAll ? insert : text.Insert(caret, insert);
+                    if (result.Length <= focusedText.Limit)
+                    {
+                        SetKeyboardValue(result, index + insert.Length);
+                        selectAll = false;
+                    }
+                    keyboardShift = false;
+                    break;
+            }
+            Dirty = true;
+        }
+
+        static int FieldOrder(TextField a, TextField b)
+        {
+            int y = a.Bounds.Y.CompareTo(b.Bounds.Y);
+            return y != 0 ? y : a.Bounds.X.CompareTo(b.Bounds.X);
+        }
+
+        static int PreviousCharacter(string value, int index)
+        {
+            return index == 0 ? 0 : index - (index > 1 && char.IsSurrogatePair(value, index - 2) ? 2 : 1);
+        }
+
+        static int NextCharacter(string value, int index)
+        {
+            return index == value.Length ? index : index + (char.IsSurrogatePair(value, index) ? 2 : 1);
+        }
+
+        void SetKeyboardValue(string value, int index)
+        {
+            caret = index;
+            if (focusedText.Value == value) return;
+            focusedText.Value = value;
+            if (focusedText.Change != null) focusedText.Change(value);
+        }
+
+        void DrawTextField(Graphics g, Font font, RectangleF bounds, string id, string label, string value, int limit,
+            Action<string> change, Action<string> commit = null, bool top = false, string display = null)
+        {
+            bool focused = focusedText != null && focusedText.Id == id;
+            if (focused) value = focusedText.Value;
+            textFields[id] = new TextField { Id = id, Label = label, Value = value, Limit = limit, Bounds = Screen(bounds), Change = change, Commit = commit, SelectExisting = display != null };
+            FillRound(g, bounds, 8, CardHover, focused ? Accent : Border);
+            int margin = display == null ? 12 : 4;
+            using (var format = new StringFormat { FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter,
+                LineAlignment = StringAlignment.Center, Alignment = display == null ? StringAlignment.Near : StringAlignment.Center })
+                g.DrawString(!focused && display != null ? display : value.Length == 0 ? label : value + (selectAll && display != null ? "" : focused ? "│" : ""),
+                    font, Brush(focused && selectAll && display != null ? Accent : value.Length == 0 ? Muted : Text),
+                    new RectangleF(bounds.X + margin, bounds.Y, bounds.Width - margin * 2, bounds.Height), format);
+            if (top) AddHitTop(bounds, id); else AddHit(bounds, id);
+        }
+
+        void DrawNumberField(Graphics g, Font font, RectangleF bounds, string key, double value, string display, bool top = false)
+        {
+            string original = double.IsNaN(value) ? "" : value.ToString("0.####", CultureInfo.InvariantCulture);
+            DrawTextField(g, font, bounds, "number:" + key, "", original, 12, null, entry =>
+            {
+                double number;
+                if (entry == original ||
+                    (!double.TryParse(entry, NumberStyles.Float, CultureInfo.InvariantCulture, out number) &&
+                     !double.TryParse(entry, NumberStyles.Float, CultureInfo.CurrentCulture, out number)) ||
+                    double.IsNaN(number) || double.IsInfinity(number)) return;
+                lock (Actions) Actions.Enqueue("dash:number:" + key + ":" + number.ToString("R", CultureInfo.InvariantCulture));
+            }, top, display);
+        }
+
         void ColorWheelAt(float x, float y, bool force)
         {
-            if (colorWheelScreen.Width <= 0) return;
+            if (wheelAction == null || colorWheelScreen.Width <= 0) return;
             double dx = x - (colorWheelScreen.X + colorWheelScreen.Width / 2), dy = y - (colorWheelScreen.Y + colorWheelScreen.Height / 2);
             double radius = colorWheelScreen.Width / 2, distance = Math.Sqrt(dx * dx + dy * dy);
             double saturation = Math.Min(1, distance / radius);
             double hue = Math.Atan2(dy, dx) * 180 / Math.PI; if (hue < 0) hue += 360;
-            Color c = FromHsv(hue, saturation, 1);
+            double value = 1;
+            if (pressed == "keybrightness")
+            {
+                hue = keyboardHue;
+                saturation = keyboardSaturation;
+                value = Math.Max(0, Math.Min(1, 1 - (y - brightnessScreen.Top) / brightnessScreen.Height));
+            }
+            else if (Page == "input")
+            {
+                keyboardHue = hue;
+                keyboardSaturation = saturation;
+            }
+            Color c = FromHsv(hue, saturation, value);
             string hex = string.Format("#{0:X2}{1:X2}{2:X2}", c.R, c.G, c.B);
             wheelHex = hex; Dirty = true;
             if (!force && (DateTime.Now - wheelSentAt).TotalMilliseconds < 70) return;
             wheelSentAt = DateTime.Now;
-            lock (Actions) Actions.Enqueue("dash:opt:accent:" + hex);
+            lock (Actions) Actions.Enqueue(wheelAction + hex);
         }
 
         // SteamVR sends controller touchpad/thumbstick scrolling as overlay scroll events.
-        // Move one friend per notch/gesture so the dropdown behaves like a normal scrolling list.
+        // Move one row per notch or gesture when a scrollable dropdown is open.
         public void MouseScroll(float delta, bool smooth)
         {
-            if (openMenu != "friends" || delta == 0) return;
+            if ((openMenu != "friends" && !RosterOpen && (openMenu != "moderation" || moderationTarget != null) && !CalibrationMenuOpen) || delta == 0) return;
             int rows;
             if (smooth)
             {
-                friendScrollRemainder += delta;
-                rows = (int)(Math.Abs(friendScrollRemainder) / 0.25f);
+                menuScrollRemainder += delta;
+                rows = (int)(Math.Abs(menuScrollRemainder) / 0.25f);
                 if (rows == 0) return;
-                delta = friendScrollRemainder;
-                friendScrollRemainder -= Math.Sign(friendScrollRemainder) * rows * 0.25f;
+                delta = menuScrollRemainder;
+                menuScrollRemainder -= Math.Sign(menuScrollRemainder) * rows * 0.25f;
             }
             else rows = Math.Max(1, (int)Math.Round(Math.Abs(delta)));
-            friendOffset = Math.Max(0, friendOffset + (delta > 0 ? -rows : rows));
+            menuOffset = Math.Max(0, menuOffset + (delta > 0 ? -rows : rows));
             Dirty = true;
         }
 
@@ -229,7 +660,7 @@ namespace OscStats
         string lastSig;
         public bool Changed(DashState s)
         {
-            string sig = Page + "|" + openMenu + "|" + friendOffset + "|" + s.Sig();
+            string sig = Page + "|" + optionsOpen + "|" + openMenu + "|" + menuOffset + "|" + string.Join(",", s.PreferredTabs) + "|" + s.Sig();
             if (sig == lastSig) return false;
             lastSig = sig;
             return true;
@@ -244,17 +675,33 @@ namespace OscStats
         void AddHit(RectangleF r, string action) { hits.Add(new KeyValuePair<RectangleF, string>(Screen(r), action)); }
         // a dropdown is drawn over the page, so its hits are checked first
         void AddHitTop(RectangleF r, string action) { hits.Insert(0, new KeyValuePair<RectangleF, string>(Screen(r), action)); }
-        string openMenu;   // the dropdown that's open ("mic" / "friends"), or null
-        int friendOffset;
-        float friendScrollRemainder;
+        string openMenu;
+        const int MenuPageSize = 5;
+        int menuOffset;
+        float menuScrollRemainder;
+        bool CalibrationMenuOpen { get { return openMenu == "cal:ref" || openMenu == "cal:target" || openMenu == "cal:quick"; } }
         public bool FriendsMenuOpen { get { return Page == "vrchat" && openMenu == "friends"; } }
+        string friendQuery = "", streamQuery = "", moderationQuery = "", timeoutText = TwitchStreaming.DefaultTimeout, moderationError = "";
+        string grantUsername = "", grantChannel = "", grantError = "";
+        TwitchChatter[] moderationChoices = new TwitchChatter[0];
+        TwitchChatter moderationTarget;
         bool Hover(RectangleF r) { return Screen(r).Contains(mouse); }
+        static readonly RectangleF OptionsGear = new RectangleF(W - 88, 26, 48, 48);
+
+        void DrawOptionsGear(Graphics g, Font font)
+        {
+            FillRound(g, OptionsGear, 12, optionsOpen ? AccentDim : Hover(OptionsGear) ? CardHover : Bg, Accent);
+            Center(g, "⚙", font, Accent, OptionsGear);
+            AddHit(OptionsGear, "options:toggle");
+        }
 
         // ---- drawing
         public Bitmap Render(DashState s)
         {
             UseColors(s);
             hits.Clear();
+            textFields.Clear();
+            if (!SpatialKeyboard) keyboardKeys.Clear();
             Bitmap bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb);
             using (Graphics g = Graphics.FromImage(bmp))
             using (Font title = new Font("Segoe UI Semibold", 30f, GraphicsUnit.Pixel))
@@ -262,57 +709,116 @@ namespace OscStats
             using (Font body = new Font("Segoe UI", 24f, GraphicsUnit.Pixel))
             using (Font small = new Font("Segoe UI", 19f, GraphicsUnit.Pixel))
             using (Font pill = new Font("Segoe UI Semibold", 19f, GraphicsUnit.Pixel))
+            using (Font gear = new Font("Segoe UI Symbol", 29f, GraphicsUnit.Pixel))
+            using (GraphicsPath outline = Theme.Round(new RectangleF(3, 3, W - 6, H - 6), 34))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                g.Clear(Bg);
+                g.Clear(Color.Transparent);
+                g.FillPath(Brush(Bg), outline);
+                g.SetClip(outline);
                 oy = 0;
 
                 // header
-                DrawIcon(g, new RectangleF(36, 24, 52, 52));
-                g.DrawString("OSC Stats", title, Brush(Text), 102, 28);
+                DrawIcon(g, new RectangleF(36, 34, 48, 48));
+                g.DrawString("OSC Stats", title, Brush(Text), 102, 43);
                 // close button: first click arms it, second click (within 4 s) closes OSC Stats
                 bool armed = DateTime.Now < quitArmedUntil;
                 string qt = armed ? "CLICK AGAIN TO CLOSE" : "✕  CLOSE OSC STATS";
                 float qw = g.MeasureString(qt, pill).Width + 36;
-                RectangleF qr = new RectangleF(W - 40 - qw, 26, qw, 48);
+                RectangleF qr = new RectangleF(OptionsGear.Left - 12 - qw, 26, qw, 48);
                 bool qh = Hover(qr);
                 FillRound(g, qr, 12, armed ? Danger : (qh ? CardHover : Bg), armed || qh ? Danger : Border);
                 Center(g, qt, pill, armed ? Text : Danger, qr);
                 AddHit(qr, armed ? "quit" : "arm-quit");
-                SizeF st = g.MeasureString(s.StatusLine, small);
-                if (qr.X - 28 - st.Width > 300) g.DrawString(s.StatusLine, small, Brush(Muted), qr.X - 28 - st.Width, 40);
+                DrawOptionsGear(g, gear);
+                Button(g, small, new RectangleF(107, 13, 92, 25), "Discord", false, "dash:community");
+                Button(g, small, new RectangleF(205, 13, 100, 25), "Desktop", false, "desktop:view");
+                const float headerInfoX = 320;
+                float headerInfoWidth = qr.Left - headerInfoX - 18;
+                using (var singleLine = new StringFormat { FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter })
+                {
+                    string usage = "CPU " + DashState.ResourceValue(s.AppCpu, false) + "   ·   GPU " + DashState.ResourceValue(s.AppGpu, false) +
+                        "   ·   VRAM " + DashState.ResourceValue(s.AppVram, true) + "   ·   RAM " + DashState.ResourceValue(s.AppRam, true);
+                    g.DrawString(usage, pill, Brush(Text), new RectangleF(headerInfoX, 25, headerInfoWidth, 25), singleLine);
+                    string status = s.OscStatus.Length == 0 ? s.StatusLine : s.StatusLine.Length == 0 ? s.OscStatus :
+                        s.OscStatus + "   ·   " + s.StatusLine;
+                    g.DrawString(status, small, Brush(Muted), new RectangleF(headerInfoX, 51, headerInfoWidth, 25), singleLine);
+                }
 
                 // tab row: one per tab of the window
-                float tw = (W - 72 - 10 * (Pages.Length - 1)) / (float)Pages.Length;
+                string[] keys = TabOrder.Resolve(s.PreferredTabs, Array.ConvertAll(Pages, page => page[0]));
+                string[][] pages = Array.ConvertAll(keys, key => Array.Find(Pages, page => page[0] == key));
+                float[] tabWidths = new float[pages.Length];
+                float extraWidth = W - 72 - 10 * (pages.Length - 1);
                 for (int i = 0; i < Pages.Length; i++)
                 {
-                    RectangleF tr = new RectangleF(36 + i * (tw + 10), 92, tw, 46);
-                    bool on = Page == Pages[i][0];
+                    tabWidths[i] = g.MeasureString(pages[i][1], pill).Width;
+                    extraWidth -= tabWidths[i];
+                }
+                float tabX = 36;
+                for (int i = 0; i < Pages.Length; i++)
+                {
+                    float width = tabWidths[i] + extraWidth / Pages.Length;
+                    RectangleF tr = new RectangleF(tabX, 92, width, 46);
+                    bool on = Page == pages[i][0];
                     FillRound(g, tr, 12, on ? AccentDim : (Hover(tr) ? CardHover : Bg), on ? Accent : Border);
-                    Center(g, Pages[i][1], pill, on ? Accent : Muted, tr);
-                    AddHit(tr, "page:" + Pages[i][0]);
+                    Center(g, pages[i][1], pill, on ? Accent : Muted, tr);
+                    AddHit(tr, "page:" + pages[i][0]);
+                    tabX += width + 10;
                 }
 
-                // the page (laid out as 104..724, drawn 52 px lower)
-                oy = ContentY;
-                g.TranslateTransform(0, ContentY);
-                switch (Page)
+                // The Options popup covers the page content.
+                if (!optionsOpen)
                 {
-                    case "overlay": RenderOverlay(g, s, section, body, small, pill); break;
-                    case "devices": RenderDevices(g, s, section, body, small, pill); break;
-                    case "tracking": RenderTracking(g, s, section, body, small, pill); break;
-                    case "playspace": RenderPlayspace(g, s, section, body, small, pill); break;
-                    case "chat": RenderChat(g, s, section, body, small, pill); break;
-                    case "vrchat": RenderVrchat(g, s, section, body, small, pill); break;
-                    case "discord": RenderDiscord(g, s, section, body, small, pill); break;
-                    case "options": RenderOptions(g, s, section, body, small, pill); break;
-                    default: RenderStats(g, s, section, body, small, pill); break;
+                    oy = ContentY;
+                    g.TranslateTransform(0, ContentY);
+                    switch (Page)
+                    {
+                        case "overlay": RenderOverlay(g, s, section, body, small, pill); break;
+                        case "rendering": RenderOverlayRendering(g, s, section, body, small, pill); break;
+                        case "devices": RenderDevices(g, s, section, body, small, pill); break;
+                        case "tracking": RenderTracking(g, s, section, body, small, pill); break;
+                        case "playspace": RenderPlayspace(g, s, section, body, small, pill); break;
+                        case "chat": RenderChat(g, s, section, body, small, pill); break;
+                        case "vrchat": RenderVrchat(g, s, section, body, small, pill); break;
+                        case "games": RenderGames(g, s, section, body, small, pill); break;
+                        case "discord": RenderDiscord(g, s, section, body, small, pill); break;
+                        case "input": RenderInput(g, s, section, body, small, pill); break;
+                        case "streaming": RenderStreaming(g, s, section, body, small, pill); break;
+                        default: RenderStats(g, s, section, body, small, pill); break;
+                    }
+                    g.ResetTransform();
+                    oy = 0;
                 }
-                g.ResetTransform();
-                oy = 0;
+                if (focusedText != null)
+                {
+                    if (!textFields.ContainsKey(focusedText.Id) || optionsOpen || spaceHelpOpen || maintenancePrompt.HasValue || s.UpdatePrompt) BlurText();
+                    else if (!SpatialKeyboard) RenderKeyboard(g, s, small, pill);
+                }
                 if (spaceHelpOpen) RenderSpaceHelp(g, section, body, small, pill);
+                if (optionsOpen)
+                {
+                    hits.Clear();
+                    using (var shade = new SolidBrush(Color.FromArgb(155, Color.Black))) g.FillRectangle(shade, 0, 0, W, H);
+                    DrawOptionsGear(g, gear);
+                    var dialog = new RectangleF(22, 84, W - 44, H - 102);
+                    FillRound(g, dialog, 24, Bg, Accent);
+                    g.DrawString("Options", title, Brush(Text), 42, 96);
+                    Button(g, pill, new RectangleF(W - 138, 94, 96, 42), "DONE", false, "options:close");
+                    oy = ContentY;
+                    g.TranslateTransform(0, ContentY);
+                    RenderOptions(g, s, section, body, small, pill);
+                    g.ResetTransform();
+                    oy = 0;
+                    AddHit(dialog, "options:panel");
+                    AddHit(new RectangleF(0, 0, W, H), "options:close");
+                }
+                if (maintenancePrompt.HasValue) RenderMaintenancePrompt(g, section, body, pill, maintenancePrompt.Value);
                 if (s.UpdatePrompt) RenderUpdatePrompt(g, s, section, body, small, pill);
+                g.ResetClip();
+                using (var edge = new Pen(Theme.Mix(Card, Accent, 0.70), 4))
+                    g.DrawPath(edge, outline);
             }
             Dirty = false;
             return bmp;
@@ -321,18 +827,436 @@ namespace OscStats
         static RectangleF LeftCard { get { return new RectangleF(36, 104, 600, 620); } }
         static RectangleF RightCard { get { return new RectangleF(660, 104, 584, 620); } }
 
+        int desktopFpsSteps = 114;
+        void RenderOverlayRendering(Graphics g, DashState s, Font title, Font body, Font small, Font pill)
+        {
+            RectangleF card = LeftCard, reference = RightCard;
+            FillRound(g, card, 18, Card, Border);
+            FillRound(g, reference, 18, Card, Border);
+            float x = card.X + 24, y = card.Y + 22, width = card.Width - 48;
+            g.DrawString("OVERLAY", title, Brush(Text), x, y);
+            RectangleF targetField = new RectangleF(x, y + 38, width, 42);
+            Button(g, pill, targetField, OverlayRenderProfile.Labels[renderTarget] + " ▾", false, "menu:rendertarget");
+            bool keyboard = renderTarget == OverlayRenderProfile.Keyboard;
+            OverlayRenderProfile profile = s.OverlayProfiles[renderTarget];
+            string[] resolutions = keyboard ? VrKeyboard.ResolutionNames : OverlayRenderProfile.PercentNames;
+            int resolution = Array.IndexOf(VrKeyboard.RenderScales, keyboard ? s.OverlayRenderScale : profile.Resolution);
+            int samples = Array.IndexOf(VrKeyboard.AntialiasingLevels, keyboard ? s.OverlayAntialiasing : profile.Samples);
+            RectangleF resolutionField = new RectangleF(x, y + 129, width, 42);
+            RectangleF aaField = new RectangleF(x, y + 213, width, 42);
+            g.DrawString("RESOLUTION", small, Brush(Muted), x, y + 105);
+            Button(g, pill, resolutionField, resolutions[resolution] + " ▾", false, "menu:renderresolution");
+            g.DrawString("ANTIALIASING", small, Brush(Muted), x, y + 189);
+            Button(g, pill, aaField, VrKeyboard.AntialiasingNames[samples] + " ▾", false, "menu:renderaa");
+            if (keyboard)
+            {
+                SwitchRow(g, body, card, y + 269, "Latency reduction", s.OverlayLowLatency, "dash:render:latency", 54);
+                g.DrawString("Polls keyboard input more often while it is open.", small, Brush(Muted), x, y + 327);
+            }
+            bool desktop = renderTarget == OverlayRenderProfile.Desktop;
+            if (desktop)
+            {
+                desktopFpsSteps = s.DesktopMaxFps - 30;
+                int fps = Math.Min(desktopFpsSteps, SliderValue("desktopfps", Math.Max(0, s.DesktopFps - 30)));
+                g.DrawString("DESKTOP REFRESH RATE · " + (fps + 30) + " FPS", small, Brush(Text), x, y + 276);
+                DrawHeightRail(g, new RectangleF(x, y + 306, width, 34), "desktopfps", fps / (float)desktopFpsSteps, true, 0);
+            }
+            float frameGenY = y + (keyboard || desktop ? 381 : 280);
+            g.DrawString("FRAME GEN", small, Brush(Muted), x, frameGenY);
+            Button(g, pill, new RectangleF(x, frameGenY + 24, width, 42), "OFF · UNAVAILABLE ON THIS OVERLAY", false, "", false);
+
+            x = reference.X + 24;
+            float referenceWidth = reference.Width - 48;
+            g.DrawString("UPSCALER PREFERENCE", title, Brush(Text), x, y);
+            RectangleF providerField = new RectangleF(x, y + 42, referenceWidth, 42);
+            RectangleF versionField = new RectangleF(x, y + 125, referenceWidth, 42);
+            bool hasVersion = profile.Upscaler != 0;
+            string[] versions = OverlayRenderProfile.UpscalerVersions[profile.Upscaler];
+            Button(g, pill, providerField, OverlayRenderProfile.UpscalerNames[profile.Upscaler] + " ▾", false, "menu:renderupscaler");
+            g.DrawString("VERSION", small, Brush(Muted), x, y + 101);
+            Button(g, pill, versionField, versions[profile.UpscalerVersion] + (hasVersion ? " ▾" : ""),
+                false, "menu:renderversion", hasVersion);
+            g.DrawString("ACTIVE RENDERER · NATIVE OVERLAY", small, Brush(Text), x, y + 184);
+            g.DrawString("DLSS and FSR require game frame data. The overlay saves your choice for future support.",
+                small, Brush(Muted), new RectangleF(x, y + 214, referenceWidth, 58));
+
+            g.DrawString("OPTISCALER RENDER TYPES", title, Brush(Text), x, y + 291);
+            string[] headings = { "SUPER RESOLUTION", "FRAME GEN", "LATENCY REDUCTION" };
+            string[] types = { "DLSS, XeSS, FidelityFX Super Resolution", "DLSS-FG, FSR Frame Generation, XeSS-FG", "Reflex, Anti-Lag 2, XeLL, LatencyFleX" };
+            for (int i = 0; i < types.Length; i++)
+            {
+                g.DrawString(headings[i], small, Brush(Muted), x, y + 337 + i * 72);
+                g.DrawString(types[i], body, Brush(Text), new RectangleF(x, y + 363 + i * 72, referenceWidth, 48));
+            }
+
+            if (openMenu == "rendertarget") RenderOverlayChoices(g, pill, targetField, OverlayRenderProfile.Labels, renderTarget, "renderTarget:");
+            else if (openMenu == "renderresolution") RenderOverlayChoices(g, pill, resolutionField, resolutions, resolution, "dash:render:select:resolution:" + renderTarget + ":");
+            else if (openMenu == "renderaa") RenderOverlayChoices(g, pill, aaField, VrKeyboard.AntialiasingNames, samples, "dash:render:select:aa:" + renderTarget + ":");
+            else if (openMenu == "renderupscaler") RenderOverlayChoices(g, pill, providerField, OverlayRenderProfile.UpscalerNames, profile.Upscaler, "dash:render:select:upscaler:" + renderTarget + ":");
+            else if (openMenu == "renderversion" && hasVersion) RenderOverlayChoices(g, pill, versionField, versions, profile.UpscalerVersion,
+                "dash:render:select:version:" + renderTarget + ":" + profile.Upscaler + ":");
+        }
+
+        void RenderOverlayChoices(Graphics g, Font font, RectangleF field, string[] choices, int selected, string actionPrefix)
+        {
+            AddHitTop(new RectangleF(0, -ContentY, W, H), "menu:close");
+            var list = new RectangleF(field.X, field.Bottom + 4, field.Width, 12 + 44 * choices.Length);
+            FillRound(g, list, 12, Card, Accent);
+            for (int i = 0; i < choices.Length; i++)
+                MenuButton(g, font, new RectangleF(list.X + 6, list.Y + 6 + 44 * i, list.Width - 12, 40),
+                    (i == selected ? "✓  " : "") + choices[i], actionPrefix + i);
+        }
+
+        void RenderGames(Graphics g, DashState state, Font section, Font body, Font small, Font pill)
+        {
+            RectangleF left = LeftCard, right = RightCard;
+            FillRound(g, left, 18, Card, Border);
+            FillRound(g, right, 18, Card, Border);
+            float lx = left.X + 24, rx = right.X + 24, y = left.Y + 24;
+            g.DrawString("STEAMVR", section, Brush(Text), lx, y);
+            g.DrawString(state.GameSteamVrRunning ? "Running" : "Stopped", small, Brush(Muted), lx, y + 34);
+            GameRestartButton(g, pill, new RectangleF(lx, y + 70, left.Width - 48, 50), "RESTART STEAMVR",
+                VrGames.RestartSteamVr, !state.GamesBusy);
+            g.DrawString("If VRChat is open, OSC Stats reopens it and requests a rejoin to the current instance when available.",
+                small, Brush(Muted), new RectangleF(lx, y + 137, left.Width - 48, 78));
+            g.DrawString(state.GamesStatus, body, Brush(state.GamesBusy ? Accent : Text),
+                new RectangleF(lx, y + 228, left.Width - 48, 160));
+
+            float width = (right.Width - 60) / 2;
+            g.DrawString("VRCHAT", section, Brush(Text), rx, y);
+            g.DrawString(state.GameVrChatRunning ? "Running" : "Stopped", small, Brush(Muted), rx, y + 34);
+            Button(g, pill, new RectangleF(rx, y + 70, width, 50), "LAUNCH", true, VrGames.StartVrChat, !state.GamesBusy && !state.GameVrChatRunning);
+            GameRestartButton(g, pill, new RectangleF(rx + width + 12, y + 70, width, 50), "RESTART", VrGames.RestartVrChat,
+                !state.GamesBusy && state.GameVrChatRunning);
+            y += 180;
+            g.DrawString("BEAT SABER", section, Brush(Text), rx, y);
+            g.DrawString(state.GameBeatSaberRunning ? "Running" : "Stopped", small, Brush(Muted), rx, y + 34);
+            Button(g, pill, new RectangleF(rx, y + 70, width, 50), "LAUNCH", true, VrGames.StartBeatSaber, !state.GamesBusy && !state.GameBeatSaberRunning);
+            GameRestartButton(g, pill, new RectangleF(rx + width + 12, y + 70, width, 50), "RESTART", VrGames.RestartBeatSaber,
+                !state.GamesBusy && state.GameBeatSaberRunning);
+        }
+
+        void GameRestartButton(Graphics g, Font font, RectangleF bounds, string caption, string action, bool enabled)
+        {
+            bool armed = gameRestartPending == action && DateTime.UtcNow < gameRestartUntil;
+            Button(g, font, bounds, armed ? "CONFIRM RESTART" : caption, armed, action, enabled);
+        }
+
+        void RenderInput(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
+        {
+            sliderRects.Clear();
+            RectangleF card = LeftCard;
+            FillRound(g, card, 18, Card, Border);
+            float x = card.X + 24, width = card.Width - 48, y = card.Y + 22;
+            g.DrawString("OSC STATS KEYBOARD", section, Brush(Muted), x, y);
+            y += 50;
+            float chipWidth = (width - 16) / 3;
+            for (int i = 0; i < VrKeyboard.Layouts.Length; i++)
+            {
+                int layout = VrKeyboard.Layouts[i];
+                Chip(g, small, new RectangleF(x + i * (chipWidth + 8), y, chipWidth, 46),
+                    VrKeyboard.LayoutNames[i], s.KeyboardLayout == layout, "dash:input:layout:" + layout);
+            }
+            y += 66;
+            int scaleSteps = VrKeyboard.MaxScale - VrKeyboard.MinScale;
+            int scaleStep = SliderValue("input:scale", s.KeyboardScale - VrKeyboard.MinScale);
+            int displayScale = VrKeyboard.MinScale + scaleStep;
+            g.DrawString("DISPLAY SCALE", small, Brush(Muted), x, y);
+            DrawNumberField(g, pill, new RectangleF(x + width - 96, y - 5, 96, 28), "input:scale", displayScale, displayScale + "%");
+            DrawHeightRail(g, new RectangleF(x, y + 24, width, 32), "input:scale", (float)scaleStep / scaleSteps, true, 0);
+            g.DrawString("While gripping, push or pull to move, slide sideways to resize, and turn your controller to rotate.",
+                small, Brush(Muted), new RectangleF(x, y + 62, width, 52));
+            y += 126;
+            DrawTextField(g, body, new RectangleF(x, y, width, 50), "text:keyboardpreview", "Try the keyboard", keyboardPreview, 100,
+                value => keyboardPreview = value);
+            y += 66;
+            g.DrawString("KEY COLOR", small, Brush(Muted), x, y);
+            y += 35;
+            const int wheelSize = 200;
+            RectangleF wheel = new RectangleF(x + 24, y, wheelSize, wheelSize);
+            string color = DrawColorWheel(g, wheel, s.KeyboardColor, "dash:input:colorhex:", Bg);
+            Color keyPreview = Theme.FromHex(color, Bg);
+            DrawKeyBrightness(g, new RectangleF(wheel.Right + 24, y, 34, wheelSize), keyPreview);
+            RectangleF colorPreview = new RectangleF(wheel.Right + 92, y + (wheelSize - 54) / 2f, 120, 54);
+            FillRound(g, colorPreview, 8, keyPreview, Border);
+            Center(g, "Aa", section, KeyTextColor(keyPreview), colorPreview);
+            card = RightCard;
+            FillRound(g, card, 18, Card, Border);
+            x = card.X + 24; width = card.Width - 48; y = card.Y + 22;
+            g.DrawString("KEYBOARD ROTATION", section, Brush(Muted), x, y);
+            y += 50;
+            VrKeyboard.Rotation rotation = PreviewRotation(s.KeyboardRotation);
+            for (int i = 0; i < VrKeyboard.RotationAxes.Length; i++, y += 62)
+            {
+                string key = RotationSliderPrefix + i;
+                string value = rotation[i] + "°";
+                g.DrawString(VrKeyboard.RotationAxes[i], small, Brush(Text), x, y);
+                DrawNumberField(g, pill, new RectangleF(x + width - 96, y - 5, 96, 28), "input:rotation:" + i, rotation[i], value);
+                RectangleF hit = new RectangleF(x, y + 23, width, 35);
+                RectangleF rail = new RectangleF(hit.X + 12, hit.Y + 13, hit.Width - 24, 10);
+                FillRound(g, rail, 5, Off, Off);
+                float zero = rail.X + rail.Width / 2;
+                float knobX = zero + rotation[i] * (rail.Width / (2 * VrKeyboard.RotationRange(i)));
+                if (Math.Abs(zero - knobX) >= 2)
+                    FillRound(g, new RectangleF(Math.Min(zero, knobX), rail.Y, Math.Abs(zero - knobX), rail.Height), 5, Accent, Accent);
+                using (var marker = new Pen(Muted, 2)) g.DrawLine(marker, zero, rail.Y - 4, zero, rail.Bottom + 4);
+                float radius = Hover(hit) || dragSlider == key ? 12 : 10;
+                g.FillEllipse(Brush(Text), knobX - radius, rail.Y + rail.Height / 2 - radius, radius * 2, radius * 2);
+                sliderRects[key] = rail;
+                AddHit(hit, "slider:" + key);
+            }
+            Button(g, pill, new RectangleF(x, y + 6, width, 44), "RESET ROTATION", false, "dash:input:rotation:reset");
+        }
+
+        internal VrKeyboard.Rotation PreviewRotation(VrKeyboard.Rotation saved)
+        {
+            saved = VrKeyboard.FacingTilt(saved);
+            if (Page != "input") return saved;
+            return new VrKeyboard.Rotation(PreviewAngle(0, saved.Pitch), PreviewAngle(1, saved.Yaw), PreviewAngle(2, saved.Roll));
+        }
+
+        int PreviewAngle(int axis, int saved)
+        {
+            string key = RotationSliderPrefix + axis;
+            int limit = VrKeyboard.RotationRange(axis);
+            KeyValuePair<int, DateTime> current;
+            if (dragSlider != key && sliderOverride.TryGetValue(key, out current) && current.Key == saved + limit) sliderOverride.Remove(key);
+            return SliderValue(key, saved + limit) - limit;
+        }
+
+        internal void ClearRotationPreview()
+        {
+            for (int i = 0; i < VrKeyboard.RotationAxes.Length; i++) sliderOverride.Remove(RotationSliderPrefix + i);
+        }
+
+        static Color KeyTextColor(Color key)
+        {
+            double luminance = 0.2126 * LinearChannel(key.R) + 0.7152 * LinearChannel(key.G) + 0.0722 * LinearChannel(key.B);
+            return luminance > 0.179 ? Color.Black : Color.White;
+        }
+
+        static double LinearChannel(byte channel)
+        {
+            double value = channel / 255.0;
+            return value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
+        }
+
+        void RenderKeyboard(Graphics g, DashState s, Font small, Font pill)
+        {
+            TextField current;
+            if (!textFields.TryGetValue(focusedText.Id, out current)) { BlurText(); return; }
+            int layout = s.KeyboardLayout;
+            float scale = s.KeyboardScale / 100f, unit = 42 * scale, row = 39 * scale;
+            float width = VrKeyboard.Width(layout) * unit + 24, height = VrKeyboard.Rows(layout) * row + 65;
+            float below = current.Bounds.Bottom + 14;
+            float y = below + height <= H - 14 ? below : Math.Max(14, current.Bounds.Top - height - 14);
+            RectangleF panel = new RectangleF((W - width) / 2, y, width, height);
+            PaintKeyboard(g, s, small, pill, panel, scale, false);
+        }
+
+        internal Bitmap RenderKeyboardOverlay(DashState s)
+        {
+            if (!KeyboardFocused) return null;
+            keyboardKeys.Clear();
+            spatialKeys.Clear();
+            int width = VrKeyboard.LogicalWidth(s.KeyboardLayout), height = VrKeyboard.LogicalHeight(s.KeyboardLayout);
+            spatialKeys.Add(new KeyValuePair<RectangleF, string>(new RectangleF(0, 0, width, height), "keyboard:panel"));
+            using (Font small = new Font("Segoe UI", 21f, GraphicsUnit.Pixel))
+            using (Font pill = new Font("Segoe UI", 20f, FontStyle.Bold, GraphicsUnit.Pixel))
+                return OverlayTexture.RenderRaster(width, height, s.OverlayRenderScale, s.OverlayAntialiasing, g =>
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    PaintKeyboard(g, s, small, pill, new RectangleF(1, 1, width - 2, height - 2), 1f, true);
+                });
+        }
+
+        internal string KeyboardTextureState(DashState s)
+        {
+            if (focusedText == null) return null;
+            return string.Join("|", s.KeyboardLayout, s.KeyboardColor, s.ColBg, s.ColCard, s.ColAccent, s.ColText,
+                s.OverlayRenderScale, s.OverlayAntialiasing, KeyboardPinned, caret, selectAll, keyboardCaps,
+                keyboardShift || KeyboardModifierDown("shift"), keyboardCtrl || KeyboardModifierDown("ctrl"),
+                KeyboardHit(keyboardPointers[0].Position.X, keyboardPointers[0].Position.Y),
+                KeyboardHit(keyboardPointers[1].Position.X, keyboardPointers[1].Position.Y), focusedText.Value);
+        }
+
+        internal string KeyboardHit(float x, float y)
+        {
+            foreach (var hit in spatialKeys) if (hit.Key.Contains(x, y)) return hit.Value;
+            return null;
+        }
+
+        internal string KeyboardPointerHit { get { return KeyboardHit(keyboardPointers[0].Position.X, keyboardPointers[0].Position.Y); } }
+
+        internal void KeyboardMove(float x, float y, uint cursor = 0)
+        {
+            if (cursor >= keyboardPointers.Length) return;
+            KeyboardPointer pointer = keyboardPointers[cursor];
+            if (KeyboardHit(pointer.Position.X, pointer.Position.Y) != KeyboardHit(x, y)) Dirty = true;
+            pointer.Position = new PointF(x, y);
+        }
+
+        internal void KeyboardDown(float x, float y, uint cursor = 0)
+        {
+            if (cursor >= keyboardPointers.Length) return;
+            KeyboardMove(x, y, cursor);
+            var pointer = keyboardPointers[cursor];
+            pointer.Pressed = KeyboardHit(x, y);
+            pointer.Modifier = null;
+            pointer.Repeat = null;
+            pointer.RepeatText = null;
+            VrKeyboard.Key key;
+            if (pointer.Pressed == null || !keyboardKeys.TryGetValue(pointer.Pressed, out key)) return;
+            string input = key.Input;
+            if (input == "shift" || input == "ctrl") pointer.Modifier = input;
+            if (input == "character" && !keyboardCtrl && !KeyboardModifierDown("ctrl"))
+                pointer.RepeatText = key.Display(keyboardShift || KeyboardModifierDown("shift"), keyboardCaps);
+            if (pointer.RepeatText != null || input.Length == 1 || input == "backspace" || input == "delete" || input == "left" || input == "right")
+            {
+                pointer.Repeat = key;
+                pointer.RepeatAt = DateTime.UtcNow.AddMilliseconds(500);
+            }
+            PressKey(key);
+        }
+
+        bool KeyboardModifierDown(string modifier)
+        {
+            foreach (KeyboardPointer pointer in keyboardPointers) if (pointer.Modifier == modifier) return true;
+            return false;
+        }
+
+        internal string KeyboardUp(float x, float y, uint cursor = 0)
+        {
+            if (cursor >= keyboardPointers.Length) return null;
+            var pointer = keyboardPointers[cursor];
+            string pressed = pointer.Pressed == KeyboardHit(x, y) ? pointer.Pressed : null;
+            pointer.Pressed = null;
+            pointer.Modifier = null;
+            pointer.Repeat = null;
+            KeyboardMove(x, y, cursor);
+            if (pressed == "keyboard:done") BlurText();
+            return pressed;
+        }
+
+        internal void KeyboardLeave(uint cursor)
+        {
+            if (cursor >= keyboardPointers.Length) return;
+            var pointer = keyboardPointers[cursor];
+            pointer.Pressed = null;
+            pointer.Modifier = null;
+            pointer.Repeat = null;
+            KeyboardMove(-1, -1, cursor);
+        }
+
+        internal void ClearKeyboardPointers()
+        {
+            for (uint i = 0; i < keyboardPointers.Length; i++) KeyboardLeave(i);
+        }
+
+        void RepeatKeyboard(DateTime now)
+        {
+            foreach (KeyboardPointer pointer in keyboardPointers)
+            {
+                if (pointer.Repeat == null || now < pointer.RepeatAt || pointer.Pressed != KeyboardHit(pointer.Position.X, pointer.Position.Y)) continue;
+                pointer.RepeatAt = now.AddMilliseconds(45);
+                PressKey(pointer.Repeat, pointer.RepeatText);
+            }
+        }
+
+        void PaintKeyboard(Graphics g, DashState s, Font small, Font pill, RectangleF panel, float scale, bool spatial)
+        {
+            float unit = 42 * scale, row = 39 * scale, header = spatial ? 26 : 0;
+            Action<RectangleF, string> hit = spatial
+                ? (Action<RectangleF, string>)((bounds, id) => spatialKeys.Insert(0, new KeyValuePair<RectangleF, string>(bounds, id)))
+                : AddHitTop;
+            FillRound(g, panel, 14, Card, Accent);
+            if (!spatial) hit(panel, "keyboard:panel");
+            if (spatial)
+            {
+                var handle = new RectangleF(panel.X + 12, panel.Y + 5, panel.Width - 122, 25);
+                Center(g, "···", pill, Accent, handle);
+                hit(handle, "keyboard:move");
+                var resize = new RectangleF(panel.Right - 35, panel.Y + 3, 34, 29);
+                Center(g, "↔", small, Accent, resize);
+                hit(resize, "keyboard:resize");
+                var pin = new RectangleF(panel.Right - 112, panel.Y + 3, 74, 29);
+                Center(g, KeyboardPinned ? "UNPIN" : "PIN", small, KeyboardPinned ? Accent : Muted, pin);
+                hit(pin, "keyboard:pin");
+            }
+
+            RectangleF done = new RectangleF(panel.Right - 104, panel.Y + 12 + header, 92, 36);
+            RectangleF entry = new RectangleF(panel.X + 12, done.Y, done.X - panel.X - 22, done.Height);
+            FillRound(g, entry, 8, selectAll ? AccentDim : Bg, Border);
+            string value = focusedText.Value;
+            string visual = selectAll ? value : value.Insert(caret, "│");
+            while (caret > 0 && g.MeasureString(visual, small).Width > entry.Width - 20 && visual.IndexOf('│') > 0)
+                visual = visual.Substring(NextCharacter(visual, 0));
+            using (StringFormat one = new StringFormat { FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter })
+                g.DrawString(visual, small, Brush(Text), new RectangleF(entry.X + 8, entry.Y, entry.Width - 16, entry.Height), one);
+            FillRound(g, done, 10, Accent, Accent);
+            Center(g, "DONE", pill, Bg, done);
+            hit(done, "keyboard:done");
+
+            Color keyColor = Theme.FromHex(s.KeyboardColor, Bg);
+            bool shift = keyboardShift || KeyboardModifierDown("shift"), ctrl = keyboardCtrl || KeyboardModifierDown("ctrl");
+            using (Font font = new Font("Segoe UI", 19 * scale, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (Font medium = new Font("Segoe UI", 15 * scale, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (Font narrow = new Font("Segoe UI", 12 * scale, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var labelFormat = new StringFormat(StringFormat.GenericTypographic) {
+                Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center,
+                FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip })
+            {
+                int i = 0;
+                foreach (VrKeyboard.Key key in VrKeyboard.Keys(s.KeyboardLayout))
+                {
+                    RectangleF b = key.Bounds;
+                    RectangleF rect = new RectangleF(panel.X + 12 + b.X * unit, panel.Y + 55 + header + b.Y * row,
+                        b.Width * unit - 4 * scale, b.Height * row - 4 * scale);
+                    string id = "keyboard:key:" + i++;
+                    bool enabled = key.Input != null;
+                    bool active = (key.Input == "shift" && shift) || (key.Input == "caps" && keyboardCaps) || (key.Input == "ctrl" && ctrl);
+                    Color fill = active ? Accent : enabled ? keyColor : CardHover;
+                    FillRound(g, rect, 5 * scale, fill, enabled && (spatial ?
+                        rect.Contains(keyboardPointers[0].Position) || rect.Contains(keyboardPointers[1].Position) : Hover(rect)) ? Accent : Border);
+                    string label = key.Display(shift, keyboardCaps);
+                    float labelWidth = rect.Width - 5 * scale;
+                    Font labelFont = g.MeasureString(label, font, PointF.Empty, labelFormat).Width <= labelWidth ? font :
+                        g.MeasureString(label, medium, PointF.Empty, labelFormat).Width <= labelWidth ? medium : narrow;
+                    g.DrawString(label, labelFont, Brush(enabled ? KeyTextColor(fill) : Muted), rect, labelFormat);
+                    if (enabled) { keyboardKeys.Add(id, key); hit(rect, id); }
+                }
+            }
+        }
+
         void RenderSpaceHelp(Graphics g, Font section, Font body, Font small, Font pill)
         {
             using (SolidBrush shade = new SolidBrush(Color.FromArgb(210, 0, 0, 0))) g.FillRectangle(shade, 0, 0, W, H);
             RectangleF panel = new RectangleF(230, 150, 820, 510);
             FillRound(g, panel, 22, Card, Accent);
             Center(g, "HOW FLOOR CALIBRATION WORKS", section, Accent, new RectangleF(panel.X + 30, panel.Y + 28, panel.Width - 60, 36));
-            string help = "FIX FLOOR\n1. Click Fix Floor.\n2. Wait for the 2-second arming countdown so the UI click is ignored.\n3. Put either controller on the real floor and click its trigger once. The floor is captured immediately.\n\nTrigger is the default calibration keybind and can be remapped in SteamVR Controller Bindings. This works with the dashboard open or closed.\n\nCALIBRATE HEIGHT\nUse the same single-click floor capture, then stand upright during the 3-second countdown. Automatic height makes Fix Floor continue into this phase.";
+            string help = "FIX FLOOR\nAfter the countdown, place both controllers flat and still for two-controller capture. Tracking may be slightly inaccurate. For single-controller capture, place the controller with the calibration binding on the floor and click its trigger.\n\nFLOOR HEIGHT MODE\nManual lets you adjust the floor offset in 0.01 m steps. Auto uses the captured floor.\n\nCALIBRATE HEIGHT\nCapture the floor, then stand upright for 3 seconds to measure standing height.";
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 g.DrawString(help, small, Brush(Text), new RectangleF(panel.X + 48, panel.Y + 92, panel.Width - 96, 315), wrap);
             RectangleF close = new RectangleF(panel.X + 210, panel.Bottom - 78, panel.Width - 420, 54);
             Button(g, pill, close, "GOT IT", true, "space-help-close");
             AddHitTop(new RectangleF(0, 0, W, H), "space-help-block"); AddHitTop(close, "space-help-close");
+        }
+
+        void RenderMaintenancePrompt(Graphics g, Font section, Font body, Font pill, MaintenanceAction action)
+        {
+            using (SolidBrush shade = new SolidBrush(Color.FromArgb(210, 0, 0, 0))) g.FillRectangle(shade, 0, 0, W, H);
+            RectangleF panel = new RectangleF(270, 240, 740, 300);
+            FillRound(g, panel, 22, Card, Accent);
+            Center(g, action.ToString().ToUpperInvariant() + " OSC STATS", section, Accent, new RectangleF(panel.X + 30, panel.Y + 26, panel.Width - 60, 42));
+            g.DrawString(AppMaintenance.Description(action), body, Brush(Text), new RectangleF(panel.X + 42, panel.Y + 88, panel.Width - 84, 126));
+            RectangleF cancel = new RectangleF(panel.X + 42, panel.Bottom - 76, 320, 50);
+            RectangleF confirm = new RectangleF(panel.Right - 362, cancel.Y, cancel.Width, cancel.Height);
+            Button(g, pill, cancel, "CANCEL", true, "maintenance:cancel");
+            Button(g, pill, confirm, action.ToString().ToUpperInvariant(), false, "maintenance:confirm");
+            AddHitTop(new RectangleF(0, 0, W, H), "modal-block");
+            AddHitTop(cancel, "maintenance:cancel");
+            AddHitTop(confirm, "maintenance:confirm");
         }
 
         void RenderUpdatePrompt(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
@@ -417,6 +1341,22 @@ namespace OscStats
         {
             RectangleF left = LeftCard;
             FillRound(g, left, 18, Card, Border);
+            if (openMenu == "nowplaying") RenderNowPlayingSettings(g, s, left, section, body, small, pill);
+            else RenderOverlaySettings(g, s, left, section, body, small, pill);
+
+            RectangleF right = RightCard;
+            FillRound(g, right, 18, Card, Border);
+            g.DrawString("WHAT IT SHOWS", section, Brush(Muted), right.X + 24, right.Y + 18);
+            RectangleF pv = new RectangleF(right.X + 24, right.Y + 62, right.Width - 48, right.Height - 86);
+            FillRound(g, pv, 12, Color.FromArgb(16, 16, 24), Border);
+            string text = s.OverlayPreview.Length == 0 ? "Nothing to show yet" : s.OverlayPreview;
+            using (Font pf = new Font("Segoe UI Semibold", 20f, GraphicsUnit.Pixel))
+            using (StringFormat sf = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+                g.DrawString(text, pf, Brush(Color.White), new RectangleF(pv.X + 18, pv.Y + 16, pv.Width - 36, pv.Height - 32), sf);
+        }
+
+        void RenderOverlaySettings(Graphics g, DashState s, RectangleF left, Font section, Font body, Font small, Font pill)
+        {
             float y = left.Y + 18;
             g.DrawString("STATS OVERLAY", section, Brush(Muted), left.X + 24, y); y += 44;
             y = SwitchRow(g, body, left, y, "Show stats overlay", s.OverlayVisible, "overlay");
@@ -433,22 +1373,35 @@ namespace OscStats
             y += 72;
             y = SwitchRow(g, body, left, y, "Fit background to text", s.OvFit, "dash:ov:fit");
             float half = (left.Width - 48 - 12) / 2;
-            Stepper(g, small, pill, new RectangleF(left.X + 24, y + 6, half, 52), "OPACITY", s.OvOpacity + " %", "dash:ov:opacity:-10", "dash:ov:opacity:10");
-            Stepper(g, small, pill, new RectangleF(left.X + 36 + half, y + 6, half, 52), "SIZE", (s.OvWidth * 100).ToString("0") + " cm", "dash:ov:width:" + s.Attach + ":-1", "dash:ov:width:" + s.Attach + ":1");
+            Stepper(g, small, pill, new RectangleF(left.X + 24, y + 6, half, 52), "OPACITY", s.OvOpacity, s.OvOpacity + " %", "dash:ov:opacity:-10", "dash:ov:opacity:10");
+            Stepper(g, small, pill, new RectangleF(left.X + 36 + half, y + 6, half, 52), "SIZE", s.OvWidth * 100, (s.OvWidth * 100).ToString("0") + " cm", "dash:ov:width:" + s.Attach + ":-1", "dash:ov:width:" + s.Attach + ":1");
             y += 72;
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 g.DrawString("Size and opacity are for the current position. Exact placement (sliders): desktop window → Overlay.", small, Brush(Muted),
-                    new RectangleF(left.X + 24, y, left.Width - 48, left.Bottom - y - 12), wrap);
+                    new RectangleF(left.X + 24, y, left.Width - 48, 56), wrap);
+            y += 66;
+            y = SwitchRow(g, body, left, y, "Show Now Playing overlay", s.NowPlayingOverlay, "dash:nowplaying:toggle", 44);
+            Button(g, pill, new RectangleF(left.X + 24, y + 8, left.Width - 48, 44), "NOW PLAYING POSITION & ROTATION", false, "menu:nowplaying");
+        }
 
-            RectangleF right = RightCard;
-            FillRound(g, right, 18, Card, Border);
-            g.DrawString("WHAT IT SHOWS", section, Brush(Muted), right.X + 24, right.Y + 18);
-            RectangleF pv = new RectangleF(right.X + 24, right.Y + 62, right.Width - 48, right.Height - 86);
-            FillRound(g, pv, 12, Color.FromArgb(16, 16, 24), Border);
-            string text = s.OverlayPreview.Length == 0 ? "Nothing to show yet" : s.OverlayPreview;
-            using (Font pf = new Font("Segoe UI Semibold", 20f, GraphicsUnit.Pixel))
-            using (StringFormat sf = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                g.DrawString(text, pf, Brush(Color.White), new RectangleF(pv.X + 18, pv.Y + 16, pv.Width - 36, pv.Height - 32), sf);
+        void RenderNowPlayingSettings(Graphics g, DashState s, RectangleF card, Font section, Font body, Font small, Font pill)
+        {
+            float x = card.X + 24, width = card.Width - 48, y = card.Y + 18;
+            g.DrawString("NOW PLAYING", section, Brush(Muted), x, y + 6);
+            Button(g, pill, new RectangleF(card.Right - 136, y, 112, 40), "BACK", false, "menu:close");
+            y += 53;
+            y = SwitchRow(g, body, card, y, "Show Now Playing overlay", s.NowPlayingOverlay, "dash:nowplaying:toggle", 44);
+            Config.Placement p = s.NowPlayingPlacement;
+            string[] labels = { "X (LEFT / RIGHT)", "Y (DOWN / UP)", "Z (FORWARD / BACK)", "PITCH", "YAW", "ROLL" };
+            float[] values = { p.X, p.Y, p.Z, p.Pitch, p.Yaw, p.Roll };
+            for (int i = 0; i < values.Length; i++)
+            {
+                string value = i < 3 ? values[i].ToString("0.00") + " m" : values[i].ToString("0") + "°";
+                string action = "dash:nowplaying:step:" + i + ":";
+                Stepper(g, small, pill, new RectangleF(x, y, width, 44), labels[i], values[i], value, action + "-1", action + "1");
+                y += 51;
+            }
+            Button(g, pill, new RectangleF(x, y + 10, width, 46), "PREVIEW NOW PLAYING", false, "dash:nowplaying:preview", s.NowPlayingOverlay);
         }
 
         // ---- DEVICES: batteries (left), battery overlay settings (right)
@@ -460,22 +1413,30 @@ namespace OscStats
             float y = left.Y + 62;
             if (s.Devices.Count == 0) g.DrawString("No devices with a battery are connected.", body, Brush(Muted), left.X + 24, y + 8);
             float rowH = Math.Min(64, (left.Bottom - y - 12) / Math.Max(1, s.Devices.Count));
+            bool powerColumn = s.Devices.Exists(d => d.CanPowerOff);
+            float nameWidth = powerColumn ? 190 : 220;
+            float barWidth = powerColumn ? 94 : 120;
             using (Font nf = new Font("Segoe UI", Math.Min(24f, rowH * 0.42f), GraphicsUnit.Pixel))
             using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center })
                 foreach (VrDevice d in s.Devices)
                 {
                     RectangleF row = new RectangleF(left.X + 24, y, left.Width - 48, rowH - 6);
                     if (Hover(row)) FillRound(g, row, 8, CardHover, CardHover);
-                    g.DrawString(d.Name, nf, Brush(d.Show ? Text : Muted), new RectangleF(row.X, row.Y, 220, row.Height), one);
+                    g.DrawString(d.Name, nf, Brush(d.Show ? Text : Muted), new RectangleF(row.X, row.Y, nameWidth, row.Height), one);
                     Color lc = Devices.LevelColor(d);
-                    RectangleF bar = new RectangleF(row.X + 230, row.Y + row.Height / 2 - 7, 120, 14);
+                    RectangleF bar = new RectangleF(row.X + nameWidth + 8, row.Y + row.Height / 2 - 7, barWidth, 14);
                     FillRound(g, bar, 7, Off, Off);
                     if (d.HasBattery && d.Battery > 0.01f) FillRound(g, new RectangleF(bar.X, bar.Y, Math.Max(14, bar.Width * d.Battery), bar.Height), 7, lc, lc);
                     string pct = d.HasBattery ? d.Percent + "%" + (d.Charging ? " ⚡" : "") : "—";
                     using (StringFormat rt = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center })
-                        g.DrawString(pct, nf, Brush(d.HasBattery ? lc : Muted), new RectangleF(bar.Right + 6, row.Y, row.Right - bar.Right - 82, row.Height), rt);
-                    DrawSwitch(g, new RectangleF(row.Right - 66, row.Y + (row.Height - 32) / 2, 58, 32), d.Show);
-                    AddHit(row, "dash:device:toggle:" + Uri.EscapeDataString(d.Key));
+                        g.DrawString(pct, nf, Brush(d.HasBattery ? lc : Muted), new RectangleF(bar.Right + 6, row.Y, powerColumn ? 62 : row.Right - bar.Right - 74, row.Height), rt);
+                    float controlHeight = Math.Max(10, Math.Min(36, row.Height));
+                    float controlY = row.Y + (row.Height - controlHeight) / 2;
+                    if (d.CanPowerOff)
+                        Button(g, nf, new RectangleF(row.Right - 186, controlY, 116, controlHeight), "Turn off", false, Engine.TrackerPowerOffAction + d.Serial);
+                    RectangleF toggle = new RectangleF(row.Right - 58, controlY, 58, controlHeight);
+                    DrawSwitch(g, toggle, d.Show);
+                    AddHit(toggle, "dash:device:toggle:" + Uri.EscapeDataString(d.Key));
                     y += rowH;
                 }
 
@@ -490,10 +1451,10 @@ namespace OscStats
             Chip(g, pill, new RectangleF(right.Right - 24 - half, ry + 8, half, 44), "RIGHT", s.BatRight, "dash:bat:hand:right");
             ry += 72;
             ry = SwitchRow(g, body, right, ry, "Low battery popup", s.BatLow, "dash:bat:low");
-            Stepper(g, small, pill, new RectangleF(right.X + 24, ry + 6, right.Width - 48, 52), "WARN AT", s.BatWarn + " %", "dash:bat:warn:-1", "dash:bat:warn:1");
+            Stepper(g, small, pill, new RectangleF(right.X + 24, ry + 6, right.Width - 48, 52), "WARN AT", s.BatWarn, s.BatWarn + " %", "dash:bat:warn:-1", "dash:bat:warn:1");
             ry += 72;
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                g.DrawString("Click any device on the left to show or hide it. Rename devices in the desktop window.", small, Brush(Muted),
+                g.DrawString((s.TrackerPowerStatus.Length > 0 ? s.TrackerPowerStatus + "\n\n" : "") + "The rightmost switch shows or hides each device on the battery overlay.", small, Brush(Muted),
                     new RectangleF(right.X + 24, ry, right.Width - 48, right.Bottom - ry - 12), wrap);
         }
 
@@ -512,9 +1473,7 @@ namespace OscStats
             {
                 int v = SliderValue(keys[i], saved[i]);
                 g.DrawString(names[i], body, Brush(s.SmoothOn ? Text : Muted), left.X + 24, y + 4);
-                string vt = v.ToString();
-                SizeF vs = g.MeasureString(vt, body);
-                g.DrawString(vt, body, Brush(s.SmoothOn ? Accent : Muted), left.Right - 24 - vs.Width, y + 4);
+                DrawNumberField(g, pill, new RectangleF(left.Right - 126, y + 4, 102, 34), "smooth:" + keys[i], v, v.ToString());
                 RectangleF hit = new RectangleF(left.X + 24, y + 40, left.Width - 48, 48);
                 RectangleF track = new RectangleF(hit.X + 14, hit.Y + hit.Height / 2 - 6, hit.Width - 28, 12);
                 FillRound(g, track, 6, Off, Off);
@@ -530,8 +1489,9 @@ namespace OscStats
             y += 62;
             int lv = SliderValue("lossstr", s.LossStrength);
             float lossRowY = y;
-            y = SwitchRow(g, body, left, y, "Tracking Estimation  " + lv + "%", s.LossOn, "dash:loss", 52);
-            RectangleF lossInfo = new RectangleF(left.X + 400, lossRowY + 10, 32, 32);
+            y = SwitchRow(g, body, left, y, "Tracking Estimation", s.LossOn, "dash:loss", 52);
+            RectangleF lossInfo = new RectangleF(left.X + 275, lossRowY + 10, 32, 32);
+            DrawNumberField(g, pill, new RectangleF(left.Right - 218, lossRowY + 7, 96, 38), "loss:strset", lv, lv + "%", true);
             using (Pen ip = new Pen(Muted, 2)) g.DrawEllipse(ip, lossInfo);
             Center(g, "?", pill, Muted, lossInfo);
             // estimation strength: drag slider, like the smoothing ones
@@ -556,26 +1516,119 @@ namespace OscStats
             FillRound(g, right, 18, Card, Border);
             float ry = right.Y + 18;
             g.DrawString("SPACE CALIBRATION", section, Brush(Muted), right.X + 24, ry); ry += 40;
-            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                g.DrawString(s.CalStatus, small, Brush(s.CalBusy ? Warn : Accent), new RectangleF(right.X + 24, ry, right.Width - 48, 50), wrap);
+            DrawCalibrationStatus(g, s.CalStatus, new RectangleF(right.X + 24, ry, right.Width - 48, 50), small, pill,
+                s.CalBusy || s.CalQuick, Accent);
             ry += 54;
-            ry = DeviceRow(g, small, pill, right, ry, "REFERENCE", s.CalRef, "dash:cal:ref:next");
-            ry = DeviceRow(g, small, pill, right, ry, "TARGET", s.CalTarget, "dash:cal:target:next");
-            Button(g, pill, new RectangleF(right.X + 24, ry + 2, right.Width - 48, 52), s.CalBusy ? "CANCEL" : "CALIBRATE (15 S)", !s.CalBusy, "cal:calibrate");
-            ry += 60;
-            ry = SwitchRow(g, body, right, ry, "Use calibration", s.CalEnabled, "dash:cal:use", 56);
-            ry = SwitchRow(g, body, right, ry, "Continuous calibration", s.CalContinuous, "dash:cal:cont", 56);
-            ry = SwitchRow(g, body, right, ry, "Hide that tracker from games", s.CalHide, "dash:cal:hide", 56);
+            RectangleF referenceField = DeviceDropdown(g, small, pill, right, ry, "REFERENCE", s.CalRef, "cal:ref");
+            ry += 62;
+            RectangleF targetField = DeviceDropdown(g, small, pill, right, ry, "TARGET", s.CalTarget, "cal:target");
+            ry += 62;
             float half = (right.Width - 48 - 12) / 2;
-            Stepper(g, small, pill, new RectangleF(right.X + 24, ry + 2, half, 48), "CHECK", s.CalCheck + " s", "dash:cal:check:-1", "dash:cal:check:1");
-            Stepper(g, small, pill, new RectangleF(right.X + 36 + half, ry + 2, half, 48), "LIMIT", s.CalMm.ToString("0") + " mm", "dash:cal:mm:-1", "dash:cal:mm:1");
+            RectangleF quickField = new RectangleF(right.X + 36 + half, ry + 2, half, 52);
+            Button(g, pill, new RectangleF(right.X + 24, ry + 2, half, 52), s.CalBusy ? "CANCEL" : "CALIBRATE (15 S)", !s.CalBusy && !s.CalQuick, "cal:calibrate", !s.CalQuick);
+            Button(g, pill, quickField, s.CalQuick ? "CANCEL ALIGNMENT" : "ALIGN TRACKER SET (3 S)", false,
+                s.CalQuick ? "dash:cal:quick:cancel" : "menu:cal:quick", !s.CalBusy);
+            ry += 60;
+            ry = SwitchRow(g, body, right, ry, "Use calibration", s.CalEnabled, "dash:cal:use", 46);
+            ry = SwitchRow(g, body, right, ry, "Continuous calibration", s.CalContinuous, "dash:cal:cont", 46);
+            ry = SwitchRow(g, body, right, ry, "Hide that tracker from games", s.CalHide, "dash:cal:hide", 46);
+            Stepper(g, small, pill, new RectangleF(right.X + 24, ry + 2, half, 48), "CHECK", s.CalCheck, s.CalCheck + " s", "dash:cal:check:-1", "dash:cal:check:1");
+            Stepper(g, small, pill, new RectangleF(right.X + 36 + half, ry + 2, half, 48), "LIMIT", s.CalMm, s.CalMm.ToString("0") + " mm", "dash:cal:mm:-1", "dash:cal:mm:1");
             ry += 58;
+            Stepper(g, small, pill, new RectangleF(right.X + 24, ry, right.Width - 48, 42),
+                "3-SECOND CONTACT OFFSET", s.CalQuickContactCm, s.CalQuickContactCm.ToString("0.#") + " cm",
+                "dash:cal:contact:lower", "dash:cal:contact:raise", !s.CalQuick);
+            ry += 48;
             bool armed = DateTime.Now < clearArmedUntil;
-            RectangleF clr = new RectangleF(right.X + 24, ry + 2, right.Width - 48, 48);
+            bool canEditOffset = !s.CalBusy && !s.CalQuick && !s.CalContinuous && s.CalOffsetSystem.Length > 0;
+            Button(g, pill, new RectangleF(right.X + 24, ry + 2, half, 48), "EDIT OFFSET", false, "menu:caloffset", canEditOffset);
+            RectangleF clr = new RectangleF(right.X + 36 + half, ry + 2, half, 48);
             bool ch = Hover(clr);
             FillRound(g, clr, 12, armed ? Danger : (ch ? CardHover : Bg), armed || ch ? Danger : Border);
             Center(g, armed ? "CLICK AGAIN TO CLEAR" : "CLEAR CALIBRATION", pill, armed ? Text : Danger, clr);
             AddHit(clr, armed ? "cal:clear" : "arm-clear");
+
+            if (openMenu == "cal:ref") RenderCalibrationMenu(g, small, pill, referenceField, s.CalReferences, s.CalRefSerial);
+            else if (openMenu == "cal:target") RenderCalibrationMenu(g, small, pill, targetField, s.CalTargets, s.CalTargetSerial);
+            else if (openMenu == "cal:quick") RenderCalibrationMenu(g, small, pill,
+                new RectangleF(right.X + 24, quickField.Y, right.Width - 48, quickField.Height), s.CalTrackers, "");
+            else if (openMenu == "caloffset")
+            {
+                if (canEditOffset) RenderCalibrationOffset(g, s, section, small, pill);
+                else openMenu = null;
+            }
+        }
+
+        double[] calibrationOffsetDraft;
+        string calibrationOffsetSystem;
+
+        void RenderCalibrationOffset(Graphics g, DashState s, Font title, Font small, Font pill)
+        {
+            if (calibrationOffsetDraft == null)
+            {
+                calibrationOffsetDraft = (double[])s.CalOffset.Clone();
+                calibrationOffsetSystem = s.CalOffsetSystem;
+            }
+            var screen = new RectangleF(0, -ContentY, W, H);
+            using (var shade = new SolidBrush(Color.FromArgb(135, Color.Black))) g.FillRectangle(shade, screen);
+            AddHitTop(screen, "menu:close");
+            var popup = new RectangleF(295, 205, 690, 322);
+            FillRound(g, popup, 14, Card, Accent);
+            AddHitTop(popup, "caloffset:inside");
+            g.DrawString("EDIT CALIBRATION OFFSET", title, Brush(Text), popup.X + 22, popup.Y + 18);
+            g.DrawString("Target tracking system · " + calibrationOffsetSystem, small, Brush(Muted), popup.X + 22, popup.Y + 52);
+            for (int i = 0; i < calibrationOffsetDraft.Length; i++)
+            {
+                int axis = i;
+                float x = popup.X + 22 + i / 3 * 330, y = popup.Y + 90 + i % 3 * 52;
+                g.DrawString(Calibrator.OffsetAxes[i] + (i < 3 ? " (m)" : " (°)"), small, Brush(Text), x, y + 8);
+                string value = calibrationOffsetDraft[i].ToString(i < 3 ? "0.00" : "0.#", CultureInfo.InvariantCulture);
+                DrawTextField(g, pill, new RectangleF(x + 106, y, 184, 40), "caloffset:value:" + i, "", value, 12, null, input =>
+                {
+                    double number;
+                    if ((double.TryParse(input, NumberStyles.Float, CultureInfo.InvariantCulture, out number) ||
+                         double.TryParse(input, NumberStyles.Float, CultureInfo.CurrentCulture, out number)) &&
+                        !double.IsNaN(number) && !double.IsInfinity(number))
+                    {
+                        double limit = Calibrator.OffsetLimit(axis);
+                        calibrationOffsetDraft[axis] = Math.Max(-limit, Math.Min(limit, number));
+                    }
+                }, top: true, display: value);
+            }
+            MenuButton(g, pill, new RectangleF(popup.Right - 379, popup.Bottom - 59, 148, 42), "CANCEL", "menu:close");
+            MenuButton(g, pill, new RectangleF(popup.Right - 212, popup.Bottom - 59, 190, 42), "APPLY OFFSET", "caloffset:apply");
+        }
+
+        void RenderCalibrationMenu(Graphics g, Font small, Font pill, RectangleF field, List<CalDevice> choices, string selected)
+        {
+            AddHitTop(new RectangleF(0, -ContentY, W, H), "menu:close");
+            const float rowHeight = 42;
+            int maxStart = Math.Max(0, choices.Count - MenuPageSize);
+            if (menuOffset < 0) menuOffset = choices.FindIndex(d => d.Serial == selected) - MenuPageSize / 2;
+            menuOffset = Math.Max(0, Math.Min(maxStart, menuOffset));
+            int visible = Math.Min(MenuPageSize, choices.Count - menuOffset);
+            float footer = choices.Count > MenuPageSize ? 50 : 0;
+            RectangleF list = new RectangleF(field.X, field.Bottom + 6, field.Width, Math.Max(1, visible) * rowHeight + 12 + footer);
+            using (SolidBrush shadow = new SolidBrush(Color.FromArgb(120, 0, 0, 0))) g.FillRectangle(shadow, list.X + 6, list.Y + 8, list.Width, list.Height);
+            FillRound(g, list, 12, Card, Accent);
+            if (choices.Count == 0)
+            {
+                Center(g, "No connected devices for this selection", small, Muted, list);
+                return;
+            }
+
+            using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center })
+                for (int i = 0; i < visible; i++)
+                {
+                    CalDevice device = choices[menuOffset + i];
+                    bool on = device.Serial == selected;
+                    RectangleF row = new RectangleF(list.X + 6, list.Y + 6 + i * rowHeight, list.Width - 12, rowHeight - 3);
+                    if (on || Hover(row)) FillRound(g, row, 8, on ? AccentDim : CardHover, on ? AccentDim : CardHover);
+                    if (on) Center(g, "✓", pill, Accent, new RectangleF(row.X + 4, row.Y, 30, row.Height));
+                    g.DrawString(device.DisplayName, small, Brush(on ? Accent : Text), new RectangleF(row.X + 38, row.Y, row.Width - 48, row.Height), one);
+                    AddHitTop(row, "dash:" + openMenu + ":set:" + Uri.EscapeDataString(device.Serial));
+                }
+            if (choices.Count > MenuPageSize) RenderMenuPages(g, small, pill, list, visible, choices.Count);
         }
 
         // ---- PLAYSPACE: space drag (left), gravity + space fix (right)
@@ -586,196 +1639,178 @@ namespace OscStats
             FillRound(g, left, 18, Card, Border);
             float y = left.Y + 18;
             g.DrawString("SPACE DRAG", section, Brush(Muted), left.X + 24, y); y += 40;
-            g.DrawString(s.SpStatus, body, Brush(s.SpStatus.StartsWith("Dragging") || s.SpStatus.StartsWith("Falling") ? Warn : Accent), left.X + 24, y); y += 48;
+            g.DrawString(s.SpStatus, body, Brush(s.SpStatus.StartsWith("Dragging") || s.SpStatus.StartsWith("Falling") ? Warn : Accent),
+                         new RectangleF(left.X + 24, y, left.Width - 48, 48)); y += 48;
             y = SwitchRow(g, body, left, y, "Space drag", s.SpDrag, "dash:space:drag");
-            Stepper(g, small, pill, new RectangleF(left.X + 24, y + 6, left.Width - 48, 52), "SENSITIVITY", s.SpSens.ToString("0.##") + "×", "dash:space:sens:-0.25", "dash:space:sens:0.25");
+            int sensitivityStep = SliderValue("space:sens", (int)Math.Round((s.SpSens - Config.MinDragSensitivity) / Config.DragSensitivityStep));
+            double sensitivity = Config.MinDragSensitivity + sensitivityStep * Config.DragSensitivityStep;
+            g.DrawString("SENSITIVITY", small, Brush(Muted), left.X + 24, y + 6);
+            DrawNumberField(g, pill, new RectangleF(left.Right - 120, y + 2, 96, 28), "space:sens", sensitivity, sensitivity.ToString("0.##") + "×");
+            DrawHeightRail(g, new RectangleF(left.X + 24, y + 32, left.Width - 48, 32), "space:sens",
+                (float)sensitivityStep / Config.DragSensitivitySteps, true, 0);
             y += 72;
-            Button(g, pill, new RectangleF(left.X + 24, y + 4, left.Width - 48, 64), "RESET SPACE", true, "space:reset");
-            y += 84;
-            Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 52), "STEAMVR KEYBINDS", false, "bindings");
-            y += 70;
+            float leftHalf = (left.Width - 48 - 12) / 2;
+            Button(g, pill, new RectangleF(left.X + 24, y + 4, leftHalf, 52), "RESET SPACE", true, "space:reset");
+            Button(g, pill, new RectangleF(left.Right - 24 - leftHalf, y + 4, leftHalf, 52), "STEAMVR KEYBINDS", false, "bindings");
+            g.DrawString("Hold to drag. Release to stop.", small, Brush(Muted), left.X + 24, y + 61);
+            y += 88;
+            y = SwitchRow(g, body, left, y, "Hide the boundary", s.SpHideBoundary, "dash:space:hideboundary", 46);
+            y = SwitchRow(g, body, left, y, "Mark the center", s.SpCenter, "dash:space:center", 46);
             // bed: lowered by the bed's height so lying on it puts you on the game's floor
             g.DrawString("BED HEIGHT", section, Brush(Muted), left.X + 24, y); y += 40;
             y = SwitchRow(g, body, left, y, "Use bed height", s.SpBed, "dash:space:bed", 56);
             float bh = (left.Width - 48 - 12) / 2;
-            Stepper(g, small, pill, new RectangleF(left.X + 24, y + 4, bh + 40, 52), "FLOOR AT", s.SpBedH.ToString("0.00") + " m", "dash:space:bedh:-0.01", "dash:space:bedh:0.01");
+            Stepper(g, small, pill, new RectangleF(left.X + 24, y + 4, bh + 40, 52), "FLOOR AT", s.SpBedH, s.SpBedH.ToString("0.00") + " m", "dash:space:bedh:-0.01", "dash:space:bedh:0.01");
             Button(g, pill, new RectangleF(left.X + 24 + bh + 52, y + 4, bh - 40, 52), "MEASURE", false, "space:bedmeasure");
             y += 62;
 
             RectangleF right = RightCard;
             FillRound(g, right, 18, Card, Border);
             float ry = right.Y + 18;
-            g.DrawString("GRAVITY", section, Brush(Muted), right.X + 24, ry); ry += 44;
-            ry = SwitchRow(g, body, right, ry, "Gravity", s.SpGravity, "dash:space:gravity");
-            Stepper(g, small, pill, new RectangleF(right.X + 24, ry + 6, right.Width - 48, 52), "STRENGTH", s.SpGrav.ToString("0.0") + " m/s²", "dash:space:grav:-0.5", "dash:space:grav:0.5");
-            ry += 80;
+            g.DrawString("GRAVITY", section, Brush(Muted), right.X + 24, ry); ry += 36;
+            ry = SwitchRow(g, body, right, ry, "Gravity", s.SpGravity, "dash:space:gravity", 46);
+            Stepper(g, small, pill, new RectangleF(right.X + 24, ry + 2, right.Width - 48, 48), "STRENGTH (m/s²)", s.SpGrav, s.SpGrav.ToString("0.0"), "dash:space:grav:-0.5", "dash:space:grav:0.5");
+            ry += 61;
             g.DrawString("SPACE FIX", section, Brush(Muted), right.X + 24, ry);
             Button(g, pill, new RectangleF(right.Right - 66, ry - 5, 42, 38), "?", false, "space-help");
-            ry += 40;
+            ry += 34;
+            ry = SwitchRow(g, body, right, ry, "Use both controllers for the floor", s.SpBothFloor, "dash:space:bothfloor", 48);
+            g.DrawString("Two-controller tracking may be slightly inaccurate.", small, Brush(Muted), right.X + 24, ry - 2);
+            ry += 29;
             float half = (right.Width - 48 - 12) / 2;
-            Button(g, pill, new RectangleF(right.X + 24, ry, half, 56), "FIX FLOOR", false, "space:fixfloor");
-            Button(g, pill, new RectangleF(right.X + 24 + half + 12, ry, half, 56), "CALIBRATE HEIGHT", false, "space:heightcal");
-            ry += 62;
-            string floorText = s.SpFloor.Length > 0 ? s.SpFloor : "Click, wait 2 seconds, then click the floor controller's trigger once";
-            bool floorBusy = floorText.StartsWith("Get") || floorText.StartsWith("Put") || floorText.StartsWith("Controller") || floorText.StartsWith("Floor captured") || floorText.StartsWith("Hold still");
-            bool floorError = floorText.StartsWith("Headset") || floorText.StartsWith("No controller") || floorText.StartsWith("SteamVR rejected") || floorText.StartsWith("That's");
-            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                g.DrawString(floorText, small, Brush(floorBusy ? Warn : floorError ? Danger : Muted), new RectangleF(right.X + 24, ry, right.Width - 48, 50), wrap);
+            Button(g, pill, new RectangleF(right.X + 24, ry, half, 48), "FIX FLOOR", false, "space:fixfloor");
+            Button(g, pill, new RectangleF(right.X + 24 + half + 12, ry, half, 48), "CALIBRATE HEIGHT", false, "space:heightcal");
+            ry += 54;
+            string floorText = s.SpFloor.Length > 0 ? s.SpFloor : s.SpBothFloor ? "Start Fix Floor, then place both controllers flat on the real floor." :
+                "After the countdown, click the trigger on the controller you placed on the floor.";
+            bool floorError = floorText.StartsWith("Headset") || floorText.StartsWith("No controller") || floorText.StartsWith("SteamVR rejected") ||
+                floorText.StartsWith("That's") || floorText.StartsWith("Both controllers were not");
+            DrawCalibrationStatus(g, floorText, new RectangleF(right.X + 24, ry, right.Width - 48, 50), small, pill,
+                s.SpCalActive || floorError, floorError ? Danger : Muted);
             ry += 54;
             if (s.SpCalActive)
             {
-                string progressLabel = s.SpStandPhase ? "STAND STRAIGHT" : s.SpTriggerDetected ? "TRIGGER CLICK DETECTED" : floorText.StartsWith("Get") ? "ARMING TRIGGER" : "WAITING FOR TRIGGER CLICK";
-                g.DrawString(progressLabel, small, Brush(s.SpTriggerDetected || s.SpStandPhase ? Warn : Muted), right.X + 24, ry);
+                string progressLabel = s.SpStandPhase ? "STAND STRAIGHT" : s.SpCapturingBoth ? "CONTROLLER FLOOR CAPTURE" :
+                    s.SpTriggerDetected ? "TRIGGER CLICK DETECTED" : floorText.Contains("ready in") ? "ARMING TRIGGER" : "WAITING FOR TRIGGER CLICK";
+                g.DrawString(progressLabel, small, Brush(s.SpTriggerDetected || s.SpStandPhase || s.SpCapturingBoth ? Warn : Muted), right.X + 24, ry);
                 string pct = Math.Max(0, Math.Min(100, s.SpCalProgress)) + "%";
                 SizeF ps = g.MeasureString(pct, small); g.DrawString(pct, small, Brush(Text), right.Right - 24 - ps.Width, ry);
                 RectangleF progress = new RectangleF(right.X + 24, ry + 27, right.Width - 48, 12);
                 FillRound(g, progress, 6, Off, Off);
                 float fill = progress.Width * Math.Max(0, Math.Min(100, s.SpCalProgress)) / 100f;
                 if (fill > 0) FillRound(g, new RectangleF(progress.X, progress.Y, Math.Max(12, fill), progress.Height), 6, Warn, Warn);
-                ry += 48;
             }
-            ry = SwitchRow(g, body, right, ry, "Hide the boundary", s.SpHideBoundary, "dash:space:hideboundary", 56);
-            ry = SwitchRow(g, body, right, ry, "Mark the center", s.SpCenter, "dash:space:center", 56);
-            ry = SwitchRow(g, body, right, ry, "Automatic height calibration", s.SpAutoHeight, "dash:space:autoheight", 56);
+            ry += 44; // Keep the height controls in place when the progress bar appears.
+            g.DrawString("FLOOR HEIGHT MODE", small, Brush(Muted), right.X + 24, ry + 10);
+            Chip(g, pill, new RectangleF(right.Right - 226, ry, 100, 38), "MANUAL", !s.SpAutoHeight, "dash:space:floormode:manual", !s.SpCalActive);
+            Chip(g, pill, new RectangleF(right.Right - 124, ry, 100, 38), "AUTO", s.SpAutoHeight, "dash:space:floormode:auto", !s.SpCalActive);
+            ry += 47;
+            bool canSetOffset = !s.SpAutoHeight && !s.SpCalActive;
+            int offsetStep = s.SpAutoHeight ? 200 : 200 - (int)Math.Round(s.SpHeightOffset * 100);
+            if (canSetOffset) offsetStep = SliderValue("flooroffset", offsetStep);
+            else sliderOverride.Remove("flooroffset");
+            double offset = (offsetStep - 200) / 100.0;
+            string offsetLabel = s.SpAutoHeight ? "FLOOR OFFSET · MANUAL ONLY" : "FLOOR OFFSET (0.01 m)";
+            g.DrawString(offsetLabel, small, Brush(Muted), right.X + 24, ry + 5);
+            var offsetField = new RectangleF(right.Right - 126, ry, 102, 28);
+            if (canSetOffset) DrawNumberField(g, pill, offsetField, "space:flooroffset", offset, Playspace.FormatFloorOffset(-offset));
+            else Center(g, s.SpAutoHeight ? "—" : Playspace.FormatFloorOffset(-offset), pill, Muted, offsetField);
+            DrawHeightRail(g, new RectangleF(right.X + 24, ry + 27, right.Width - 48, 23), "flooroffset",
+                offsetStep / 400f, canSetOffset, 0.5f);
+            ry += 54;
             double measured = s.SpMeasuredHeight;
-            g.DrawString("CALIBRATED HEIGHT", small, Brush(Muted), right.X + 24, ry + 2);
-            string sv = double.IsNaN(measured) ? "--" : measured.ToString("0.00", CultureInfo.InvariantCulture) + " m";
-            SizeF svs = g.MeasureString(sv, body); g.DrawString(sv, body, Brush(double.IsNaN(measured) ? Muted : Accent), right.Right - 24 - svs.Width, ry - 2);
-            RectangleF shHit = new RectangleF(right.X + 24, ry + 30, right.Width - 48, 42);
-            RectangleF strack = new RectangleF(shHit.X + 14, shHit.Y + shHit.Height / 2 - 6, shHit.Width - 28, 12);
-            if (!s.SpAutoHeight)
+            int savedHeight = double.IsNaN(measured) ? -1 : (int)Math.Round(measured * 100) - 50;
+            int step = s.SpCalActive ? savedHeight : SliderValue("standingheight", savedHeight);
+            double standing = step < 0 ? double.NaN : (step + 50) / 100.0;
+            g.DrawString("CALIBRATED STANDING HEIGHT", small, Brush(Muted), right.X + 24, ry + 5);
+            string sv = step < 0 ? "—" : standing.ToString("0.00") + " m";
+            RectangleF field = new RectangleF(right.Right - 126, ry, 102, 30);
+            if (s.SpCalActive) Center(g, sv, pill, Muted, field);
+            else DrawNumberField(g, pill, field, "space:standingheight", standing, sv);
+            DrawHeightRail(g, new RectangleF(right.X + 24, ry + 31, right.Width - 48, 28), "standingheight",
+                (step < 0 ? 110 : step) / 200f, !s.SpCalActive, 0);
+        }
+
+        void DrawHeightRail(Graphics g, RectangleF hit, string key, float value, bool enabled, float baseline)
+        {
+            RectangleF track = new RectangleF(hit.X + 12, hit.Y + 10, hit.Width - 24, 8);
+            FillRound(g, track, 4, Off, Off);
+            float origin = track.X + track.Width * baseline, end = track.X + track.Width * value;
+            Color color = enabled ? Accent : Muted;
+            if (Math.Abs(end - origin) >= 2)
+                FillRound(g, new RectangleF(Math.Min(end, origin), track.Y, Math.Abs(end - origin), track.Height), 4, color, color);
+            g.FillEllipse(Brush(enabled ? Text : Muted), end - 9, track.Y - 5, 18, 18);
+            if (enabled)
             {
-                sliderRects["calheight"] = strack;
-                AddHit(shHit, "slider:calheight");
-            }
-            FillRound(g, strack, 6, Off, Off);
-            double shownMeasured = double.IsNaN(measured) ? 1.60 : measured;
-            if (!s.SpAutoHeight)
-            {
-                KeyValuePair<int, DateTime> overrideValue;
-                if (sliderOverride.TryGetValue("calheight", out overrideValue) && (DateTime.Now - overrideValue.Value).TotalSeconds < 3)
-                    shownMeasured = (overrideValue.Key + 50) / 100.0;
-            }
-            {
-                float ratio = (float)Math.Max(0, Math.Min(1, (shownMeasured - 0.5) / 2.0));
-                float sfx = strack.X + strack.Width * ratio;
-                if (ratio > 0) FillRound(g, new RectangleF(strack.X, strack.Y, Math.Max(12, sfx - strack.X), strack.Height), 6, Accent, Accent);
-                using (SolidBrush sb = new SolidBrush(Text)) g.FillEllipse(sb, sfx - 12, strack.Y + strack.Height / 2 - 12, 24, 24);
+                sliderRects[key] = track;
+                AddHit(hit, "slider:" + key);
             }
         }
 
-        // ---- CHAT: speech to text + translator (left), status messages (right)
+        void DrawCalibrationStatus(Graphics g, string text, RectangleF bounds, Font small, Font bold, bool emphasize, Color resting)
+        {
+            if (emphasize)
+            {
+                Color accent = resting == Danger ? Danger : Warn;
+                FillRound(g, bounds, 8, Theme.Mix(Card, accent, 0.10), accent);
+                bounds.Inflate(-9, -2);
+            }
+            using (var format = new StringFormat { Trimming = StringTrimming.EllipsisWord, LineAlignment = StringAlignment.Center })
+                g.DrawString(text, emphasize ? bold : small, Brush(emphasize ? Text : resting), bounds, format);
+        }
+
+        // ---- CHAT: composer and transcript (left), status messages (right)
+        string chatDraft = "";
+
         void RenderChat(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
         {
-            RectangleF left = LeftCard;
+            RectangleF left = LeftCard, right = RightCard;
             FillRound(g, left, 18, Card, Border);
-            float y = left.Y + 18;
-            g.DrawString("SPEECH TO TEXT", section, Brush(Muted), left.X + 24, y); y += 40;
-            y = SwitchRow(g, body, left, y, "Listen", s.ChatListen, "dash:chat:listen", 50);
-            // microphone: a dropdown (the list opens over the page, below)
-            RectangleF micField;
-            using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center })
-            {
-                g.DrawString("MIC", small, Brush(Muted), left.X + 24, y + 12);
-                micField = new RectangleF(left.X + 74, y + 2, left.Right - 24 - (left.X + 74), 40);
-                bool open = openMenu == "mic";
-                FillRound(g, micField, 10, Hover(micField) || open ? CardHover : Bg, open ? Accent : Border);
-                g.DrawString(s.ChatMic, small, Brush(Text), new RectangleF(micField.X + 12, micField.Y, micField.Width - 52, micField.Height), one);
-                Center(g, open ? "▴" : "▾", pill, open ? Accent : Muted, new RectangleF(micField.Right - 40, micField.Y, 36, micField.Height));
-                AddHit(micField, "menu:mic");
-            }
-            y += 48;
-            y = SwitchRow(g, body, left, y, "Send to chatbox", s.ChatToChatbox, "dash:chat:tochat", 50);
-            y = SwitchRow(g, body, left, y, "Translate (" + s.ChatProvider + ")", s.ChatTranslate, "dash:chat:translate", 50);
-            g.DrawString("TO", small, Brush(Muted), left.X + 24, y + 12);
-            RectangleF change = new RectangleF(left.Right - 24 - 120, y + 2, 120, 40);
-            g.DrawString(s.ChatTo, body, Brush(s.ChatTranslate ? Text : Muted), left.X + 74, y + 6);
-            Button(g, pill, change, "CHANGE", false, "dash:chat:to:next");
-            y += 48;
-            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-            {
-                g.DrawString(s.ChatSpeechStatus, small, Brush(Muted), new RectangleF(left.X + 24, y, left.Width - 48, 48), wrap);
-                y += 52;
-                RectangleF box = new RectangleF(left.X + 24, y, left.Width - 48, left.Bottom - y - 20);
-                FillRound(g, box, 12, Bg, Border);
-                float ly = box.Y + 10;
-                // (emoji drawn as pictures, like the Discord popups)
-                if (s.ChatPartial.Length > 0) { ly += VrOverlay.RichText(g, "🎤 " + s.ChatPartial, small, Brush(Accent), new RectangleF(box.X + 14, ly, box.Width - 28, 60), 2, true) + 6; }
-                for (int i = s.ChatLines.Count - 1; i >= 0 && ly < box.Bottom - 30; i--)
-                    ly += VrOverlay.RichText(g, s.ChatLines[i], small, Brush(Text), new RectangleF(box.X + 14, ly, box.Width - 28, box.Bottom - ly - 8), 2, true) + 6;
-                if (s.ChatLines.Count == 0 && s.ChatPartial.Length == 0)
-                    g.DrawString("What you say shows up here.", small, Brush(Muted), box.X + 14, box.Y + 10);
-            }
-
-            RectangleF right = RightCard;
             FillRound(g, right, 18, Card, Border);
-            float ry = right.Y + 18;
-            g.DrawString("CHATBOX STATUS", section, Brush(Muted), right.X + 24, ry); ry += 44;
-            ry = SwitchRow(g, body, right, ry, "Show status messages", s.StatusOn, "dash:chat:status");
-            g.DrawString("NOW SHOWING", small, Brush(Muted), right.X + 24, ry + 4); ry += 32;
-            RectangleF now = new RectangleF(right.X + 24, ry, right.Width - 48, 150);
-            FillRound(g, now, 12, Bg, Border);
-            if (s.StatusNow.Length == 0) Center(g, "No status messages yet", body, Muted, now);
-            else
-            {
-                // centred vertically; emoji drawn as pictures
-                RectangleF tr = new RectangleF(now.X + 18, now.Y, now.Width - 36, now.Height);
-                float th = VrOverlay.RichText(g, s.StatusNow, body, Brush(Accent), tr, 4, false);
-                VrOverlay.RichText(g, s.StatusNow, body, Brush(Accent), new RectangleF(tr.X, now.Y + Math.Max(8, (now.Height - th) / 2), tr.Width, tr.Height), 4, true);
-            }
-            ry += 166;
-            Button(g, pill, new RectangleF(right.X + 24, ry, right.Width - 48, 56), "NEXT MESSAGE", false, "chat:status:next");
-            ry += 70;
-            Stepper(g, small, pill, new RectangleF(right.X + 24, ry, right.Width - 48, 52), "CHANGE EVERY", s.StatusSeconds + " s", "dash:chat:statussec:-5", "dash:chat:statussec:5");
-            ry += 66;
-            g.DrawString(s.StatusCount + " message" + (s.StatusCount == 1 ? "" : "s") + " · write them on the desktop window's Chat tab", small, Brush(Muted), right.X + 24, ry);
-            ry += 40;
-            // offline speech: how sure it must be before sending (fewer wrong words when higher)
-            Stepper(g, small, pill, new RectangleF(right.X + 24, ry, right.Width - 48, 52), "SPEECH ACCURACY FILTER", s.SpeechConf + "%", "dash:chat:conf:-10", "dash:chat:conf:10");
+            g.DrawString("CHAT MESSAGE", section, Brush(Muted), left.X + 24, left.Y + 20);
+            float y = left.Y + 65, width = left.Width - 48;
+            DrawTextField(g, body, new RectangleF(left.X + 24, y, width, 52), "text:chatmessage", "Type a message", chatDraft, 144,
+                value => chatDraft = value);
+            Button(g, pill, new RectangleF(left.X + 24, y + 66, width, 46), "SEND TO VRCHAT", true, "chat:submit", s.ChatboxOn);
+            g.DrawString("TRANSCRIPT", section, Brush(Muted), left.X + 24, y + 134);
+            var box = new RectangleF(left.X + 24, y + 172, width, left.Bottom - y - 196);
+            FillRound(g, box, 12, Bg, Border);
+            float line = box.Y + 12;
+            for (int i = s.ChatLines.Count - 1; i >= 0 && line < box.Bottom - 25; i--)
+                line += VrOverlay.RichText(g, s.ChatLines[i], small, Brush(Text),
+                    new RectangleF(box.X + 12, line, box.Width - 24, box.Bottom - line), 2, true) + 6;
 
-            // the open mic dropdown, drawn last so it's on top
-            if (openMenu == "mic")
-            {
-                AddHitTop(new RectangleF(0, -ContentY, W, H), "menu:close");   // a click anywhere else closes it
-                const float rowH = 50;
-                int count = Math.Max(1, s.ChatMics.Count);
-                float maxH = H - ContentY - (micField.Bottom + 6) - 16;
-                int visible = Math.Max(1, Math.Min(count, (int)(maxH / rowH)));
-                RectangleF list = new RectangleF(micField.X, micField.Bottom + 6, Math.Max(micField.Width, 520), visible * rowH + 12);
-                using (SolidBrush shadow = new SolidBrush(Color.FromArgb(120, 0, 0, 0))) g.FillRectangle(shadow, list.X + 6, list.Y + 8, list.Width, list.Height);
-                FillRound(g, list, 12, Card, Accent);
-                using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center })
-                    for (int i = 0; i < visible && i < s.ChatMics.Count; i++)
-                    {
-                        string name = s.ChatMics[i];
-                        RectangleF row = new RectangleF(list.X + 6, list.Y + 6 + i * rowH, list.Width - 12, rowH - 4);
-                        bool cur = name == s.ChatMic;
-                        if (Screen(row).Contains(mouse) || cur) FillRound(g, row, 8, cur ? AccentDim : CardHover, cur ? AccentDim : CardHover);
-                        g.DrawString((cur ? "✓  " : "     ") + name, small, Brush(cur ? Accent : Text), new RectangleF(row.X + 10, row.Y, row.Width - 20, row.Height), one);
-                        AddHitTop(row, "dash:chat:mic:set:" + name);
-                    }
-            }
+            g.DrawString("CHATBOX STATUS", section, Brush(Muted), right.X + 24, right.Y + 20);
+            float ry = SwitchRow(g, body, right, right.Y + 62, "Show status messages", s.StatusOn, "dash:chat:status", 50);
+            g.DrawString(s.StatusNow, small, Brush(Text), new RectangleF(right.X + 24, ry + 4, right.Width - 48, 64));
+            Button(g, pill, new RectangleF(right.X + 24, ry + 76, right.Width - 48, 44), "NEXT MESSAGE", false, "chat:status:next");
+            Stepper(g, small, pill, new RectangleF(right.X + 24, ry + 134, right.Width - 48, 52), "CHANGE EVERY", s.StatusSeconds,
+                s.StatusSeconds + " s", "dash:chat:statussec:-5", "dash:chat:statussec:5");
         }
 
-        // ---- DISCORD: mute / deafen / push-to-talk (left), popups + presence (right)
         void RenderDiscord(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
         {
             RectangleF left = LeftCard;
             FillRound(g, left, 18, Card, Border);
             float y = left.Y + 18;
             g.DrawString("VOICE", section, Brush(Muted), left.X + 24, y); y += 44;
+            y = SwitchRow(g, body, left, y, "Connect to Discord voice", s.DcVoiceEnabled, "dash:dc:voice", 52);
+            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+                g.DrawString(DiscordControl.InviteRequired, small, Brush(Warn), new RectangleF(left.X + 24, y, left.Width - 48, 55), wrap);
+            y += 58;
+            bool connected = s.DcVoiceEnabled && s.DcVoiceStatus == "Local RPC connected";
             string st = (s.DcDeafened ? "Deafened" : s.DcMuted ? "Muted" : "Unmuted") + (s.DcPttActive ? (s.DcTalking ? "  ·  TALKING" : "  ·  push-to-talk on") : "");
-            g.DrawString(st, body, Brush(s.DcDeafened || s.DcMuted ? Warn : Accent), left.X + 24, y); y += 50;
+            if (connected) g.DrawString(st, body, Brush(s.DcDeafened || s.DcMuted ? Warn : Accent), left.X + 24, y);
+            else using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+                g.DrawString(s.DcVoiceStatus, small, Brush(Muted), new RectangleF(left.X + 24, y, left.Width - 48, 56), wrap);
+            y += 62;
             float half = (left.Width - 48 - 12) / 2;
-            Button(g, pill, new RectangleF(left.X + 24, y, half, 72), s.DcMuted ? "UNMUTE" : "MUTE", s.DcMuted, "discord:mute");
-            Button(g, pill, new RectangleF(left.X + 36 + half, y, half, 72), s.DcDeafened ? "UNDEAFEN" : "DEAFEN", s.DcDeafened, "discord:deafen");
-            y += 92;
+            Button(g, pill, new RectangleF(left.X + 24, y, half, 58), s.DcMuted ? "UNMUTE" : "MUTE", s.DcMuted, "discord:mute", connected);
+            Button(g, pill, new RectangleF(left.X + 36 + half, y, half, 58), s.DcDeafened ? "UNDEAFEN" : "DEAFEN", s.DcDeafened, "discord:deafen", connected);
+            y += 72;
             y = SwitchRow(g, body, left, y, "Push-to-talk", s.DcPtt, "dash:dc:ptt");
             y = SwitchRow(g, body, left, y, "Auto push-to-talk in VR", s.DcAutoPtt, "dash:dc:autoptt");
-            y = SwitchRow(g, body, left, y, "Discord PTT follows SteamVR", s.DcPttFollowsSteamVr, "dash:dc:pttfollowsvr");
-            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                g.DrawString("Discord Local RPC: " + s.DcVoiceStatus, small, Brush(s.DcVoiceStatus.StartsWith("Local RPC connected") ? Accent : Warn),
-                    new RectangleF(left.X + 24, y + 6, left.Width - 48, left.Bottom - y - 14), wrap);
+            SwitchRow(g, body, left, y, "Discord PTT follows SteamVR", s.DcPttFollowsSteamVr, "dash:dc:pttfollowsvr");
 
             RectangleF right = RightCard;
             FillRound(g, right, 18, Card, Border);
@@ -786,7 +1821,7 @@ namespace OscStats
             ry = SwitchRow(g, body, right, ry, "Rich Presence", s.DcRpc, "dash:dc:rpc");
             float actionHalf = (right.Width - 48 - 12) / 2;
             Button(g, pill, new RectangleF(right.X + 24, ry + 6, actionHalf, 58), "TEST POPUP", false, "test-popup");
-            Button(g, pill, new RectangleF(right.X + 36 + actionHalf, ry + 6, actionHalf, 58), "RECONNECT RPC", false, "discord:reset");
+            Button(g, pill, new RectangleF(right.X + 36 + actionHalf, ry + 6, actionHalf, 58), "RECONNECT RPC", false, "discord:reset", s.DcVoiceEnabled);
             ry += 80;
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 g.DrawString(s.DcPopupStatus, small, Brush(Muted), new RectangleF(right.X + 24, ry, right.Width - 48, right.Bottom - ry - 12), wrap);
@@ -795,39 +1830,54 @@ namespace OscStats
         // ---- VRCHAT: crash relaunch + avatar height (left), invites (right)
         void RenderVrchat(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
         {
+            if (RosterOpen)
+            {
+                RenderRoster(g, s, section, body, small, pill);
+                return;
+            }
+            if (openMenu == "vrcautomation" || openMenu == "vrcsafety")
+            {
+                RenderVrcAutomation(g, s, section, body, small, pill);
+                return;
+            }
             RectangleF left = LeftCard;
             FillRound(g, left, 18, Card, Border);
             float y = left.Y + 18;
             g.DrawString("CRASH RELAUNCH", section, Brush(Muted), left.X + 24, y); y += 44;
-            y = SwitchRow(g, body, left, y, "Relaunch after a crash", s.VcRelaunch, "dash:vrc:relaunch");
+            y = SwitchRow(g, body, left, y, "Relaunch after a crash", s.VcRelaunch, "dash:vrc:relaunch", 46);
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 g.DrawString(s.VcRelaunchStatus + (s.VcLastWorld.Length > 0 ? "\nLast world: " + s.VcLastWorld : ""), small,
                     Brush(s.VcRelaunchStatus.StartsWith("VRChat crashed") || s.VcRelaunchStatus.StartsWith("Relaunching") ? Warn : Muted), new RectangleF(left.X + 24, y, left.Width - 48, 56), wrap);
+            y += 57;
+            Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 44), "REJOIN LAST INSTANCE", false, "vrc:rejoin");
             y += 62;
-            Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 56), "REJOIN LAST INSTANCE", false, "vrc:rejoin");
-            y += 80;
-            g.DrawString("AVATAR HEIGHT", section, Brush(Muted), left.X + 24, y); y += 44;
-            y = SwitchRow(g, body, left, y, "Read avatar height", s.VcAvatar, "dash:vrc:avatar");
-            using (Font big = new Font("Segoe UI Semibold", 40f, GraphicsUnit.Pixel))
+            g.DrawString("AVATAR HEIGHT", section, Brush(Muted), left.X + 24, y); y += 34;
+            y = SwitchRow(g, body, left, y, "Read avatar height", s.VcAvatar, "dash:vrc:avatar", 46);
+            using (Font big = new Font("Segoe UI Semibold", 33f, GraphicsUnit.Pixel))
                 g.DrawString(double.IsNaN(s.VcEye) ? "--" : s.VcEye.ToString("0.00") + " m", big, Brush(Accent), left.X + 24, y);
             using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString("eye height · " + s.VcAvatarStatus, small, Brush(Muted), new RectangleF(left.X + 24, y + 58, left.Width - 48, 26), one);
-            y += 92;
+                g.DrawString("eye height · " + s.VcAvatarStatus, small, Brush(Muted), new RectangleF(left.X + 24, y + 45, left.Width - 48, 26), one);
+            y += 73;
             // VRChat's native OSC endpoint uses target eye height in metres.
-            int hv = SliderValue("vrcheight", (int)Math.Round((s.VcHeightMeters - 0.05) / 0.01));
-            double shownMetres = Math.Round(0.05 + Math.Max(0, Math.Min(995, hv)) * 0.01, 2);
-            y = SwitchRow(g, body, left, y, "Set avatar height  " + shownMetres.ToString("0.00") + " m", s.VcHeightOn, "dash:vrc:heighton", 52);
+            int hv = SliderValue("vrcheight", (int)Math.Round((s.VcHeightMeters - Config.MinVrcHeight) / 0.01));
+            double shownMetres = Math.Round(Config.MinVrcHeight + Math.Max(0, Math.Min(Config.VrcHeightSteps, hv)) * 0.01, 2);
+            float heightRow = y;
+            y = SwitchRow(g, body, left, y, "Enforce avatar height", s.VcHeightOn, "dash:vrc:heighton", 52);
+            DrawNumberField(g, pill, new RectangleF(left.Right - 218, heightRow + 7, 96, 34), "vrc:height", shownMetres, shownMetres.ToString("0.00") + " m", true);
             // drag slider, like the Tracking page's
             RectangleF hit = new RectangleF(left.X + 24, y - 4, left.Width - 48, 48);
             RectangleF track = new RectangleF(hit.X + 14, hit.Y + hit.Height / 2 - 6, hit.Width - 28, 12);
             FillRound(g, track, 6, Off, Off);
-            float fx = track.X + track.Width * hv / 995f;
+            float fx = track.X + track.Width * hv / Config.VrcHeightSteps;
             Color hc = s.VcHeightOn ? Accent : Muted;
             if (hv > 0) FillRound(g, new RectangleF(track.X, track.Y, Math.Max(12, fx - track.X), track.Height), 6, hc, hc);
             float kk = Hover(hit) || dragSlider == "vrcheight" ? 34 : 30;
             using (SolidBrush b = new SolidBrush(Text)) g.FillEllipse(b, fx - kk / 2, track.Y + track.Height / 2 - kk / 2, kk, kk);
             sliderRects["vrcheight"] = track;
             AddHit(hit, "slider:vrcheight");
+            y += 55;
+            Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 44), "OPEN VRCFACETRACKING", false, "dash:vrc:facetracking");
+            g.DrawString(s.VrcFaceStatus, small, Brush(Muted), new RectangleF(left.X + 24, y + 49, left.Width - 48, 48));
 
             RectangleF right = RightCard;
             FillRound(g, right, 18, Card, Border);
@@ -849,46 +1899,56 @@ namespace OscStats
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 g.DrawString(s.VcInviteStatus.Length > 0 ? s.VcInviteStatus : s.VcFriendsStatus, small, Brush(Muted),
                     new RectangleF(right.X + 24, ry, right.Width - 48, 48), wrap);
+            Button(g, pill, new RectangleF(right.X + 24, ry + 62, right.Width - 48, 44), "SLEEP AND EXIT AVATAR", false, "menu:vrcautomation");
+            var accountMenu = new RectangleF(right.X + 24, ry + 118, right.Width - 48, 44);
+            Button(g, pill, accountMenu, "SWITCH SAVED ACCOUNT", false, "menu:vrcaccounts", s.VcSavedAccounts.Length > 0);
+            Button(g, pill, new RectangleF(right.X + 24, ry + 174, right.Width - 48, 44), "INSTANCE PLAYERS", true, "menu:roster");
+            if (openMenu == "vrcaccounts")
+            {
+                AddHitTop(new RectangleF(0, -ContentY, W, H), "menu:close");
+                var list = new RectangleF(accountMenu.X, accountMenu.Y - s.VcSavedAccounts.Length * 44 - 18, accountMenu.Width, s.VcSavedAccounts.Length * 44 + 12);
+                FillRound(g, list, 12, Card, Accent);
+                for (int i = 0; i < s.VcSavedAccounts.Length; i++)
+                {
+                    var account = s.VcSavedAccounts[i];
+                    MenuButton(g, pill, new RectangleF(list.X + 6, list.Y + 6 + i * 44, list.Width - 12, 40),
+                        (account.Key == s.VcUserId ? "✓  " : "") + account.Value, "dash:vrc:account:use:" + Uri.EscapeDataString(account.Key));
+                }
+            }
 
             // Draw the editable friend list last so it sits above the rest of the page.
             if (friendsOpen)
             {
                 AddHitTop(new RectangleF(0, -ContentY, W, H), "menu:close");
-                const float rowH = 48;
-                const int perPage = 5;
-                int maxStart = Math.Max(0, s.VcFriends.Count - perPage);
-                friendOffset = Math.Max(0, Math.Min(maxStart, friendOffset));
-                int start = friendOffset;
-                int visible = Math.Min(perPage, Math.Max(0, s.VcFriends.Count - start));
-                float footerH = s.VcFriends.Count > perPage ? 50 : 0;
-                RectangleF list = new RectangleF(friendField.X, friendField.Bottom + 6, friendField.Width, Math.Max(rowH + 12, visible * rowH + 12 + footerH));
+                const float rowH = 37, searchH = 47;
+                List<string> friends = s.VcFriends.FindAll(entry => TwitchStreaming.Matches(entry, friendQuery));
+                int maxStart = Math.Max(0, friends.Count - MenuPageSize);
+                menuOffset = Math.Max(0, Math.Min(maxStart, menuOffset));
+                int start = menuOffset;
+                int visible = Math.Min(MenuPageSize, friends.Count - start);
+                float footerH = friends.Count > MenuPageSize ? 50 : 0;
+                RectangleF list = new RectangleF(friendField.X, friendField.Bottom + 6, friendField.Width, searchH + Math.Max(rowH + 12, visible * rowH + 12 + footerH));
                 using (SolidBrush shadow = new SolidBrush(Color.FromArgb(120, 0, 0, 0))) g.FillRectangle(shadow, list.X + 6, list.Y + 8, list.Width, list.Height);
                 FillRound(g, list, 12, Card, Accent);
-                if (s.VcFriends.Count == 0)
-                    g.DrawString(s.VcFriendsStatus, small, Brush(Muted), new RectangleF(list.X + 16, list.Y + 12, list.Width - 32, rowH), new StringFormat { Trimming = StringTrimming.EllipsisCharacter });
+                DrawTextField(g, small, new RectangleF(list.X + 8, list.Y + 7, list.Width - 16, 38), "text:friends", "Search VRChat friends",
+                    friendQuery, 80, value => { friendQuery = value; menuOffset = 0; }, top: true);
+                if (friends.Count == 0)
+                    g.DrawString(s.VcFriends.Count == 0 ? s.VcFriendsStatus : "No matching friends.", small, Brush(Muted), list.X + 16, list.Y + searchH + 12);
                 else
                     using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center })
                         for (int i = 0; i < visible; i++)
                         {
-                            string entry = s.VcFriends[start + i];
+                            string entry = friends[start + i];
                             int bar = entry.IndexOf('|');
                             string id = bar > 0 ? entry.Substring(0, bar) : (entry.StartsWith("usr_") ? entry : "");
                             string name = bar > 0 ? entry.Substring(bar + 1) : entry;
                             bool on = s.VcWhitelist.Exists(w => EntryMatches(w, id, name));
-                            RectangleF row = new RectangleF(list.X + 6, list.Y + 6 + i * rowH, list.Width - 12, rowH - 3);
+                            RectangleF row = new RectangleF(list.X + 6, list.Y + searchH + 6 + i * rowH, list.Width - 12, rowH - 3);
                             if (Screen(row).Contains(mouse) || on) FillRound(g, row, 8, on ? AccentDim : CardHover, on ? AccentDim : CardHover);
                             g.DrawString((on ? "✓  " : "     ") + name, small, Brush(on ? Accent : Text), new RectangleF(row.X + 10, row.Y, row.Width - 20, row.Height), one);
-                            AddHitTop(row, "dash:vrc:friend:" + Uri.EscapeDataString(entry));
+                            AddHitTop(row, "dash:vrc:friend:" + s.VcUserId + ":" + Uri.EscapeDataString(entry));
                         }
-                if (s.VcFriends.Count > perPage)
-                {
-                    float fy = list.Bottom - 46;
-                    RectangleF prev = new RectangleF(list.X + 8, fy, 120, 38);
-                    RectangleF next = new RectangleF(list.Right - 128, fy, 120, 38);
-                    if (friendOffset > 0) { FillRound(g, prev, 8, CardHover, Border); Center(g, "‹ PREV", pill, Text, prev); AddHitTop(prev, "friendpage:prev"); }
-                    if (friendOffset < maxStart) { FillRound(g, next, 8, CardHover, Border); Center(g, "NEXT ›", pill, Text, next); AddHitTop(next, "friendpage:next"); }
-                    Center(g, (start + 1) + "–" + (start + visible) + " / " + s.VcFriends.Count, small, Muted, new RectangleF(prev.Right, fy, next.X - prev.Right, 38));
-                }
+                if (friends.Count > MenuPageSize) RenderMenuPages(g, small, pill, list, visible, friends.Count);
             }
         }
 
@@ -903,6 +1963,143 @@ namespace OscStats
         }
 
         // ---- OPTIONS: app (left), colors (right)
+        internal static readonly string[] PlayerActions = { "mute", "unmute", "hideAvatar", "showAvatar", "block", "unblock" };
+        internal static readonly string[] PlayerActionLabels = { "Mute", "Unmute", "Hide avatar", "Show avatar", "Block", "Unblock" };
+        string rosterConfirmation;
+        DateTime rosterConfirmationUntil;
+
+        void RenderRoster(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
+        {
+            RectangleF left = LeftCard, right = RightCard;
+            FillRound(g, left, 18, Card, Border);
+            FillRound(g, right, 18, Card, Border);
+            float x = left.X + 24, width = left.Width - 48, y = left.Y + 20;
+            g.DrawString("INSTANCE PLAYERS · " + s.RosterPlayers.Length, section, Brush(Text), x, y);
+            g.DrawString(s.RosterWorld.Length == 0 ? "Current VRChat lobby" : s.RosterWorld, small, Brush(Muted), x, y + 34);
+            const int rows = 9;
+            int start = Math.Max(0, Math.Min(menuOffset, s.RosterPlayers.Length - rows));
+            menuOffset = start;
+            y += 75;
+            if (s.RosterPlayers.Length == 0) g.DrawString("Join an instance to see its players.", body, Brush(Muted), x, y);
+            for (int i = start; i < Math.Min(s.RosterPlayers.Length, start + rows); i++)
+            {
+                InstancePlayer player = s.RosterPlayers[i];
+                var row = new RectangleF(x, y + (i - start) * 46, width, 40);
+                bool selected = s.RosterPlayerId == player.Id;
+                FillRound(g, row, 8, selected ? AccentDim : Hover(row) ? CardHover : Bg, selected ? Accent : Border);
+                g.DrawString(player.Name, body, Brush(selected ? Accent : Text), row.X + 12, row.Y + 7);
+                AddHit(row, "dash:vrc:roster:select:" + Uri.EscapeDataString(player.Id));
+            }
+            if (s.RosterPlayers.Length > rows)
+            {
+                var track = new RectangleF(left.Right - 17, y, 5, rows * 46 - 6);
+                float height = track.Height * rows / s.RosterPlayers.Length;
+                FillRound(g, track, 2, Bg, Bg);
+                FillRound(g, new RectangleF(track.X, track.Y + (track.Height - height) * start / (s.RosterPlayers.Length - rows),
+                    track.Width, height), 2, Accent, Accent);
+                Button(g, pill, new RectangleF(x, left.Bottom - 83, 120, 34), "Previous", false, "menupage:prev", start > 0);
+                Button(g, pill, new RectangleF(x + width - 120, left.Bottom - 83, 120, 34), "Next", false, "menupage:next", start + rows < s.RosterPlayers.Length);
+            }
+            Button(g, pill, new RectangleF(x, left.Bottom - 43, width, 32), "BACK TO VRCHAT", false, "menu:close");
+
+            x = right.X + 24; width = right.Width - 48; y = right.Y + 20;
+            InstancePlayer selectedPlayer = Array.Find(s.RosterPlayers, p => p.Id == s.RosterPlayerId);
+            g.DrawString(selectedPlayer == null ? "PLAYER PROFILE" : selectedPlayer.Name, section, Brush(Text), x, y);
+            if (selectedPlayer == null)
+            {
+                g.DrawString("Select a player to view their profile.", body, Brush(Muted), x, y + 52);
+                return;
+            }
+            InstanceProfile profile = s.RosterPlayer;
+            string avatar = selectedPlayer.Avatar.Length != 0 ? selectedPlayer.Avatar : profile == null ? "" : profile.AvatarId;
+            g.DrawString("Avatar · " + (avatar.Length == 0 ? "Unavailable" : avatar), small, Brush(Muted),
+                new RectangleF(x, y + 41, width, 37));
+            g.DrawString("ABOUT", small, Brush(Muted), x, y + 93);
+            string about = profile == null ? s.RosterStatus : profile.About.Length == 0 ? "No bio shared." : profile.About;
+            using (var wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+                g.DrawString(about, body, Brush(Text), new RectangleF(x, y + 123, width, 160), wrap);
+            bool canAct = s.VcLoggedIn && s.VcUserId != selectedPlayer.Id;
+            string prefix = "dash:vrc:roster:action:" + Uri.EscapeDataString(selectedPlayer.Id) + ":";
+            bool listed = s.VcWhitelist.Exists(e => e.Split('|')[0] == selectedPlayer.Id);
+            Button(g, pill, new RectangleF(x, y + 305, width, 40), listed ? "REMOVE FROM AUTO-ACCEPT LIST" : "ADD TO AUTO-ACCEPT LIST",
+                false, "dash:vrc:friend:" + s.VcUserId + ":" + Uri.EscapeDataString(selectedPlayer.Id + "|" + selectedPlayer.Name), canAct);
+            string friendAction = profile != null && profile.Friend ? "unfriend" : "friend";
+            Button(g, pill, new RectangleF(x, y + 355, width, 40), ConfirmLabel(prefix + friendAction, friendAction == "unfriend" ? "UNFRIEND" : "SEND FRIEND REQUEST"),
+                false, prefix + friendAction, canAct);
+            float cellWidth = (width - 12) / 2;
+            for (int i = 0; i < PlayerActions.Length; i++)
+            {
+                string command = prefix + PlayerActions[i];
+                Button(g, pill, new RectangleF(x + (i % 2) * (cellWidth + 12), y + 407 + (i / 2) * 43, cellWidth, 36),
+                    ConfirmLabel(command, PlayerActionLabels[i]), false, command, canAct);
+            }
+            g.DrawString(s.RosterStatus, small, Brush(Muted), new RectangleF(x, y + 546, width, 48));
+        }
+
+        string ConfirmLabel(string command, string label)
+        {
+            return rosterConfirmation == command && DateTime.UtcNow < rosterConfirmationUntil ? "Click again to confirm" : label;
+        }
+
+        string safetyPresetDraft = "";
+        void RenderVrcAutomation(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
+        {
+            RectangleF left = LeftCard, right = RightCard;
+            FillRound(g, left, 18, Card, Border);
+            FillRound(g, right, 18, Card, Border);
+            float x = left.X + 24, y = left.Y + 20, width = left.Width - 48;
+            g.DrawString("SLEEP DETECTION", section, Brush(Text), x, y);
+            y = SwitchRow(g, body, left, y + 48, "Detect sleep", s.SleepEnabled, "dash:vrc:sleep", 51);
+            int idle = SliderValue("vrcidle", s.IdleMinutes - 15);
+            int wake = SliderValue("vrcwake", s.WakeSeconds - 5);
+            g.DrawString("Show silent prompt after " + (idle + 15) + " min", small, Brush(Text), x, y);
+            DrawHeightRail(g, new RectangleF(x, y + 26, width, 35), "vrcidle", idle / 45f, true, 0);
+            y += 76;
+            g.DrawString("Wake after " + (wake + 5) + " sec of movement", small, Brush(Text), x, y);
+            DrawHeightRail(g, new RectangleF(x, y + 26, width, 35), "vrcwake", wake / 115f, true, 0);
+            y = SwitchRow(g, body, left, y + 76, "Change VRChat status", s.SleepStatusEnabled, "dash:vrc:sleepstatus", 52);
+            Button(g, pill, new RectangleF(x, y + 4, width, 42), VrcSleepMonitor.StatusNames[s.SleepColor], false, "dash:vrc:automation:color");
+            y = SwitchRow(g, body, left, y + 62, "Mute microphone while asleep", s.SleepMute, "dash:vrc:sleepmute", 54);
+            g.DrawString(s.VrcAutomationStatus, small, Brush(Muted), new RectangleF(x, y + 7, width, 62));
+
+            x = right.X + 24; y = right.Y + 20; width = right.Width - 48;
+            g.DrawString("EXIT AVATAR", section, Brush(Text), x, y);
+            y = SwitchRow(g, body, right, y + 48, "Switch avatar on exit", s.AutoAvatar, "dash:vrc:exitavatar", 51);
+            DrawTextField(g, small, new RectangleF(x, y + 4, width, 45), "exit-avatar", "Avatar ID", s.ExitAvatar, 42, null,
+                value => { if (value != s.ExitAvatar) lock (Actions) Actions.Enqueue("dash:vrc:automation:avatar:" + Uri.EscapeDataString(value)); });
+            Button(g, pill, new RectangleF(x, y + 67, width, 42), "USE CURRENT AVATAR", false, "dash:vrc:automation:current");
+            g.DrawString("VRChat sign-in is required for status and avatar changes.", small, Brush(Muted), new RectangleF(x, y + 117, width, 48));
+            y += 173;
+            g.DrawString("PLAYER SAFETY PRESETS", section, Brush(Text), x, y);
+            var safetyField = new RectangleF(x, y + 36, width, 40);
+            DrawTextField(g, small, new RectangleF(x, y + 87, width - 142, 42), "name-safety-preset", "New preset name",
+                safetyPresetDraft, 48, value => safetyPresetDraft = value);
+            Button(g, pill, new RectangleF(x + width - 130, y + 87, 130, 42), "SAVE CURRENT", false,
+                "dash:vrc:safety:save:" + Uri.EscapeDataString(safetyPresetDraft.Trim()));
+            Button(g, pill, new RectangleF(x, y + 140, width, 41), "APPLY PRESET · CLICK TWICE", false, "dash:vrc:safety:apply", s.SafetyPresets.Length > 0);
+            g.DrawString(s.SafetyStatus.Length == 0 ? "Close VRChat before applying a preset." : s.SafetyStatus, small, Brush(Muted),
+                new RectangleF(x, y + 189, width, 46));
+            string selected = s.SelectedSafetyPreset.Length == 0 ? "Choose a preset" : s.SelectedSafetyPreset;
+            Button(g, pill, safetyField, s.SafetyPresets.Length == 0 ? "No saved presets" : selected + " ▾", false, "menu:vrcsafety", s.SafetyPresets.Length > 0);
+            Button(g, pill, new RectangleF(x, right.Bottom - 59, width, 42), "BACK TO VRCHAT", false, "menu:close");
+            if (openMenu == "vrcsafety")
+            {
+                AddHitTop(new RectangleF(0, -ContentY, W, H), "menu:close");
+                var list = new RectangleF(safetyField.X, right.Y + 32, width, 338);
+                FillRound(g, list, 12, Card, Accent);
+                int start = Math.Min(menuOffset, Math.Max(0, ((s.SafetyPresets.Length - 1) / MenuPageSize) * MenuPageSize));
+                for (int i = 0; i < MenuPageSize && start + i < s.SafetyPresets.Length; i++)
+                {
+                    string name = s.SafetyPresets[start + i];
+                    MenuButton(g, pill, new RectangleF(x + 8, list.Y + 8 + i * 32, width - 16, 30),
+                        (name == s.SelectedSafetyPreset ? "✓  " : "") + name, "dash:vrc:safety:select:" + Uri.EscapeDataString(name));
+                }
+                if (start > 0) MenuButton(g, pill, new RectangleF(x + 10, list.Bottom - 45, 150, 36), "Previous", "menupage:prev");
+                if (start + MenuPageSize < s.SafetyPresets.Length)
+                    MenuButton(g, pill, new RectangleF(x + width - 160, list.Bottom - 45, 150, 36), "Next", "menupage:next");
+            }
+        }
+
         void RenderOptions(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
         {
             RectangleF left = LeftCard;
@@ -914,39 +2111,321 @@ namespace OscStats
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 g.DrawString("Automatically checks for new versions and prompts in desktop and VR. Nothing installs until you accept.", small, Brush(Muted), new RectangleF(left.X + 24, y, left.Width - 48, 48), wrap);
             y += 52;
-            Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 54), "CHECK FOR UPDATES NOW", false, "dash:opt:checknow");
-            y += 64;
+            Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 48), "CHECK FOR UPDATES NOW", false, "dash:opt:checknow");
+            y += 54;
             g.DrawString(s.UpdateStatus, small, Brush(Muted), new RectangleF(left.X + 24, y, left.Width - 48, 30)); y += 36;
-            Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 54), "STEAMVR KEYBINDS", false, "bindings");
-            y += 70;
-            g.DrawString("OSC Stats " + s.Version, body, Brush(Text), left.X + 24, y + 4);
+            float actionWidth = (left.Width - 48 - 12) / 2;
+            Button(g, pill, new RectangleF(left.X + 24, y, actionWidth, 48), "STEAMVR KEYBINDS", false, "bindings");
+            Button(g, pill, new RectangleF(left.Right - 24 - actionWidth, y, actionWidth, 48), "OPEN LOGS FOLDER", false, "dash:opt:openlogs");
+            y += 60;
+            g.DrawString("TRACKING DRIVERS", small, Brush(Muted), left.X + 24, y); y += 32;
+            bool driversIdle = s.InstallingDriver == Engine.DriverInstall.None;
+            string calibration = s.InstallingDriver == Engine.DriverInstall.Calibration ? "CHECKING CALIBRATION DRIVER…" :
+                s.ExternalCalibrationDriver ? "CHECK EXISTING CALIBRATION DRIVER" : s.CalibrationDriverInstalled ? "REPAIR CALIBRATION DRIVER" : "INSTALL CALIBRATION DRIVER";
+            Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 48), calibration, false, "tracking:space:install", driversIdle);
+            y += 56;
+            string drag = s.InstallingDriver == Engine.DriverInstall.SpaceDrag ? "INSTALLING SPACE DRAG DRIVER…" :
+                s.SpaceDragDriverInstalled ? "REPAIR SPACE DRAG DRIVER" : "INSTALL SPACE DRAG DRIVER";
+            Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 48), drag, false, "tracking:drag:install", driversIdle);
+            y += 54;
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                g.DrawString("Everything else (OSC, FPS, sensors, the log) is on the desktop window's Options tab.", small, Brush(Muted),
-                    new RectangleF(left.X + 24, y + 44, left.Width - 48, left.Bottom - y - 52), wrap);
+                g.DrawString(s.DriverInstallStatus, small, Brush(Muted), new RectangleF(left.X + 24, y, left.Width - 48, 46), wrap);
+            g.DrawString("OSC Stats " + s.Version, small, Brush(Text), left.X + 24, left.Bottom - 32);
+            SwitchRow(g, small, left, left.Bottom - 141, "Desktop administrator mode", s.DesktopAdmin, "dash:opt:desktopadmin", 47);
+            g.DrawString("Restart OSC Stats to apply", small, Brush(Muted), left.X + 24, left.Bottom - 87);
 
             RectangleF right = RightCard;
             FillRound(g, right, 18, Card, Border);
             float ry = right.Y + 18;
-            g.DrawString("ACCENT COLOR", section, Brush(Muted), right.X + 24, ry); ry += 50;
-            if (!dragColorWheel && wheelHex != null && (string.Equals(s.ColAccent, wheelHex, StringComparison.OrdinalIgnoreCase) || (DateTime.Now - wheelSentAt).TotalSeconds > 1)) wheelHex = null;
-            if (colorWheel == null) colorWheel = MakeColorWheel(300);
-            RectangleF wheel = new RectangleF(right.X + (right.Width - 300) / 2, ry, 300, 300);
-            g.DrawImage(colorWheel, wheel);
-            colorWheelScreen = Screen(wheel); AddHit(wheel, "colorwheel");
-            Color selected = Theme.FromHex(wheelHex ?? s.ColAccent, Accent);
-            double hue, sat, val; ToHsv(selected, out hue, out sat, out val);
-            double rad = hue * Math.PI / 180, rr = sat * wheel.Width / 2;
-            float mx = wheel.X + wheel.Width / 2 + (float)(Math.Cos(rad) * rr), my = wheel.Y + wheel.Height / 2 + (float)(Math.Sin(rad) * rr);
-            using (Pen dark = new Pen(Color.FromArgb(220, 0, 0, 0), 7)) g.DrawEllipse(dark, mx - 12, my - 12, 24, 24);
-            using (Pen light = new Pen(Color.White, 3)) g.DrawEllipse(light, mx - 12, my - 12, 24, 24);
-            ry += 314;
-            Center(g, wheelHex ?? s.ColAccent.ToUpperInvariant(), pill, selected, new RectangleF(right.X + 24, ry, right.Width - 48, 34));
+            g.DrawString("APPEARANCE", section, Brush(Muted), right.X + 24, ry); ry += 44;
+            ry = SwitchRow(g, body, right, ry, "Light mode", s.LightTheme, s.LightTheme ? "dash:opt:theme:dark" : "dash:opt:theme:light");
+            const int wheelSize = 260;
+            RectangleF wheel = new RectangleF(right.X + (right.Width - wheelSize) / 2, ry, wheelSize, wheelSize);
+            string accent = DrawColorWheel(g, wheel, s.ColAccent, "dash:opt:accent:", Accent);
+            ry += wheelSize + 14;
+            Center(g, accent.ToUpperInvariant(), pill, Text, new RectangleF(right.X + 24, ry, right.Width - 48, 34));
             ry += 42;
             Button(g, pill, new RectangleF(right.X + 24, ry, right.Width - 48, 56), "RESET COLORS", false, "dash:opt:colors:reset");
             ry += 72;
+            g.DrawString("APP MAINTENANCE", small, Brush(Muted), right.X + 24, ry);
+            ry += 28;
+            float width = (right.Width - 48 - 24) / 3;
+            Button(g, pill, new RectangleF(right.X + 24, ry, width, 44), "REINSTALL", false, "maintenance:Reinstall");
+            Button(g, pill, new RectangleF(right.X + 36 + width, ry, width, 44), "REPAIR", false, "maintenance:Repair");
+            Button(g, pill, new RectangleF(right.X + 48 + width * 2, ry, width, 44), "UNINSTALL", false, "maintenance:Uninstall");
+        }
+
+        void RenderStreaming(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
+        {
+            sliderRects.Clear();
+            if (s.StreamAttach != streamSliderAttach)
+            {
+                streamSliderAttach = s.StreamAttach;
+                foreach (string axis in StreamAxes) sliderOverride.Remove("stream:" + axis);
+            }
+            RectangleF left = LeftCard, right = RightCard;
+            FillRound(g, left, 18, Card, Border);
+            FillRound(g, right, 18, Card, Border);
+            float y = left.Y + 18;
+            g.DrawString("TWITCH CHAT", section, Brush(Muted), left.X + 24, y);
+            y += 32;
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                g.DrawString("Changes this panel right away. Background, panel and text colors, and the desktop window: Options → Colors.", small, Brush(Muted),
-                    new RectangleF(right.X + 24, ry, right.Width - 48, right.Bottom - ry - 12), wrap);
+                g.DrawString(s.Twitch.Status, small, Brush(Text), new RectangleF(left.X + 24, y, left.Width - 48, 45), wrap);
+            y += 46;
+            string auth = s.Twitch.SigningIn ? "CANCEL SIGN-IN" : s.Twitch.Login.Length > 0 ? "SIGN OUT OF TWITCH" : "SIGN IN TO TWITCH";
+            float authWidth = s.StreamRedeemAuthorization ? (left.Width - 60) / 2 : left.Width - 48;
+            Button(g, pill, new RectangleF(left.X + 24, y, authWidth, 40), auth, true, "dash:stream:auth");
+            if (s.StreamRedeemAuthorization)
+                Button(g, pill, new RectangleF(left.X + 36 + authWidth, y, authWidth, 40), "AUTHORIZE TWITCH", false, "dash:stream:redeemauth");
+            y += 44;
+            y = SwitchRow(g, body, left, y, "Show Twitch chat overlay", s.StreamOverlay, "dash:stream:overlay", 45);
+            float leftX = left.X + 24, width = left.Width - 48;
+            DrawTextField(g, small, new RectangleF(leftX, y, width, 39), "text:channel", "Twitch channel", s.StreamChannel, 26,
+                null, value =>
+                {
+                    if (value != s.StreamChannel)
+                        lock (Actions) Actions.Enqueue("dash:stream:text:channel:" + Uri.EscapeDataString(value));
+                });
+            y += 46;
+            DrawTextField(g, small, new RectangleF(leftX, y, width, 39), "text:chat", "Search Twitch chat", streamQuery, 100, value => streamQuery = value);
+            y += 46;
+            RectangleF modButton = new RectangleF(leftX, y, 164, 42);
+            float toolWidth = (width - modButton.Width - 24) / 3;
+            Button(g, pill, modButton, "MODERATION ▾", false, "menu:moderation");
+            Button(g, pill, new RectangleF(modButton.Right + 8, y, toolWidth, 42), "MOD USERS", false, "menu:grantmod");
+            Button(g, pill, new RectangleF(modButton.Right + 16 + toolWidth, y, toolWidth, 42), "ALERTS", false, "menu:streamalerts");
+            Button(g, pill, new RectangleF(modButton.Right + 24 + 2 * toolWidth, y, toolWidth, 42), "TESTS", false, "menu:streamtests");
+            y += 48;
+            if (s.StreamModerationStatus.Length > 0)
+            {
+                g.DrawString(s.StreamModerationStatus, small, Brush(Muted), new RectangleF(leftX, y, width, 42));
+                y += 42;
+            }
+            TwitchChatEntry[] chat = Array.FindAll(s.Twitch.Entries, line => line.Matches(streamQuery));
+            messageModerationTargets.Clear();
+            FillRound(g, new RectangleF(leftX, y, width, left.Bottom - y - 10), 10, TwitchChatPaint.Panel, Border);
+            for (int i = Math.Max(0, chat.Length - (int)((left.Bottom - y - 12) / 43)); i < chat.Length; i++, y += 43)
+            {
+                var entry = chat[i];
+                var row = new RectangleF(leftX + 3, y + 2, width - 6, 40);
+                TwitchChatter target = entry.MessageId.Length == 0 ? null : Array.Find(s.Twitch.Chatters, chatter => chatter.Id == entry.User);
+                if (target != null)
+                {
+                    messageModerationTargets[entry.MessageId] = target;
+                    AddHit(row, "modmsg:" + entry.MessageId);
+                    if (Hover(row)) FillRound(g, row, 6, Theme.Mix(TwitchChatPaint.Panel, Color.White, 0.13), Border);
+                }
+                TwitchChatPaint.Draw(g, row, entry, small);
+            }
+            if (chat.Length == 0 && streamQuery.Trim().Length != 0) g.DrawString("No matching messages.", small, Brush(Muted), leftX, y);
+
+            y = right.Y + 18;
+            g.DrawString("CHAT OVERLAY", section, Brush(Muted), right.X + 24, y);
+            using (var fontLabel = new StringFormat { Alignment = StringAlignment.Far, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter })
+                g.DrawString(s.StreamFont, small, Brush(Muted), new RectangleF(right.X + 230, y + 2, right.Width - 254, 28), fontLabel);
+            y += 43;
+            float attachWidth = (right.Width - 64) / 3;
+            string[] targets = { "hmd", "leftHand", "rightHand" };
+            string[] targetLabels = { "HEADSET", "LEFT HAND", "RIGHT HAND" };
+            for (int i = 0; i < targets.Length; i++)
+                Chip(g, pill, new RectangleF(right.X + 24 + i * (attachWidth + 8), y, attachWidth, 39),
+                    targetLabels[i], s.StreamAttach == targets[i], "dash:stream:attach:" + targets[i]);
+            y += 49;
+            Config.Placement p = s.StreamPlacement;
+            int[] values = { (int)Math.Round((p.X + 1) * 100), (int)Math.Round((p.Y + 1) * 100), (int)Math.Round((p.Z + 1) * 100),
+                (int)Math.Round(p.Pitch + 180), (int)Math.Round(p.Yaw + 180), (int)Math.Round(p.Roll + 180),
+                (int)Math.Round(p.Width * 100) - 3, s.StreamFontSize - 16, (int)Math.Round(s.StreamHeight * 100) - 10 };
+            string[] labels = { "X · Side", "Y · Position", "Z · Distance", "Pitch", "Yaw", "Roll", "Width", "Font size", "Height" };
+            for (int i = 0; i < labels.Length; i++, y += 49)
+            {
+                string key = "stream:" + StreamAxes[i];
+                int steps = StreamSteps(i);
+                int value = Math.Max(0, Math.Min(steps, SliderValue(key, values[i])));
+                double number = i < 3 ? value / 100.0 - 1 : i < 6 ? value - 180 : i == 6 ? (value + 3) / 100.0 :
+                    i == 7 ? value + 16 : (value + 10) / 100.0;
+                string display = i < 3 || i == 6 || i == 8 ? number.ToString("0.00") + " m" : i < 6 ? number + "°" : number + " px";
+                g.DrawString(labels[i], small, Brush(Text), right.X + 24, y);
+                DrawNumberField(g, pill, new RectangleF(right.Right - 126, y - 5, 102, 28), key, number, display);
+                RectangleF hit = new RectangleF(right.X + 24, y + 23, right.Width - 48, 25);
+                RectangleF rail = new RectangleF(hit.X + 11, hit.Y + 10, hit.Width - 22, 9);
+                FillRound(g, rail, 4.5f, Off, Off);
+                float end = rail.X + rail.Width * value / steps;
+                if (value > 0) FillRound(g, new RectangleF(rail.X, rail.Y, Math.Max(9, end - rail.X), rail.Height), 4.5f, Accent, Accent);
+                using (var knob = new SolidBrush(Text)) g.FillEllipse(knob, end - 10, hit.Y + 4, 20, 20);
+                sliderRects[key] = rail;
+                AddHit(hit, "slider:" + key);
+            }
+            Stepper(g, small, pill, new RectangleF(right.X + 24, y + 8, right.Width - 48, 46), "BACKGROUND OPACITY",
+                s.StreamBackgroundOpacity, s.StreamBackgroundOpacity + "%", "dash:stream:background:-5", "dash:stream:background:5");
+            if (openMenu == "moderation") RenderModeration(g, s, new RectangleF(modButton.X, modButton.Y, width, modButton.Height), small, pill);
+            if (openMenu == "grantmod") RenderGrantModerator(g, s, section, small, pill);
+            if (openMenu == "streamalerts") RenderStreamAlerts(g, s, section, body, pill);
+            if (openMenu == "streamtests") RenderStreamTests(g, section, small, pill);
+            if (moderationTarget != null) RenderModerationPopup(g, s, section, small, pill);
+        }
+
+        void RenderStreamTests(Graphics g, Font title, Font small, Font pill)
+        {
+            var screen = new RectangleF(0, -ContentY, W, H);
+            using (var shade = new SolidBrush(Color.FromArgb(135, Color.Black))) g.FillRectangle(shade, screen);
+            AddHitTop(screen, "menu:close");
+            var popup = new RectangleF(348, 151, 584, 516);
+            FillRound(g, popup, 14, Card, Accent);
+            AddHitTop(popup, "streamtests:inside");
+            g.DrawString("TWITCH TESTS", title, Brush(Text), popup.X + 24, popup.Y + 18);
+            for (int i = 0; i < TwitchStreaming.Tests.Length; i++)
+            {
+                var test = TwitchStreaming.Tests[i];
+                float y = popup.Y + 57 + 44 * i;
+                g.DrawString(test.Label, small, Brush(Text), popup.X + 24, y + 8);
+                MenuButton(g, pill, new RectangleF(popup.Right - 280, y, 124, 36), "TEST CHAT", "dash:stream:test:chat:" + i);
+                if (test.PopupTitle.Length > 0)
+                    MenuButton(g, pill, new RectangleF(popup.Right - 146, y, 122, 36), "TEST POPUP", "dash:stream:test:popup:" + i);
+            }
+            MenuButton(g, pill, new RectangleF(popup.Right - 146, popup.Bottom - 49, 122, 36), "DONE", "menu:close");
+        }
+
+        void RenderStreamAlerts(Graphics g, DashState s, Font title, Font body, Font pill)
+        {
+            var screen = new RectangleF(0, -ContentY, W, H);
+            using (var shade = new SolidBrush(Color.FromArgb(135, Color.Black))) g.FillRectangle(shade, screen);
+            AddHitTop(screen, "menu:close");
+            var popup = new RectangleF(374, 224, 532, 333);
+            FillRound(g, popup, 14, Card, Accent);
+            AddHitTop(popup, "streamalerts:inside");
+            g.DrawString("TWITCH NOTIFICATION POPUPS", title, Brush(Text), popup.X + 24, popup.Y + 18);
+            for (int i = 0; i < TwitchStreaming.AlertKeys.Length; i++)
+            {
+                var row = new RectangleF(popup.X + 18, popup.Y + 58 + 51 * i, popup.Width - 36, 45);
+                g.DrawString(TwitchStreaming.AlertLabels[i], body, Brush(Text), row.X + 8, row.Y + 8);
+                DrawSwitch(g, new RectangleF(row.Right - 78, row.Y + 4, 72, 36),
+                    (s.StreamAlertPopups & (TwitchActivity)(1 << i)) != 0);
+                AddHitTop(row, "dash:stream:alert:" + TwitchStreaming.AlertKeys[i]);
+            }
+            MenuButton(g, pill, new RectangleF(popup.Right - 152, popup.Bottom - 58, 128, 42), "DONE", "menu:close");
+        }
+
+        void RenderGrantModerator(Graphics g, DashState s, Font title, Font small, Font pill)
+        {
+            var screen = new RectangleF(0, -ContentY, W, H);
+            using (var shadow = new SolidBrush(Color.FromArgb(135, Color.Black))) g.FillRectangle(shadow, screen);
+            AddHitTop(screen, "menu:close");
+            var popup = new RectangleF(374, 270, 532, 230);
+            FillRound(g, popup, 14, Card, Accent);
+            AddHitTop(popup, "grantmod:inside");
+            float x = popup.X + 18;
+            g.DrawString("MOD USERS", title, Brush(Text), x, popup.Y + 16);
+            if (s.StreamRoleAccess == TwitchRoleAccess.Ready && grantChannel.Length == 0) grantChannel = s.Twitch.Channel;
+            if (s.StreamRoleAccess == TwitchRoleAccess.Ready && grantChannel == s.Twitch.Channel && grantChannel.Length > 0)
+            {
+                g.DrawString("Add a moderator to #" + grantChannel, small, Brush(Muted), x, popup.Y + 53);
+                DrawTextField(g, small, new RectangleF(x, popup.Y + 84, popup.Width - 36, 40), "text:grantmod", "Twitch username",
+                    grantUsername, 26, value => { grantUsername = value; grantError = ""; }, top: true);
+                g.DrawString(grantError, small, Brush(Danger), x, popup.Y + 132);
+                MenuButton(g, pill, new RectangleF(x, popup.Bottom - 60, 245, 42), "ADD MODERATOR", "grantmod:add");
+            }
+            else
+            {
+                bool authorize = s.StreamRoleAccess == TwitchRoleAccess.Authorize;
+                string hint = authorize ? TwitchStreaming.RoleAuthorizeHint : TwitchStreaming.RoleConnectHint;
+                g.DrawString(hint, small, Brush(Muted), new RectangleF(x, popup.Y + 63, popup.Width - 36, 80));
+                if (authorize) MenuButton(g, pill, new RectangleF(x, popup.Bottom - 60, 245, 42), "AUTHORIZE TWITCH", "grantmod:authorize");
+            }
+            MenuButton(g, pill, new RectangleF(popup.Right - 172, popup.Bottom - 60, 154, 42), "CLOSE", "menu:close");
+        }
+
+        void RenderModeration(Graphics g, DashState s, RectangleF button, Font small, Font pill)
+        {
+            const float rowH = 37, searchH = 47;
+            moderationChoices = Array.FindAll(s.Twitch.Chatters, chatter => chatter.Matches(moderationQuery));
+            Array.Sort(moderationChoices, (a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
+            int count = moderationChoices.Length;
+            menuOffset = Math.Max(0, Math.Min(menuOffset, count - MenuPageSize));
+            int visible = Math.Min(MenuPageSize, count - menuOffset);
+            float height = searchH + Math.Max(rowH + 12, visible * rowH + 12 + (count > MenuPageSize ? 50 : 0));
+            RectangleF list = new RectangleF(button.X, Math.Min(button.Bottom + 5, LeftCard.Bottom - height), button.Width, height);
+            AddHitTop(new RectangleF(0, -ContentY, W, H), "menu:close");
+            FillRound(g, list, 12, Card, Accent);
+            DrawTextField(g, small, new RectangleF(list.X + 8, list.Y + 7, list.Width - 16, 38), "text:mod", "Search Twitch chatters",
+                moderationQuery, 80, value => { moderationQuery = value; menuOffset = 0; }, top: true);
+            if (count == 0) g.DrawString(s.Twitch.Chatters.Length == 0 ? "No recent chatters." : "No matching chatters.", small, Brush(Muted), list.X + 16, list.Y + searchH + 9);
+            for (int i = 0; i < visible; i++)
+            {
+                TwitchChatter chatter = moderationChoices[menuOffset + i];
+                RectangleF row = new RectangleF(list.X + 8, list.Y + searchH + 6 + i * rowH, list.Width - 16, rowH - 3);
+                MenuButton(g, small, row, chatter.Name, "moduser:" + chatter.Id);
+            }
+            if (count > MenuPageSize) RenderMenuPages(g, small, pill, list, visible, count);
+        }
+
+        readonly Dictionary<string, TwitchChatter> messageModerationTargets = new Dictionary<string, TwitchChatter>(StringComparer.Ordinal);
+        string moderationMessageId = "";
+
+        void OpenMessageModeration(string id)
+        {
+            TwitchChatter target;
+            if (messageModerationTargets.TryGetValue(id, out target)) SelectModerationTarget(target, id);
+        }
+
+        void OpenModeration(string id)
+        {
+            TwitchChatter target = Array.Find(moderationChoices, chatter => chatter.Id == id);
+            if (target != null) SelectModerationTarget(target, "");
+        }
+
+        void SelectModerationTarget(TwitchChatter target, string messageId)
+        {
+            moderationTarget = target;
+            moderationMessageId = messageId;
+            openMenu = null;
+            timeoutText = TwitchStreaming.DefaultTimeout;
+            moderationError = "";
+        }
+
+        void SendModeration(bool ban)
+        {
+            if (moderationTarget == null) return;
+            int seconds = 0;
+            if (!ban && !TwitchStreaming.TryTimeout(timeoutText, out seconds))
+            { moderationError = "Enter 1–1,209,600 seconds."; return; }
+            SendUserModeration(seconds);
+        }
+
+        void SendUserModeration(int seconds)
+        {
+            if (moderationTarget == null) return;
+            lock (Actions) Actions.Enqueue("dash:stream:moderate:" + moderationTarget.ChannelId + ":" + moderationTarget.Id + ":" + seconds);
+            moderationTarget = null;
+        }
+
+        void RenderModerationPopup(Graphics g, DashState s, Font title, Font small, Font pill)
+        {
+            if (Array.Find(s.Twitch.Chatters, chatter => chatter.Id == moderationTarget.Id && chatter.ChannelId == moderationTarget.ChannelId) == null)
+            { BlurText(); moderationTarget = null; return; }
+            var screen = new RectangleF(0, -ContentY, W, H);
+            using (var shadow = new SolidBrush(Color.FromArgb(135, Color.Black))) g.FillRectangle(shadow, screen);
+            AddHitTop(screen, "mod:close");
+            var popup = new RectangleF(374, 237, 532, 294);
+            FillRound(g, popup, 14, Card, Accent);
+            AddHitTop(popup, "mod:inside");
+            g.DrawString(moderationTarget.Name + " · #" + s.Twitch.Channel, title, Brush(Text), popup.X + 18, popup.Y + 16);
+            g.DrawString("Timeout in seconds", small, Brush(Muted), popup.X + 18, popup.Y + 56);
+            DrawTextField(g, small, new RectangleF(popup.X + 18, popup.Y + 83, popup.Width - 36, 40), "text:timeout", "Seconds", timeoutText,
+                7, value => timeoutText = value, top: true);
+            g.DrawString(moderationError, small, Brush(Danger), popup.X + 18, popup.Y + 133);
+            MenuButton(g, pill, new RectangleF(popup.X + 18, popup.Y + 181, 140, 44), "TIMEOUT", "mod:timeout");
+            MenuButton(g, pill, new RectangleF(popup.X + 170, popup.Y + 181, 140, 44), "BAN", "mod:ban");
+            MenuButton(g, pill, new RectangleF(popup.X + 322, popup.Y + 181, 192, 44), "UNTIMEOUT / UNBAN", "mod:untimeout");
+            if (moderationMessageId.Length > 0 && Array.Exists(s.Twitch.Entries, line => line.MessageId == moderationMessageId))
+                MenuButton(g, pill, new RectangleF(popup.X + 18, popup.Y + 235, 200, 44), "DELETE MESSAGE", "mod:delete");
+            MenuButton(g, pill, new RectangleF(popup.Right - 168, popup.Y + 235, 150, 44), "CANCEL", "mod:close");
+        }
+
+        void MenuButton(Graphics g, Font font, RectangleF bounds, string label, string action)
+        {
+            FillRound(g, bounds, 8, Hover(bounds) ? AccentDim : CardHover, Border);
+            Center(g, label, font, action == "mod:ban" ? Danger : Text, bounds);
+            AddHitTop(bounds, action);
         }
 
         // ---- building blocks
@@ -960,41 +2439,56 @@ namespace OscStats
             return y + h + 6;
         }
 
-        void Button(Graphics g, Font f, RectangleF r, string text, bool primary, string action)
+        void Button(Graphics g, Font f, RectangleF r, string text, bool primary, string action, bool enabled = true)
         {
-            bool hov = Hover(r);
+            bool hov = enabled && Hover(r);
             FillRound(g, r, 12, primary ? Accent : (hov ? CardHover : Bg), primary ? Accent : (hov ? Accent : Border));
-            Center(g, text, f, primary ? Bg : Text, r);
-            AddHit(r, action);
+            Center(g, text, f, !enabled ? Muted : primary ? Bg : Text, r);
+            if (enabled) AddHit(r, action);
         }
 
-        void Chip(Graphics g, Font f, RectangleF r, string text, bool on, string action)
+        void Chip(Graphics g, Font f, RectangleF r, string text, bool on, string action, bool enabled = true)
         {
-            FillRound(g, r, 10, on ? AccentDim : (Hover(r) ? CardHover : Bg), on ? Accent : Border);
+            FillRound(g, r, 10, on ? AccentDim : (enabled && Hover(r) ? CardHover : Bg), on ? Accent : Border);
             Center(g, text, f, on ? Accent : Muted, r);
-            AddHit(r, action);
+            if (enabled) AddHit(r, action);
         }
 
         // "LABEL  [-]  value  [+]"
-        void Stepper(Graphics g, Font small, Font pill, RectangleF r, string label, string value, string minus, string plus)
+        void Stepper(Graphics g, Font small, Font pill, RectangleF r, string label, double number, string value, string minus, string plus, bool enabled = true)
         {
             FillRound(g, r, 12, Bg, Border);
             g.DrawString(label, small, Brush(Muted), r.X + 12, r.Y + (r.Height - small.Height) / 2);
             RectangleF p = new RectangleF(r.Right - 44, r.Y + 4, 40, r.Height - 8), m = new RectangleF(p.X - 124, p.Y, 40, p.Height);
-            Button(g, pill, m, "−", false, minus);
-            Button(g, pill, p, "+", false, plus);
-            Center(g, value, pill, Accent, new RectangleF(m.Right, r.Y, p.X - m.Right, r.Height));
+            Button(g, pill, m, "−", false, minus, enabled);
+            Button(g, pill, p, "+", false, plus, enabled);
+            RectangleF field = new RectangleF(m.Right + 4, m.Y, p.X - m.Right - 8, m.Height);
+            if (enabled) DrawNumberField(g, small, field, minus.Substring(5, minus.LastIndexOf(':') - 5), number, value);
+            else Center(g, value, small, Muted, field);
         }
 
-        float DeviceRow(Graphics g, Font small, Font pill, RectangleF card, float y, string label, string device, string action)
+        RectangleF DeviceDropdown(Graphics g, Font small, Font pill, RectangleF card, float y, string label, string device, string menu)
         {
             g.DrawString(label, small, Brush(Muted), card.X + 24, y);
-            RectangleF change = new RectangleF(card.Right - 24 - 120, y + 22, 120, 40);
-            using (Font df = new Font("Segoe UI", 19f, GraphicsUnit.Pixel))
+            RectangleF field = new RectangleF(card.X + 24, y + 22, card.Width - 48, 40);
+            bool open = openMenu == menu;
+            FillRound(g, field, 10, open || Hover(field) ? CardHover : Bg, open ? Accent : Border);
             using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center })
-                g.DrawString(device.Length > 0 ? device : "none", df, Brush(device.Length > 0 ? Text : Muted), new RectangleF(card.X + 24, y + 22, change.X - card.X - 34, 44), one);
-            Button(g, pill, change, "CHANGE", false, action);
-            return y + 68;
+                g.DrawString(device.Length > 0 ? device : "Select a device", small, Brush(device.Length > 0 ? Text : Muted),
+                    new RectangleF(field.X + 12, field.Y, field.Width - 56, field.Height), one);
+            Center(g, open ? "▴" : "▾", pill, open ? Accent : Muted, new RectangleF(field.Right - 40, field.Y, 36, field.Height));
+            AddHit(field, "menu:" + menu);
+            return field;
+        }
+
+        void RenderMenuPages(Graphics g, Font small, Font pill, RectangleF list, int visible, int count)
+        {
+            float fy = list.Bottom - 46;
+            RectangleF prev = new RectangleF(list.X + 8, fy, 120, 38);
+            RectangleF next = new RectangleF(list.Right - 128, fy, 120, 38);
+            if (menuOffset > 0) { FillRound(g, prev, 8, CardHover, Border); Center(g, "‹ PREV", pill, Text, prev); AddHitTop(prev, "menupage:prev"); }
+            if (menuOffset + visible < count) { FillRound(g, next, 8, CardHover, Border); Center(g, "NEXT ›", pill, Text, next); AddHitTop(next, "menupage:next"); }
+            Center(g, (menuOffset + 1) + "–" + (menuOffset + visible) + " / " + count, small, Muted, new RectangleF(prev.Right, fy, next.X - prev.Right, 38));
         }
 
         void DrawSwitch(Graphics g, RectangleF r, bool on)
@@ -1005,7 +2499,55 @@ namespace OscStats
                 g.FillEllipse(b, on ? r.Right - k - 5 : r.X + 5, r.Y + 5, k, k);
         }
 
-        static Bitmap MakeColorWheel(int size)
+        string DrawColorWheel(Graphics g, RectangleF wheel, string saved, string action, Color fallback)
+        {
+            if (wheelAction != action || (!dragColorWheel && wheelHex != null &&
+                (string.Equals(saved, wheelHex, StringComparison.OrdinalIgnoreCase) || (DateTime.Now - wheelSentAt).TotalSeconds > 1)))
+                wheelHex = null;
+            wheelAction = action;
+            if (colorWheel == null) colorWheel = MakeColorWheel(300);
+            g.DrawImage(colorWheel, wheel);
+            colorWheelScreen = Screen(wheel);
+            AddHit(wheel, "colorwheel");
+
+            string hex = wheelHex ?? saved;
+            if (!string.IsNullOrEmpty(hex))
+            {
+                double hue, saturation, value;
+                ToHsv(Theme.FromHex(hex, fallback), out hue, out saturation, out value);
+                double angle = hue * Math.PI / 180;
+                double distance = saturation * wheel.Width / 2;
+                float x = wheel.X + wheel.Width / 2 + (float)(Math.Cos(angle) * distance);
+                float y = wheel.Y + wheel.Height / 2 + (float)(Math.Sin(angle) * distance);
+                float size = wheel.Width >= 200 ? 24 : 18;
+                using (Pen dark = new Pen(Color.FromArgb(220, 0, 0, 0), 6))
+                    g.DrawEllipse(dark, x - size / 2, y - size / 2, size, size);
+                using (Pen light = new Pen(Color.White, 3))
+                    g.DrawEllipse(light, x - size / 2, y - size / 2, size, size);
+            }
+            return hex ?? "";
+        }
+
+        void DrawKeyBrightness(Graphics g, RectangleF strip, Color keyColor)
+        {
+            double hue, saturation, value;
+            ToHsv(keyColor, out hue, out saturation, out value);
+            if (value > 0 && !dragColorWheel)
+            {
+                keyboardHue = hue;
+                keyboardSaturation = saturation;
+            }
+            using (var gradient = new LinearGradientBrush(strip, FromHsv(keyboardHue, keyboardSaturation, 1), Color.Black, 90f))
+                g.FillRectangle(gradient, strip);
+            using (var edge = new Pen(Border, 1)) g.DrawRectangle(edge, strip.X, strip.Y, strip.Width, strip.Height);
+            float y = strip.Y + (float)(1 - value) * strip.Height;
+            using (var dark = new Pen(Color.Black, 5)) g.DrawLine(dark, strip.Left - 3, y, strip.Right + 3, y);
+            using (var light = new Pen(Color.White, 2)) g.DrawLine(light, strip.Left - 3, y, strip.Right + 3, y);
+            brightnessScreen = Screen(strip);
+            AddHit(strip, "keybrightness");
+        }
+
+        internal static Bitmap MakeColorWheel(int size)
         {
             Bitmap bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
             double radius = size / 2.0;
@@ -1019,7 +2561,7 @@ namespace OscStats
             return bmp;
         }
 
-        static Color FromHsv(double h, double s, double v)
+        internal static Color FromHsv(double h, double s, double v)
         {
             double c = v * s, x = c * (1 - Math.Abs((h / 60) % 2 - 1)), m = v - c, r = 0, g = 0, b = 0;
             if (h < 60) { r = c; g = x; } else if (h < 120) { r = x; g = c; } else if (h < 180) { g = c; b = x; }
@@ -1027,7 +2569,7 @@ namespace OscStats
             return Color.FromArgb(255, (int)Math.Round((r + m) * 255), (int)Math.Round((g + m) * 255), (int)Math.Round((b + m) * 255));
         }
 
-        static void ToHsv(Color c, out double h, out double s, out double v)
+        internal static void ToHsv(Color c, out double h, out double s, out double v)
         {
             double r = c.R / 255.0, g = c.G / 255.0, b = c.B / 255.0, max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b)), d = max - min;
             h = 0; if (d > 0) { if (max == r) h = 60 * (((g - b) / d) % 6); else if (max == g) h = 60 * ((b - r) / d + 2); else h = 60 * ((r - g) / d + 4); if (h < 0) h += 360; }

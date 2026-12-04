@@ -1,0 +1,112 @@
+{
+  "action_manifest_version": 0,
+  "bindings": {
+    "/actions/oscstats": {
+      "sources": [
+        {
+          "path": "/user/hand/left/input/grip",
+          "mode": "trigger",
+          "parameters": {
+            "click_activate_threshold": "0.55",
+            "click_deactivate_threshold": "0.45"
+          },
+          "inputs": {
+            "click": {
+              "output": "/actions/oscstats/in/keyboardgripleft"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/grip",
+          "mode": "trigger",
+          "parameters": {
+            "click_activate_threshold": "0.55",
+            "click_deactivate_threshold": "0.45"
+          },
+          "inputs": {
+            "click": {
+              "output": "/actions/oscstats/in/keyboardgripright"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/left/input/thumbstick",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/oscstats/in/togglechatbox"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/thumbstick",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/oscstats/in/toggleoverlay"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/trigger",
+          "mode": "trigger",
+          "parameters": {
+            "click_activate_threshold": "0.55",
+            "click_deactivate_threshold": "0.45"
+          },
+          "inputs": {
+            "click": {
+              "output": "/actions/oscstats/in/calibrationclick"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/left/input/trigger",
+          "mode": "trigger",
+          "parameters": {
+            "click_activate_threshold": "0.55",
+            "click_deactivate_threshold": "0.45"
+          },
+          "inputs": {
+            "click": {
+              "output": "/actions/oscstats/in/calibrationclick"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/left/input/y",
+          "mode": "button",
+          "inputs": {
+            "double": {
+              "output": "/actions/oscstats/in/spacereset"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/left/input/x",
+          "mode": "button",
+          "inputs": {
+            "long": { "output": "/actions/oscstats/in/instanceplayers" }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/b",
+          "mode": "button",
+          "inputs": {
+            "double": {
+              "output": "/actions/oscstats/in/spacedragright"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "controller_type": "frame_controller",
+  "description": "Left stick click: chatbox stats on/off. Right stick click: show/hide the stats overlay.",
+  "name": "OSC Stats defaults",
+  "category": "steamvr_input",
+  "app_key": "oscstats.overlay",
+  "options": {
+    "mirror": false
+  }
+}

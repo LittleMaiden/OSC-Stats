@@ -18,33 +18,79 @@ namespace OscStats
     {
         public const string DefaultAppId = "1577685157668724766";
         public const string DefaultRedirectUri = "http://127.0.0.1/callback";
+        public const string InviteRequired = "You must be invited to the Discord application as an App Tester before using voice controls.";
+        public const string ConnectionOff = "Discord voice connection is off.";
 
         public string AppId = DefaultAppId;
         public bool AutoPtt, ManualPtt, PttFollowsSteamVr;
         public volatile bool Muted, Deafened;
         public volatile bool PttActive, Talking;
-        public volatile string Status = "connecting to Discord…";
+        volatile string status = "Connecting to Discord…";
+        volatile bool enabled;
+        public bool Enabled { get { return enabled; } }
+        public string Status { get { return enabled ? status : ConnectionOff; } }
 
         readonly object requestLock = new object();
+        readonly AutoResetEvent wake = new AutoResetEvent(false);
         bool? requestedMute, requestedDeaf;
         string requestedVoiceMode;
         bool vrDetected, pttOriginalMuted, steamVrStateKnown, steamVrWasConnected;
         DateTime vrChangedAt = DateTime.MinValue, nextPoll = DateTime.MinValue;
         NamedPipeClientStream pipe;
+        HttpWebRequest tokenRequest;
         string connectedAppId, accessToken;
         DateTime tokenUntil = DateTime.MinValue;
         string loadedTokenForApp;
         Thread thread;
         volatile bool stopping, reconnect, authorizationDeclined;
+        bool configLogged;
+        string rpcStage, lastFailure;
+        int pipeIndex = -1;
         readonly JavaScriptSerializer json = new JavaScriptSerializer();
 
         public void Apply(Config c)
         {
+            if (!configLogged || enabled != c.DiscordVoiceRpcEnabled)
+            {
+                Engine.Log("Discord RPC: voice connection " + (c.DiscordVoiceRpcEnabled ? "enabled." : "disabled."));
+                configLogged = true;
+            }
             string next = string.IsNullOrWhiteSpace(c.RpcAppId) ? DefaultAppId : c.RpcAppId.Trim();
-            if (next != AppId) { AppId = next; accessToken = null; tokenUntil = DateTime.MinValue; loadedTokenForApp = null; authorizationDeclined = false; reconnect = true; }
+            if (next != AppId)
+            {
+                lock (requestLock)
+                {
+                    AppId = next; accessToken = null; tokenUntil = DateTime.MinValue; loadedTokenForApp = null;
+                    authorizationDeclined = false; reconnect = true;
+                    InterruptConnection();
+                }
+                wake.Set();
+                Engine.Log("Discord RPC: application ID changed in settings.");
+            }
             AutoPtt = c.DiscordAutoPtt; ManualPtt = c.DiscordManualPtt;
             PttFollowsSteamVr = c.DiscordPttFollowsSteamVr;
-            if (thread == null)
+            if (enabled != c.DiscordVoiceRpcEnabled)
+            {
+                lock (requestLock)
+                {
+                    enabled = c.DiscordVoiceRpcEnabled;
+                    if (enabled)
+                    {
+                        status = "Connecting to Discord…";
+                        authorizationDeclined = false;
+                    }
+                    else
+                    {
+                        requestedMute = requestedDeaf = null;
+                        requestedVoiceMode = null;
+                        Muted = Deafened = PttActive = Talking = false;
+                        steamVrStateKnown = false;
+                        InterruptConnection();
+                    }
+                }
+                wake.Set();
+            }
+            if (enabled && thread == null)
             {
                 thread = new Thread(Loop); thread.IsBackground = true; thread.Name = "DiscordLocalRpc"; thread.Start();
             }
@@ -52,20 +98,29 @@ namespace OscStats
 
         public void ToggleMute()
         {
+            if (!enabled) return;
             bool target = !Muted; Request(target, null);
             Engine.Log("Discord RPC: requesting " + (target ? "mute" : "unmute") + ".");
         }
 
         public void ToggleDeafen()
         {
+            if (!enabled) return;
             bool target = !Deafened; Request(null, target);
             Engine.Log("Discord RPC: requesting " + (target ? "deafen" : "undeafen") + ".");
         }
 
         public void Reconnect()
         {
-            accessToken = null; tokenUntil = DateTime.MinValue; loadedTokenForApp = AppId; DeleteSavedToken(); authorizationDeclined = false; reconnect = true;
-            Status = "reconnecting — approve OSC Stats in Discord if asked…";
+            lock (requestLock)
+            {
+                if (!enabled) return;
+                accessToken = null; tokenUntil = DateTime.MinValue; loadedTokenForApp = AppId; DeleteSavedToken(); authorizationDeclined = false; reconnect = true;
+                status = "Reconnecting. Approve OSC Stats in Discord if asked.";
+                InterruptConnection();
+            }
+            Engine.Log("Discord RPC: reauthorization requested.");
+            wake.Set();
         }
 
         public void ResetState() { Reconnect(); }
@@ -74,6 +129,7 @@ namespace OscStats
         {
             lock (requestLock)
             {
+                if (!enabled) return;
                 if (mute.HasValue) requestedMute = mute;
                 if (deaf.HasValue) requestedDeaf = deaf;
             }
@@ -81,7 +137,7 @@ namespace OscStats
 
         public void Ptt(bool down)
         {
-            if (!PttActive || down == Talking) return;
+            if (!enabled || !PttActive || down == Talking) return;
             if (down) { pttOriginalMuted = Muted; Talking = true; Request(false, null); }
             else { Talking = false; Request(pttOriginalMuted, null); }
         }
@@ -89,6 +145,7 @@ namespace OscStats
         public void SetPushToTalk(bool enabled)
         {
             ManualPtt = enabled;
+            if (!this.enabled) return;
             lock (requestLock) requestedVoiceMode = enabled ? "PUSH_TO_TALK" : "VOICE_ACTIVITY";
             if (enabled)
             {
@@ -108,6 +165,7 @@ namespace OscStats
         // Only the lightweight VR/PTT state machine runs on the engine thread; all pipe I/O is separate.
         public void Update(bool vrchatInVr, bool steamVrConnected)
         {
+            if (!enabled) return;
             if (!steamVrStateKnown) { steamVrStateKnown = true; steamVrWasConnected = steamVrConnected; }
             else
             {
@@ -141,23 +199,28 @@ namespace OscStats
         {
             while (!stopping)
             {
+                if (!enabled) { Close(); wake.WaitOne(); continue; }
                 try
                 {
-                    if (reconnect) { reconnect = false; Close(); }
-                    if (authorizationDeclined) { Thread.Sleep(250); continue; }
+                    if (reconnect) { reconnect = false; lastFailure = null; Close(); }
+                    if (authorizationDeclined) { wake.WaitOne(); continue; }
                     if (pipe == null || connectedAppId != AppId) { Close(); ConnectAndAuthenticate(); }
                     if (pipe != null) Tick();
                 }
                 catch (Exception e)
                 {
+                    Close();
+                    if (!enabled || reconnect || stopping) continue;
                     string raw = e.Message ?? "unknown error";
                     if (IsAuthorizationCancelled(raw)) authorizationDeclined = true;
                     string nextStatus = FriendlyError(raw);
-                    if (Status != nextStatus) Engine.Log("Discord RPC: " + nextStatus);
-                    Status = nextStatus; Close();
-                    Thread.Sleep(1500);
+                    string failure = rpcStage + ". " + nextStatus;
+                    if (lastFailure != failure) Engine.Log("Discord RPC: failed while " + failure);
+                    lastFailure = failure;
+                    status = nextStatus;
+                    wake.WaitOne(1500);
                 }
-                Thread.Sleep(100);
+                wake.WaitOne(100);
             }
             Close();
         }
@@ -182,27 +245,36 @@ namespace OscStats
                     Dictionary<string, object> mode = new Dictionary<string, object>(); mode["type"] = voiceMode;
                     args["mode"] = mode;
                 }
-                ReadVoice(Call("SET_VOICE_SETTINGS", args)); Status = "Local RPC connected"; return;
+                ReadVoice(Call("SET_VOICE_SETTINGS", args)); status = "Local RPC connected"; return;
             }
             if (DateTime.Now >= nextPoll)
             {
                 nextPoll = DateTime.Now.AddSeconds(1);
-                ReadVoice(Call("GET_VOICE_SETTINGS", new Dictionary<string, object>())); Status = "Local RPC connected";
+                ReadVoice(Call("GET_VOICE_SETTINGS", new Dictionary<string, object>())); status = "Local RPC connected";
             }
         }
 
         void ConnectAndAuthenticate()
         {
+            rpcStage = "validating the configured application ID";
             if (!System.Text.RegularExpressions.Regex.IsMatch(AppId ?? "", @"^\d{15,22}$")) throw new Exception("set a valid Discord Application ID");
-            Status = "connecting to Discord Local RPC…";
-            for (int i = 0; i < 10 && pipe == null; i++)
+            status = "Connecting to Discord Local RPC…";
+            rpcStage = "opening a Discord desktop pipe";
+            for (int i = 0; enabled && !stopping && i < 10 && pipe == null; i++)
             {
-                NamedPipeClientStream candidate = new NamedPipeClientStream(".", "discord-ipc-" + i, PipeDirection.InOut, PipeOptions.None);
-                try { candidate.Connect(250); pipe = candidate; }
-                catch { candidate.Dispose(); }
+                var candidate = new NamedPipeClientStream(".", "discord-ipc-" + i, PipeDirection.InOut, PipeOptions.Asynchronous);
+                try
+                {
+                    candidate.Connect(250);
+                    lock (requestLock) if (enabled && !stopping && !reconnect) { pipe = candidate; pipeIndex = i; }
+                }
+                catch (IOException) { }
+                catch (TimeoutException) { }
+                finally { if (pipe != candidate) candidate.Dispose(); }
             }
             if (pipe == null) throw new Exception("Discord desktop isn't running (Vesktop arRPC only supports presence, not voice controls)");
 
+            rpcStage = "waiting for the READY handshake on discord-ipc-" + pipeIndex;
             SendFrame(0, "{\"v\":1,\"client_id\":\"" + AppId + "\"}");
             Dictionary<string, object> ready = ReceivePayload();
             if (!IsEvent(ready, "READY")) throw new Exception(ErrorOf(ready));
@@ -214,11 +286,16 @@ namespace OscStats
             if (!string.IsNullOrEmpty(accessToken) && DateTime.Now < tokenUntil)
             {
                 try { Authenticate(accessToken); authenticated = true; SaveToken(); }
-                catch { accessToken = null; tokenUntil = DateTime.MinValue; DeleteSavedToken(); }
+                catch
+                {
+                    if (!enabled || reconnect || stopping) throw;
+                    Engine.Log("Discord RPC: saved authorization was rejected. Requesting fresh approval.");
+                    accessToken = null; tokenUntil = DateTime.MinValue; DeleteSavedToken();
+                }
             }
             if (!authenticated)
             {
-                Status = "Check Discord and approve OSC Stats…";
+                status = "Check Discord and approve OSC Stats…";
                 string verifier = Base64Url(RandomBytes(48)), challenge;
                 using (SHA256 sha = SHA256.Create()) challenge = Base64Url(sha.ComputeHash(Encoding.ASCII.GetBytes(verifier)));
                 Dictionary<string, object> args = new Dictionary<string, object>();
@@ -229,9 +306,12 @@ namespace OscStats
                 Dictionary<string, object> data = Data(Call("AUTHORIZE", args));
                 string code = Str(data, "code");
                 if (string.IsNullOrEmpty(code)) throw new Exception("Discord authorization returned no code");
+                rpcStage = "exchanging the OAuth code";
                 accessToken = ExchangeCode(code, verifier); tokenUntil = DateTime.Now.AddHours(1); Authenticate(accessToken); SaveToken();
             }
-            nextPoll = DateTime.MinValue; Status = "Local RPC connected";
+            Engine.Log("Discord RPC: authenticated on discord-ipc-" + pipeIndex + (authenticated ? " using saved authorization." : " after Discord approval."));
+            lastFailure = null;
+            nextPoll = DateTime.MinValue; status = "Local RPC connected";
         }
 
         void Authenticate(string token)
@@ -253,9 +333,14 @@ namespace OscStats
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create("https://discord.com/api/oauth2/token");
             req.Method = "POST"; req.ContentType = "application/x-www-form-urlencoded"; req.Timeout = 10000; req.ReadWriteTimeout = 10000;
             byte[] bytes = Encoding.UTF8.GetBytes(body); req.ContentLength = bytes.Length;
-            using (Stream s = req.GetRequestStream()) s.Write(bytes, 0, bytes.Length);
+            lock (requestLock)
+            {
+                RequireConnection();
+                tokenRequest = req;
+            }
             try
             {
+                using (Stream s = req.GetRequestStream()) s.Write(bytes, 0, bytes.Length);
                 using (WebResponse response = req.GetResponse())
                 using (StreamReader reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
                 {
@@ -268,9 +353,26 @@ namespace OscStats
             }
             catch (WebException e)
             {
-                string detail = ""; try { using (StreamReader r = new StreamReader(e.Response.GetResponseStream())) detail = r.ReadToEnd(); } catch { }
-                throw new Exception("OAuth token exchange failed" + (detail.Length > 0 ? ": " + detail : ""));
+                if (e.Status == WebExceptionStatus.RequestCanceled) throw;
+                using (var response = e.Response as HttpWebResponse)
+                {
+                    if (response == null) throw new Exception("OAuth token exchange failed (" + e.Status + ").");
+                    string detail = "";
+                    try
+                    {
+                        using (var reader = new StreamReader(response.GetResponseStream()))
+                        {
+                            var data = json.Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
+                            string errorCode = Str(data, "error");
+                            if (errorCode == "invalid_client" || errorCode == "invalid_scope" || errorCode == "access_denied") detail = ", " + errorCode;
+                            else if (Str(data, "error_description").IndexOf("redirect", StringComparison.OrdinalIgnoreCase) >= 0) detail = ", redirect mismatch";
+                        }
+                    }
+                    catch (Exception) { }
+                    throw new Exception("OAuth token exchange failed (HTTP " + (int)response.StatusCode + detail + ").");
+                }
             }
+            finally { lock (requestLock) tokenRequest = null; }
         }
 
         static string TokenPath
@@ -319,6 +421,7 @@ namespace OscStats
 
         Dictionary<string, object> Call(string cmd, Dictionary<string, object> args)
         {
+            rpcStage = "running " + cmd;
             string nonce = Guid.NewGuid().ToString();
             Dictionary<string, object> request = new Dictionary<string, object>(); request["cmd"] = cmd; request["args"] = args; request["nonce"] = nonce;
             SendFrame(1, json.Serialize(request));
@@ -334,12 +437,22 @@ namespace OscStats
         void ReadVoice(Dictionary<string, object> payload)
         {
             Dictionary<string, object> data = Data(payload); object value;
-            if (data.TryGetValue("mute", out value) && value is bool) Muted = (bool)value;
-            if (data.TryGetValue("deaf", out value) && value is bool) Deafened = (bool)value;
+            lock (requestLock)
+            {
+                if (!enabled) return;
+                if (data.TryGetValue("mute", out value) && value is bool) Muted = (bool)value;
+                if (data.TryGetValue("deaf", out value) && value is bool) Deafened = (bool)value;
+            }
+        }
+
+        void RequireConnection()
+        {
+            if (!enabled || stopping || reconnect) throw new OperationCanceledException();
         }
 
         void SendFrame(int op, string text)
         {
+            RequireConnection();
             byte[] body = Encoding.UTF8.GetBytes(text), frame = new byte[8 + body.Length];
             BitConverter.GetBytes(op).CopyTo(frame, 0); BitConverter.GetBytes(body.Length).CopyTo(frame, 4); body.CopyTo(frame, 8);
             pipe.Write(frame, 0, frame.Length); pipe.Flush();
@@ -361,6 +474,7 @@ namespace OscStats
 
         byte[] ReadN(int count)
         {
+            RequireConnection();
             byte[] bytes = new byte[count]; int read = 0;
             while (read < count) { int n = pipe.Read(bytes, read, count - read); if (n <= 0) return null; read += n; }
             return bytes;
@@ -404,14 +518,31 @@ namespace OscStats
             return message.IndexOf("access_denied", StringComparison.OrdinalIgnoreCase) >= 0 ||
                    message.IndexOf("authorization cancelled", StringComparison.OrdinalIgnoreCase) >= 0 ||
                    message.IndexOf("authorization canceled", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   message.IndexOf("cancelled authorization", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   message.IndexOf("canceled authorization", StringComparison.OrdinalIgnoreCase) >= 0 ||
                    message.IndexOf("denied the request", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        void Close() { try { if (pipe != null) pipe.Dispose(); } catch { } pipe = null; connectedAppId = null; }
+        void InterruptConnection()
+        {
+            if (pipe != null) pipe.Dispose();
+            if (tokenRequest != null) tokenRequest.Abort();
+        }
+
+        void Close()
+        {
+            lock (requestLock)
+            {
+                if (pipe != null) pipe.Dispose();
+                pipe = null;
+            }
+            connectedAppId = null;
+        }
 
         public void Shutdown()
         {
-            stopping = true; try { if (pipe != null) pipe.Dispose(); } catch { }
+            lock (requestLock) { stopping = true; enabled = false; InterruptConnection(); }
+            wake.Set();
             if (thread != null) thread.Join(1200); PttActive = Talking = false;
         }
     }

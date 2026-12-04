@@ -1,5 +1,6 @@
 // Themed, custom-drawn WinForms controls for OSC Stats (C# 5).
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
@@ -12,13 +13,71 @@ namespace OscStats
     public static class Theme
     {
         // Colors: four base colors you can customise (Options → Colors); every other shade is mixed from them.
-        public const string DefAccent = "#2DD4BF", DefBg = "#0E1316", DefCard = "#19242C", DefText = "#E6EEF2";
+        public const string DefAccent = "#08796C", DefBg = "#F0F4F7", DefCard = "#FFFFFF", DefText = "#192A33";
+        public const string DarkAccent = "#2DD4BF", DarkBg = "#0E1316", DarkCard = "#19242C", DarkText = "#E6EEF2";
+        public const string LightOverlayText = "#FFFFFF", LightOverlayBg = "#ED000000";
+        public const string DarkOverlayText = "#FFFFFF", DarkOverlayBg = "#B4101018";
+        public const string LightModeSetting = "ui.lightTheme";
+
         public static Color Bg, Header, Side, Card, CardAlt, Border, Input, Accent, AccentDim, AccentHover, Text, Muted, Off,
                             SwitchHover, ChipHover, ButtonHover, TabSelected, TabHover;
-        public static readonly Color Danger = Color.FromArgb(248, 113, 113);
-        public static readonly Color Warn = Color.FromArgb(251, 191, 36);
+        public static Color Danger, Warn;
 
         static Theme() { Apply(DefAccent, DefBg, DefCard, DefText); }
+
+        public static string ColorSection(bool light) { return light ? "lightColors" : "colors"; }
+        public static string ColorPath(string path, bool light)
+        {
+            if (!light) return path;
+            if (path.StartsWith("ui.colors.", StringComparison.Ordinal)) return "ui.lightColors." + path.Substring(10);
+            if (path == "overlay.textColor") return "overlay.lightTextColor";
+            if (path == "overlay.backgroundColor") return "overlay.lightBackgroundColor";
+            return path;
+        }
+
+        public static Color DangerOn(Color background) { return background.GetBrightness() > 0.5f ? Color.FromArgb(170, 36, 52) : Color.FromArgb(248, 113, 113); }
+        public static Color WarnOn(Color background) { return background.GetBrightness() > 0.5f ? Color.FromArgb(140, 78, 9) : Color.FromArgb(251, 191, 36); }
+
+        public static void Apply(ConfigStore store, Control root = null, Control popup = null)
+        {
+            bool light = store.GetBool(LightModeSetting, true);
+            Color[] old = root == null ? null : Palette();
+            Apply(store.GetStr(ColorPath("ui.colors.accent", light), light ? DefAccent : DarkAccent),
+                store.GetStr(ColorPath("ui.colors.background", light), light ? DefBg : DarkBg),
+                store.GetStr(ColorPath("ui.colors.panels", light), light ? DefCard : DarkCard),
+                store.GetStr(ColorPath("ui.colors.text", light), light ? DefText : DarkText));
+            if (root != null)
+            {
+                Color[] current = Palette();
+                Recolor(root, old, current);
+                if (popup != null) Recolor(popup, old, current);
+            }
+        }
+
+        static Color[] Palette()
+        {
+            return new[] { Bg, Header, Side, Card, CardAlt, Border, Input, Accent, AccentDim, AccentHover, Text, Muted, Off,
+                SwitchHover, ChipHover, ButtonHover, TabSelected, TabHover, Danger, Warn };
+        }
+
+        static Color Replacement(Color color, Color[] old, Color[] current)
+        {
+            for (int i = 0; i < old.Length; i++)
+                if (color.ToArgb() == old[i].ToArgb()) return current[i];
+            return color;
+        }
+
+        static void Recolor(Control control, Color[] old, Color[] current)
+        {
+            foreach (Control child in control.Controls) Recolor(child, old, current);
+            Color background = Replacement(control.BackColor, old, current);
+            Color text = Replacement(control.ForeColor, old, current);
+            if (background.ToArgb() != control.BackColor.ToArgb()) control.BackColor = background;
+            if (text.ToArgb() != control.ForeColor.ToArgb()) control.ForeColor = text;
+            Card card = control as Card;
+            if (card != null) card.Fill = Replacement(card.Fill, old, current);
+            control.Invalidate();
+        }
 
         public static Color Mix(Color a, Color b, double t)
         {
@@ -49,15 +108,18 @@ namespace OscStats
             CardAlt = Mix(Bg, Card, 0.55);
             Border = Mix(Card, Text, 0.07);
             Input = Mix(Bg, Color.Black, 0.08);
-            AccentDim = Mix(Card, Accent, 0.3);
-            AccentHover = Mix(Accent, Color.White, 0.3);
-            Muted = Mix(Card, Text, 0.55);
+            bool lightBackground = Bg.GetBrightness() > 0.5f;
+            AccentDim = Mix(Card, Accent, lightBackground ? 0.15 : 0.30);
+            AccentHover = lightBackground ? Mix(Accent, Color.Black, 0.18) : Mix(Accent, Color.White, 0.3);
+            Muted = Mix(Card, Text, lightBackground ? 0.70 : 0.55);
             Off = Mix(Card, Text, 0.15);
             SwitchHover = Mix(Card, Text, 0.22);
             ChipHover = Mix(Card, Text, 0.05);
             ButtonHover = Border;
             TabSelected = Mix(Bg, Card, 0.62);
             TabHover = Mix(Bg, Card, 0.33);
+            Danger = DangerOn(Bg);
+            Warn = WarnOn(Bg);
         }
 
         public static float Scale = 1f;
@@ -192,6 +254,8 @@ namespace OscStats
     public class FlatButton : ThemedControl
     {
         public bool Primary;
+        Image image;
+        public Image Image { get { return image; } set { image = value; Invalidate(); } }
         public FlatButton(string text, bool primary)
         {
             Text = text; Primary = primary; Font = primary ? Theme.SmallBold : Theme.Small;
@@ -206,6 +270,13 @@ namespace OscStats
             {
                 using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, p);
                 if (!Primary) using (Pen pen = new Pen(Theme.Border)) g.DrawPath(pen, p);
+            }
+            if (image != null)
+            {
+                int side = Math.Min(Width, Height) - Theme.S(6);
+                int height = side * image.Height / image.Width;
+                g.DrawImage(image, (Width - side) / 2, (Height - height) / 2, side, height);
+                return;
             }
             TextRenderer.DrawText(g, Text, Font, ClientRectangle, Primary ? Theme.Bg : (Enabled ? ForeColor : Theme.Muted),
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
@@ -240,6 +311,14 @@ namespace OscStats
 
         public double Value { get { return val; } set { SetValue(value, true); } }
         public void SetSilently(double v) { SetValue(v, false); }
+        internal void SetMaximum(double maximum, double value)
+        {
+            if (max == maximum) return;
+            max = maximum;
+            syncing = true;
+            try { box.Maximum = (decimal)maximum; } finally { syncing = false; }
+            SetSilently(value);
+        }
 
         double Clip(double v) { return Math.Max(min, Math.Min(max, v)); }
 
@@ -322,7 +401,14 @@ namespace OscStats
         System.Collections.Generic.List<VrDevice> devs = new System.Collections.Generic.List<VrDevice>();
         string empty = "SteamVR isn't running.";
         string sig = "", keys = null;
-        readonly System.Collections.Generic.List<Control> rowControls = new System.Collections.Generic.List<Control>();
+        sealed class DeviceRow
+        {
+            public TextBox Name;
+            public ToggleSwitch Show;
+            public FlatButton Power;
+        }
+        readonly System.Collections.Generic.List<DeviceRow> rows = new System.Collections.Generic.List<DeviceRow>();
+        bool powerColumn;
         public int RowH { get { return Theme.S(46); } }
 
         // the window supplies these: saved name / on-off per device key, and saves changes
@@ -330,6 +416,7 @@ namespace OscStats
         public Func<VrDevice, bool> GetShow;
         public Action<VrDevice, string> NameChanged;
         public Action<VrDevice, bool> ShowChanged;
+        public Action<VrDevice> PowerOff;
 
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
         static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, string l);
@@ -340,31 +427,34 @@ namespace OscStats
             BackColor = Theme.Card; Font = Theme.Body; Height = RowH;
         }
 
+        const int PowerWidth = 84;
         int ToggleX { get { return Width - Theme.S(46); } }
+        int PowerX { get { return ToggleX - Theme.S(PowerWidth + 12); } }
         int PctW { get { return Theme.S(54); } }
-        int BarW { get { return Theme.S(150); } }
-        int BarX { get { return ToggleX - Theme.S(18) - PctW - Theme.S(10) - BarW; } }
+        int BarW { get { return Math.Min(Theme.S(150), Math.Max(Theme.S(56), Width / 6)); } }
+        int BarX { get { return (powerColumn ? PowerX : ToggleX) - Theme.S(26) - PctW - BarW; } }
 
         // returns true when the height changed
         public bool SetDevices(System.Collections.Generic.List<VrDevice> list, bool steamVr)
         {
             // rebuild the name boxes / switches only when the set of devices changes (not while you type)
             System.Text.StringBuilder k = new System.Text.StringBuilder(steamVr ? "1" : "0");
-            foreach (VrDevice d in list) k.Append('|').Append(d.Key);
+            foreach (VrDevice d in list) k.Append('|').Append(d.Key).Append(':').Append(d.CanPowerOff);
             bool rebuild = k.ToString() != keys;
             System.Text.StringBuilder s = new System.Text.StringBuilder(k.ToString());
             foreach (VrDevice d in list) s.Append('|').Append(d.Percent).Append(d.Charging).Append(d.Show);
             if (!rebuild && s.ToString() == sig) return false;
             sig = s.ToString();
             devs = list;
+            powerColumn = list.Exists(d => d.CanPowerOff);
             empty = steamVr ? "No devices with a battery are connected." : "SteamVR isn't running.";
             int h = Math.Max(1, devs.Count) * RowH;
             bool changed = h != Height;
             Height = h;
             if (rebuild) { keys = k.ToString(); BuildRows(); }
             else
-                for (int i = 0; i < devs.Count && i * 2 + 1 < rowControls.Count; i++)
-                    ((ToggleSwitch)rowControls[i * 2 + 1]).SetSilently(GetShow != null ? GetShow(devs[i]) : devs[i].Show);
+                for (int i = 0; i < devs.Count; i++)
+                    rows[i].Show.SetSilently(GetShow != null ? GetShow(devs[i]) : devs[i].Show);
             Invalidate();
             return changed;
         }
@@ -372,14 +462,18 @@ namespace OscStats
         void BuildRows()
         {
             SuspendLayout();
-            foreach (Control c in rowControls) { Controls.Remove(c); c.Dispose(); }
-            rowControls.Clear();
+            foreach (DeviceRow row in rows)
+            {
+                row.Name.Dispose(); row.Show.Dispose();
+                if (row.Power != null) row.Power.Dispose();
+            }
+            rows.Clear();
             for (int i = 0; i < devs.Count; i++)
             {
                 VrDevice d = devs[i];
                 int y = i * RowH;
                 TextBox name = Ui.TextBox(GetName != null ? GetName(d) : "");
-                name.Width = Math.Max(Theme.S(120), BarX - Theme.S(70));
+                name.Width = Math.Max(Theme.S(64), BarX - Theme.S(70));
                 name.Location = new Point(Theme.S(56), y + (RowH - name.Height) / 2);
                 name.Anchor = AnchorStyles.Top | AnchorStyles.Left;
                 Controls.Add(name);
@@ -390,8 +484,17 @@ namespace OscStats
                 sw.SetSilently(GetShow != null ? GetShow(d) : d.Show);
                 sw.Location = new Point(ToggleX, y + (RowH - sw.Height) / 2);
                 sw.CheckedChanged += delegate { if (ShowChanged != null) ShowChanged(d, sw.Checked); };
+                sw.AccessibleName = "Show " + d.Name + " on the battery overlay";
+                FlatButton power = null;
+                if (d.CanPowerOff)
+                {
+                    power = new FlatButton("Turn off", false) { Width = Theme.S(PowerWidth), Height = Theme.S(30), AccessibleName = "Turn off " + d.Name };
+                    power.Location = new Point(PowerX, y + (RowH - power.Height) / 2);
+                    power.Click += delegate { if (PowerOff != null) PowerOff(d); };
+                    Controls.Add(power);
+                }
                 Controls.Add(sw);
-                rowControls.Add(name); rowControls.Add(sw);
+                rows.Add(new DeviceRow { Name = name, Show = sw, Power = power });
             }
             ResumeLayout();
         }
@@ -400,10 +503,11 @@ namespace OscStats
         {
             base.OnResize(e);
             // keep the switches on the right edge and the name boxes up to the bar
-            for (int i = 0; i + 1 < rowControls.Count; i += 2)
+            foreach (DeviceRow row in rows)
             {
-                rowControls[i].Width = Math.Max(Theme.S(120), BarX - Theme.S(70));
-                rowControls[i + 1].Left = ToggleX;
+                row.Name.Width = Math.Max(Theme.S(64), BarX - Theme.S(70));
+                row.Show.Left = ToggleX;
+                if (row.Power != null) row.Power.Left = PowerX;
             }
         }
 

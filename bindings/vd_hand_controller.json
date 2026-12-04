@@ -3,12 +3,17 @@
   "bindings": {
     "/actions/oscstats": {
       "sources": [
-        { "path": "/user/hand/left/input/trigger", "mode": "button", "inputs": { "click": { "output": "/actions/oscstats/in/calibrationclick" }, "double": { "output": "/actions/oscstats/in/toggleoverlay" } } },
-        { "path": "/user/hand/right/input/trigger", "mode": "button", "inputs": { "click": { "output": "/actions/oscstats/in/calibrationclick" }, "double": { "output": "/actions/oscstats/in/toggleoverlay" } } }
+        { "path": "/user/hand/left/input/grip", "mode": "button", "inputs": { "click": { "output": "/actions/oscstats/in/keyboardgripleft" } } },
+        { "path": "/user/hand/right/input/grip", "mode": "button", "inputs": { "click": { "output": "/actions/oscstats/in/keyboardgripright" } } },
+        { "path": "/user/hand/left/input/trigger", "mode": "button", "inputs": { "double": { "output": "/actions/oscstats/in/toggleoverlay" } } },
+        { "path": "/user/hand/right/input/trigger", "mode": "button", "inputs": { "click": { "output": "/actions/oscstats/in/calibrationclick" } } }
       ]
     }
   },
   "controller_type": "vd_hand_controller",
-  "description": "Double-click either trigger to show / hide the OSC Stats overlay",
+  "app_key": "oscstats.overlay",
+  "category": "steamvr_input",
+  "options": { "mirror": false },
+  "description": "Left double-pinch: show/hide the overlay. Right pinch: calibration.",
   "name": "OSC Stats defaults"
 }

@@ -1,6 +1,8 @@
 {
   "default_bindings": [
     { "controller_type": "oculus_touch", "binding_url": "bindings/oculus_touch.json" },
+    { "controller_type": "pico_controller", "binding_url": "bindings/pico_controller.json" },
+    { "controller_type": "frame_controller", "binding_url": "bindings/frame_controller.json" },
     { "controller_type": "knuckles", "binding_url": "bindings/knuckles.json" },
     { "controller_type": "vive_controller", "binding_url": "bindings/vive_controller.json" },
     { "controller_type": "holographic_controller", "binding_url": "bindings/holographic_controller.json" },
@@ -28,8 +30,11 @@
     { "name": "/actions/oscstats/in/ToggleBattery", "type": "boolean", "requirement": "optional" },
     { "name": "/actions/oscstats/in/SpaceDragLeft", "type": "boolean", "requirement": "optional" },
     { "name": "/actions/oscstats/in/SpaceDragRight", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/KeyboardGripLeft", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/KeyboardGripRight", "type": "boolean", "requirement": "optional" },
     { "name": "/actions/oscstats/in/CalibrationClick", "type": "boolean", "requirement": "optional" },
-    { "name": "/actions/oscstats/in/SpaceReset", "type": "boolean", "requirement": "optional" }
+    { "name": "/actions/oscstats/in/SpaceReset", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/InstancePlayers", "type": "boolean", "requirement": "optional" }
   ],
   "localization": [
     {
@@ -50,10 +55,13 @@
       "/actions/oscstats/in/DiscordPushToTalk": "Discord: push to talk (hold)",
       "/actions/oscstats/in/DiscordPresence": "Discord: Rich Presence on / off",
       "/actions/oscstats/in/ToggleBattery": "Show / hide battery overlay",
-      "/actions/oscstats/in/SpaceDragLeft": "Playspace: drag the space (hold, left hand)",
-      "/actions/oscstats/in/SpaceDragRight": "Playspace: drag the space (hold, right hand)",
+      "/actions/oscstats/in/SpaceDragLeft": "Playspace: drag the space (left hand)",
+      "/actions/oscstats/in/SpaceDragRight": "Playspace: drag the space (right hand)",
+      "/actions/oscstats/in/KeyboardGripLeft": "Keyboard: grip the popup (left hand)",
+      "/actions/oscstats/in/KeyboardGripRight": "Keyboard: grip the popup (right hand)",
       "/actions/oscstats/in/CalibrationClick": "Playspace calibration: trigger click",
-      "/actions/oscstats/in/SpaceReset": "Playspace: reset the space"
+      "/actions/oscstats/in/SpaceReset": "Playspace: reset the space",
+      "/actions/oscstats/in/InstancePlayers": "VRChat: open the instance player list"
     }
   ]
 }

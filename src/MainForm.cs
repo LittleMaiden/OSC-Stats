@@ -19,11 +19,13 @@ namespace OscStats
         StringBuilder buf = new StringBuilder();
         StreamWriter file;
         public string FileError;
+        public string DirectoryPath { get; private set; }
         const int MaxPendingLines = 1000;
         public override Encoding Encoding { get { return Encoding.UTF8; } }
 
         public UiLog(string directory)
         {
+            DirectoryPath = directory;
             try
             {
                 Directory.CreateDirectory(directory);
@@ -77,6 +79,129 @@ namespace OscStats
                 using (SolidBrush b = new SolidBrush(Value)) g.FillPath(b, p);
                 using (Pen pen = new Pen(hover ? Theme.Accent : Theme.Border)) g.DrawPath(pen, p);
             }
+        }
+    }
+
+    internal sealed class KeyColorSpectrum : ThemedControl
+    {
+        readonly Bitmap spectrum = VrDashboard.MakeColorWheel(280);
+        Color value;
+        double hue, saturation, brightness;
+        bool adjustingBrightness;
+        internal event Action<Color> ColorChanged;
+
+        internal KeyColorSpectrum()
+        {
+            Height = Theme.S(155);
+            Cursor = Cursors.Cross;
+            SetStyle(ControlStyles.Selectable, true);
+            TabStop = true;
+            AccessibleName = "Key color spectrum";
+        }
+
+        internal void SetColor(Color color)
+        {
+            if (color.ToArgb() == value.ToArgb()) return;
+            value = color;
+            VrDashboard.ToHsv(color, out hue, out saturation, out brightness);
+            Invalidate();
+        }
+
+        Rectangle Wheel { get { return new Rectangle(Theme.S(6), Theme.S(6), Theme.S(140), Theme.S(140)); } }
+        Rectangle Brightness { get { return new Rectangle(Wheel.Right + Theme.S(14), Wheel.Top, Theme.S(24), Wheel.Height); } }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            Rectangle wheel = Wheel, strip = Brightness;
+            g.DrawImage(spectrum, wheel);
+            using (var brush = new LinearGradientBrush(strip, VrDashboard.FromHsv(hue, saturation, 1), Color.Black, 90f))
+                g.FillRectangle(brush, strip);
+            float angle = (float)(hue * Math.PI / 180);
+            float radius = (float)(saturation * wheel.Width / 2);
+            float x = wheel.Left + wheel.Width / 2f + (float)Math.Cos(angle) * radius;
+            float y = wheel.Top + wheel.Height / 2f + (float)Math.Sin(angle) * radius;
+            float indicator = strip.Top + (float)(1 - brightness) * strip.Height;
+            using (var dark = new Pen(Color.Black, 4))
+            using (var light = new Pen(Color.White, 2))
+            {
+                g.DrawEllipse(dark, x - 4, y - 4, 8, 8);
+                g.DrawEllipse(light, x - 4, y - 4, 8, 8);
+                g.DrawLine(dark, strip.Left - 2, indicator, strip.Right + 2, indicator);
+                g.DrawLine(light, strip.Left - 2, indicator, strip.Right + 2, indicator);
+            }
+            if (Focused) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(Rectangle.Union(wheel, strip), 5, 5));
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left || (!Wheel.Contains(e.Location) && !Brightness.Contains(e.Location))) return;
+            Focus();
+            Capture = true;
+            adjustingBrightness = Brightness.Contains(e.Location);
+            Pick(e.Location);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); if (Capture) Pick(e.Location); }
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); if (e.Button == MouseButtons.Left) Capture = false; }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
+        void Pick(Point point)
+        {
+            if (adjustingBrightness)
+                brightness = Math.Max(0, Math.Min(1, 1 - (point.Y - Brightness.Top) / (double)Brightness.Height));
+            else
+            {
+                Rectangle wheel = Wheel;
+                double x = point.X - wheel.Left - wheel.Width / 2.0, y = point.Y - wheel.Top - wheel.Height / 2.0;
+                hue = (Math.Atan2(y, x) * 180 / Math.PI + 360) % 360;
+                saturation = Math.Min(1, Math.Sqrt(x * x + y * y) / (wheel.Width / 2.0));
+                brightness = 1;
+            }
+            UpdateColor();
+        }
+
+        protected override bool IsInputKey(Keys data)
+        {
+            Keys key = data & Keys.KeyCode;
+            return key == Keys.Left || key == Keys.Right || key == Keys.Up || key == Keys.Down || base.IsInputKey(data);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Right)
+            {
+                double direction = e.KeyCode == Keys.Right ? 1 : -1;
+                if (e.Shift) saturation = Math.Max(0, Math.Min(1, saturation + direction * 0.05));
+                else hue = (hue + direction * 5 + 360) % 360;
+            }
+            else if (e.KeyCode == Keys.Up || e.KeyCode == Keys.Down)
+                brightness = Math.Max(0, Math.Min(1, brightness + (e.KeyCode == Keys.Up ? 0.05 : -0.05)));
+            else return;
+            e.Handled = true;
+            UpdateColor();
+        }
+
+        void UpdateColor()
+        {
+            Color color = VrDashboard.FromHsv(hue, saturation, brightness);
+            if (color.ToArgb() != value.ToArgb())
+            {
+                value = color;
+                if (ColorChanged != null) ColorChanged(color);
+            }
+            Invalidate();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) spectrum.Dispose();
+            base.Dispose(disposing);
         }
     }
 
@@ -193,11 +318,9 @@ namespace OscStats
         volatile bool lhmBusy;
 
         // Offers to install / start LibreHardwareMonitor when it isn't reachable.
-        // manual = from the Options button (always asks, even if "don't ask again" was chosen).
-        void CheckLhm(bool manual)
+        void CheckLhm()
         {
             if (lhmBusy) return;
-            if (!manual && (!store.GetBool("libreHardwareMonitor.enabled", true) || !store.GetBool("ui.askInstallLhm", true))) return;
             string url = store.GetStr("libreHardwareMonitor.url", "http://127.0.0.1:8085/data.json");
             string baseDir = engine.BaseDir;
             System.Threading.ThreadPool.QueueUserWorkItem(delegate
@@ -205,41 +328,36 @@ namespace OscStats
                 bool reachable = LhmSetup.IsReachable(url);
                 bool running = LhmSetup.IsRunning();
                 string exe = reachable ? null : LhmSetup.FindExe(baseDir);
-                BeginInvoke((Action)delegate { LhmPrompt(manual, url, reachable, running, exe); });
+                BeginInvoke((Action)delegate { LhmPrompt(url, reachable, running, exe); });
             });
         }
 
-        void DontAskLhm() { store.Set("ui.askInstallLhm", false); ScheduleSave(); }
-
-        void LhmPrompt(bool manual, string url, bool reachable, bool running, string exe)
+        void LhmPrompt(string url, bool reachable, bool running, string exe)
         {
             const string why = "OSC Stats uses LibreHardwareMonitor (free, open source) for CPU temperature, CPU power, clocks and other sensors. Everything else works without it.";
             if (reachable)
             {
-                if (manual) PromptDialog.Ask(this, "LibreHardwareMonitor is connected", "Sensors are being read from " + url + ".", "OK");
+                PromptDialog.Ask(this, "LibreHardwareMonitor is connected", "Sensors are being read from " + url + ".", "OK");
                 return;
             }
             if (running)
             {
-                int r = PromptDialog.Ask(this, "Turn on LibreHardwareMonitor's web server",
+                PromptDialog.Ask(this, "Turn on LibreHardwareMonitor's web server",
                     "LibreHardwareMonitor is running, but OSC Stats can't reach it.\n\nIn LibreHardwareMonitor, open Options → Remote Web Server and tick “Run”. Use port " +
-                    PortOf(url) + ".", "OK", "Don't ask again");
-                if (r == 1) DontAskLhm();
+                    PortOf(url) + ".", "OK");
                 return;
             }
             if (exe != null)
             {
                 int r = PromptDialog.Ask(this, "Start LibreHardwareMonitor?",
                     why + "\n\nIt's installed but not running. Windows will ask for administrator permission, because it reads hardware sensors.",
-                    "Start it", "Not now", "Don't ask again");
+                    "Start it", "Not now");
                 if (r == 0) { try { LhmSetup.Configure(exe, url); } catch (Exception e) { Engine.Log("Couldn't configure LibreHardwareMonitor: " + e.Message); } LhmSetup.Start(exe); }
-                if (r == 2) DontAskLhm();
                 return;
             }
             int c = PromptDialog.Ask(this, "Install LibreHardwareMonitor?",
                 why + "\n\nOSC Stats can install it for you with winget (Windows Package Manager), turn on its web server and start it. Windows will ask for administrator permission.",
-                "Install", "Not now", "Don't ask again");
-            if (c == 2) { DontAskLhm(); return; }
+                "Install", "Not now");
             if (c != 0) return;
 
             lhmBusy = true;
@@ -271,7 +389,7 @@ namespace OscStats
                     if (result == "ok") return;
                     string msg = result == "nowinget"
                         ? "winget (Windows Package Manager) isn't available on this PC. You can download LibreHardwareMonitor from its GitHub releases page instead. Then start it and turn on Options → Remote Web Server."
-                        : "The install didn't finish. The log on the Options tab shows what winget said. You can also download LibreHardwareMonitor from its GitHub releases page.";
+                        : "The install didn't finish. Open the Options gear to see the winget log. You can also download LibreHardwareMonitor from its GitHub releases page.";
                     if (PromptDialog.Ask(this, "Couldn't install LibreHardwareMonitor", msg, "Open download page", "Close") == 0)
                         try { Process.Start(LhmSetup.ReleasesUrl); } catch { }
                 });
@@ -293,6 +411,13 @@ namespace OscStats
         FlatButton pauseBtn;
         ToggleSwitch autoLaunchSwitch;
         Control keybindsSection;
+        FlatButton optionsGear;
+        Form optionsPopup;
+        ComboBox overlayAttachment;
+        string lastSaveError;
+        const int InputTab = 8, OptionsTab = 9, GamesTab = 11, RenderingTab = 12;
+        const string NowPlayingKey = "overlay.nowPlaying";
+        ValueSlider[] nowPlayingPosition, nowPlayingRotation;
 
         void OpenSteamVrBindings()
         {
@@ -301,12 +426,11 @@ namespace OscStats
                 PromptDialog.Ask(this, "SteamVR isn't running", "Start SteamVR first; the keybinds open in SteamVR's Controller Bindings screen.", "OK");
         }
 
-        // Sidebar "Keybinds" button: jump to the Keybinds section on the Options tab.
+        // Sidebar "Keybinds" button: open Options at the Keybinds section.
         void ShowKeybinds()
         {
             ShowFromTray();
-            SelectTab(8);
-            if (keybindsSection != null) pages[8].ScrollControlIntoView(keybindsSection);
+            ShowOptions(keybindsSection);
         }
         int autoLaunchGrace = 4;
         Label chatPreview, chatCount, overlayPreview, adminLabel;
@@ -339,7 +463,8 @@ namespace OscStats
             Controls.Add(BuildSidebar());
             Controls.Add(BuildHeader());
 
-            pages = new FlowLayoutPanel[] { NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage(), NewPage() };
+            pages = new FlowLayoutPanel[tabs.Length];
+            for (int i = 0; i < pages.Length; i++) pages[i] = NewPage();
             foreach (FlowLayoutPanel p in pages) content.Controls.Add(p);
             statsPage = pages[0];
             loading = true;
@@ -351,7 +476,11 @@ namespace OscStats
             BuildChatPage(pages[5]);
             BuildVrchatPage(pages[6]);
             BuildDiscordPage(pages[7]);
-            BuildOptionsPage(pages[8]);
+            BuildInputPage(pages[InputTab]);
+            BuildOptionsPage(pages[OptionsTab]);
+            BuildStreamingPage(pages[10]);
+            BuildGamesPage(pages[GamesTab]);
+            BuildOverlayRenderingPage(pages[RenderingTab]);
             loading = false;
             SelectTab(0);
 
@@ -382,16 +511,141 @@ namespace OscStats
 
         void SelectTab(int i)
         {
-            for (int k = 0; k < tabs.Length; k++) { tabs[k].Selected = k == i; tabs[k].Invalidate(); pages[k].Visible = k == i; }
+            if (i == OptionsTab) { ShowOptions(null); return; }
+            for (int k = 0; k < tabs.Length; k++)
+            {
+                if (tabs[k] == null) continue;
+                tabs[k].Selected = k == i;
+                tabs[k].Invalidate();
+                pages[k].Visible = k == i;
+            }
             FitWidths(pages[i]);
+        }
+
+        void ShowOptions(Control section)
+        {
+            if (optionsPopup != null)
+            {
+                if (section != null) pages[OptionsTab].ScrollControlIntoView(section);
+                optionsPopup.Activate();
+                return;
+            }
+
+            FlowLayoutPanel page = pages[OptionsTab];
+            Control home = page.Parent;
+            using (Form popup = new Form())
+            {
+                optionsPopup = popup;
+                popup.Text = "Options";
+                popup.BackColor = Theme.Bg;
+                popup.ForeColor = Theme.Text;
+                popup.Font = Theme.Body;
+                popup.StartPosition = FormStartPosition.CenterParent;
+                popup.ClientSize = new Size(Math.Min(ClientSize.Width - Theme.S(32), Theme.S(830)),
+                    Math.Min(ClientSize.Height - Theme.S(24), Theme.S(680)));
+                popup.MinimumSize = new Size(Theme.S(520), Theme.S(360));
+                popup.ShowInTaskbar = false;
+                popup.ShowIcon = false;
+                popup.MinimizeBox = popup.MaximizeBox = false;
+                popup.KeyPreview = true;
+                popup.KeyDown += delegate (object sender, KeyEventArgs e)
+                {
+                    if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; popup.Close(); }
+                };
+                popup.Controls.Add(page);
+                page.Show();
+                popup.Shown += delegate
+                {
+                    FitWidths(page);
+                    if (section != null) page.ScrollControlIntoView(section);
+                };
+                try { popup.ShowDialog(this); }
+                finally
+                {
+                    if (!home.IsDisposed && !page.IsDisposed)
+                    {
+                        page.Hide();
+                        home.Controls.Add(page);
+                    }
+                    optionsPopup = null;
+                }
+            }
         }
 
         void ScheduleSave() { if (loading) return; saveTimer.Stop(); saveTimer.Start(); }
 
-        void SaveNow()
+        bool SaveNow(bool retry = true)
         {
-            try { store.Save(); }
-            catch (Exception e) { Engine.Log("Could not save config.json: " + e.Message); }
+            try
+            {
+                store.Save();
+                lastSaveError = null;
+                return true;
+            }
+            catch (Exception e)
+            {
+                if (lastSaveError != e.Message) Engine.Log("Could not save config.json: " + e.Message);
+                lastSaveError = e.Message;
+                if (retry && !exiting) saveTimer.Start();
+                return false;
+            }
+        }
+
+        const string DiscordInvite = "https://discord.gg/BBH3CnzuBe";
+        static readonly Random flagRandom = new Random();
+        static readonly string[] prideNames = { "Rainbow", "Transgender", "Bisexual", "Lesbian", "Pansexual", "Nonbinary" };
+        static readonly string[][] prideColors = {
+            new[] { "#E40303", "#FF8C00", "#FFED00", "#008026", "#004DFF", "#750787" },
+            new[] { "#5BCEFA", "#F5A9B8", "#FFFFFF", "#F5A9B8", "#5BCEFA" },
+            new[] { "#D60270", "#D60270", "#9B4F96", "#0038A8", "#0038A8" },
+            new[] { "#D52D00", "#EF7627", "#FF9A56", "#FFFFFF", "#D162A4", "#B55690", "#A30262" },
+            new[] { "#FF218C", "#FFD800", "#21B1FF" },
+            new[] { "#FCF434", "#FFFFFF", "#9C59D1", "#2C2C2C" }
+        };
+        Action relayoutHeader;
+        static readonly string[] desktopTabKeys = { "stats", "overlay", "devices", "tracking", "playspace", "chat", "vrchat", "discord", "input", "", "streaming", "games", "rendering" };
+        static readonly string[] desktopTabNames = { "Stats", "Overlay", "Devices", "Tracking", "Playspace", "Chat", "VRChat", "Discord", "Input", "Options", "Stream", "Games", "Overlay Rendering" };
+        static readonly int[] desktopTabDefaults = { 0, 1, 2, 3, 4, 5, 6, GamesTab, 7, RenderingTab, InputTab, 10 };
+
+        string[] OrderedTabKeys()
+        {
+            return TabOrder.Resolve(store.Get("ui.tabOrder"), Array.ConvertAll(desktopTabDefaults, index => desktopTabKeys[index]));
+        }
+
+        void OpenCommunity()
+        {
+            try { using (Process.Start(new ProcessStartInfo(DiscordInvite) { UseShellExecute = true })) { } }
+            catch (Exception e) { Engine.Log("Could not open the Discord invite: " + e.Message); }
+        }
+
+        Control CreatePrideButton()
+        {
+            var button = new FlatButton("", false);
+            button.Size = new Size(Theme.S(34), Theme.S(32));
+            button.AccessibleName = "OSC Stats pride flags";
+            button.TabStop = true;
+            using (Icon icon = Ui.MakeIcon(32)) button.Image = icon.ToBitmap();
+            int current = -1;
+            Action nextFlag = delegate
+            {
+                int index = flagRandom.Next(prideColors.Length - (current < 0 ? 0 : 1));
+                if (current >= 0 && index >= current) index++;
+                current = index;
+                string[] bands = prideColors[index];
+                var bitmap = new Bitmap(28, 21);
+                using (var g = Graphics.FromImage(bitmap))
+                    for (int i = 0; i < bands.Length; i++)
+                    using (var brush = new SolidBrush(ColorTranslator.FromHtml(bands[i])))
+                        g.FillRectangle(brush, 0, i * 21 / bands.Length, 28, (i + 1) * 21 / bands.Length - i * 21 / bands.Length);
+                Image old = button.Image;
+                button.Image = bitmap;
+                if (old != null) old.Dispose();
+                button.AccessibleName = prideNames[index] + " pride flag. Click for another flag.";
+            };
+            button.Click += delegate { nextFlag(); };
+            button.KeyDown += (s, e) => { if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; nextFlag(); } };
+            button.Disposed += delegate { if (button.Image != null) button.Image.Dispose(); };
+            return button;
         }
 
         // ------------------------------------------------------------ header
@@ -400,15 +654,17 @@ namespace OscStats
             Panel h = new Panel(); h.Dock = DockStyle.Top; h.Height = Theme.S(64); h.BackColor = Theme.Header;
 
             Label small = Ui.Label("VRCHAT OSC", Theme.SmallBold, Theme.Accent);
-            small.Location = new Point(Theme.S(20), Theme.S(12));
+            small.Location = new Point(Theme.S(53), Theme.S(12));
             Label brand = Ui.Label("OSC Stats", Theme.Brand, Theme.Text);
-            brand.Location = new Point(Theme.S(17), Theme.S(26));
+            brand.Location = new Point(Theme.S(50), Theme.S(26));
             h.Controls.Add(small); h.Controls.Add(brand);
+            Control pride = CreatePrideButton(); h.Controls.Add(pride);
 
-            string[] names = { "Stats", "Overlay", "Devices", "Tracking", "Playspace", "Chat", "VRChat", "Discord", "Options" };
+            string[] names = desktopTabNames;
             tabs = new TabButton[names.Length];
+            int[] tabOrder = desktopTabDefaults;
             int x = Theme.S(170);
-            for (int i = 0; i < names.Length; i++)
+            foreach (int i in tabOrder)
             {
                 TabButton t = new TabButton(names[i]);
                 t.Location = new Point(x, 0);
@@ -420,19 +676,63 @@ namespace OscStats
             }
 
             Label sendLbl = Ui.Label("Send to VRChat", Theme.Body, Theme.Text);
-            sendSwitch = new ToggleSwitch(); sendSwitch.Checked = true;
-            sendSwitch.CheckedChanged += delegate { engine.ChatboxOn = sendSwitch.Checked; };
+            sendSwitch = new ToggleSwitch(); sendSwitch.Checked = store.GetBool("chatboxEnabled", true);
+            sendSwitch.CheckedChanged += delegate { SetChatboxPreference(sendSwitch.Checked); };
             h.Controls.Add(sendLbl); h.Controls.Add(sendSwitch);
             FlatButton quitBtn = new FlatButton("✕  Quit", false);
             quitBtn.ForeColor = Theme.Danger;
             quitBtn.Click += delegate { QuitApp(); };
             h.Controls.Add(quitBtn);
-            h.Resize += delegate
+            FlatButton community = new FlatButton("Discord", false);
+            community.Click += delegate { OpenCommunity(); };
+            h.Controls.Add(community);
+            optionsGear = new FlatButton("⚙", false);
+            optionsGear.Font = new Font("Segoe UI Symbol", 16f);
+            optionsGear.Size = new Size(Theme.S(36), Theme.S(34));
+            optionsGear.ForeColor = Theme.Accent;
+            optionsGear.AccessibleName = "Options";
+            optionsGear.AccessibleRole = AccessibleRole.PushButton;
+            optionsGear.TabStop = true;
+            optionsGear.Click += delegate { ShowOptions(null); };
+            optionsGear.KeyDown += delegate (object sender, KeyEventArgs e)
             {
-                sendSwitch.Location = new Point(h.Width - Theme.S(20) - sendSwitch.Width, (h.Height - sendSwitch.Height) / 2);
-                sendLbl.Location = new Point(sendSwitch.Left - Theme.S(10) - sendLbl.PreferredWidth, (h.Height - sendLbl.PreferredHeight) / 2);
-                quitBtn.Location = new Point(sendLbl.Left - Theme.S(24) - quitBtn.Width, (h.Height - quitBtn.Height) / 2);
+                if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space)
+                {
+                    e.SuppressKeyPress = true;
+                    ShowOptions(null);
+                }
             };
+            h.Controls.Add(optionsGear);
+            relayoutHeader = delegate
+            {
+                int right = h.Width - Theme.S(20);
+                int actionsWidth = optionsGear.Width + sendSwitch.Width + sendLbl.PreferredWidth + quitBtn.Width + community.Width + Theme.S(64);
+                int tabLeft = Theme.S(170), tabRight = right - actionsWidth;
+                bool twoRows = x > tabRight;
+                int tabHeight = Theme.S(twoRows ? 40 : 64);
+                int tx = tabLeft, ty = 0;
+                string[] ordered = OrderedTabKeys();
+                for (int slot = 0; slot < ordered.Length; slot++)
+                {
+                    int i = Array.IndexOf(desktopTabKeys, ordered[slot]);
+                    TabButton tab = tabs[i];
+                    int requiredWidth = tab.Width + (i == RenderingTab && slot + 1 < ordered.Length && ordered[slot + 1] == "input" ? tabs[InputTab].Width : 0);
+                    if (twoRows && tx > tabLeft && tx + requiredWidth > (ty == 0 ? tabRight : right)) { tx = tabLeft; ty += tabHeight; }
+                    tab.Height = tabHeight;
+                    tab.Location = new Point(tx, ty);
+                    tx += tab.Width;
+                }
+                if (h.Height != ty + tabHeight) h.Height = ty + tabHeight;
+                optionsGear.Location = new Point(right - optionsGear.Width, (tabHeight - optionsGear.Height) / 2);
+                sendSwitch.Location = new Point(optionsGear.Left - Theme.S(12) - sendSwitch.Width, (tabHeight - sendSwitch.Height) / 2);
+                sendLbl.Location = new Point(sendSwitch.Left - Theme.S(10) - sendLbl.PreferredWidth, (tabHeight - sendLbl.PreferredHeight) / 2);
+                quitBtn.Location = new Point(sendLbl.Left - Theme.S(24) - quitBtn.Width, (tabHeight - quitBtn.Height) / 2);
+                community.Location = new Point(quitBtn.Left - Theme.S(8) - community.Width, (tabHeight - community.Height) / 2);
+                pride.Location = new Point(Theme.S(12), (tabHeight - pride.Height) / 2);
+                small.Top = Theme.S(twoRows ? 3 : 12);
+                brand.Top = Theme.S(twoRows ? 13 : 26);
+            };
+            h.Resize += delegate { relayoutHeader(); };
             h.Paint += delegate (object s, PaintEventArgs e)
             {
                 using (Pen p = new Pen(Theme.Border)) e.Graphics.DrawLine(p, 0, h.Height - 1, h.Width, h.Height - 1);
@@ -454,16 +754,20 @@ namespace OscStats
             chatCard.Padding = new Padding(Theme.S(12)); chatCard.Controls.Add(chatPreview);
 
             Label h2 = Ui.Label("OVERLAY PREVIEW", Theme.SmallBold, Theme.Muted);
-            Card ovCard = new Card(); ovCard.Fill = Color.FromArgb(16, 16, 24); ovCard.BackColor = Theme.Side; ovCard.Height = Theme.S(124);
+            Card ovCard = new Card();
+            ovCard.Fill = Color.FromArgb(255, AppearanceColor("overlay.backgroundColor", Theme.LightOverlayBg, Theme.DarkOverlayBg));
+            ovCard.BackColor = Theme.Side; ovCard.Height = Theme.S(124);
             overlayPreview = new Label(); overlayPreview.Dock = DockStyle.Fill; overlayPreview.BackColor = Color.Transparent;
-            overlayPreview.ForeColor = Color.White; overlayPreview.Font = new Font("Segoe UI Semibold", 10f);
+            overlayPreview.ForeColor = AppearanceColor("overlay.textColor", Theme.LightOverlayText, Theme.DarkOverlayText);
+            overlayPreview.Font = new Font("Segoe UI Semibold", 10f);
             ovCard.Padding = new Padding(Theme.S(14)); ovCard.Controls.Add(overlayPreview);
 
             Label showLbl = Ui.Label("Show overlay in VR", Theme.Body, Theme.Text);
             overlaySwitch = new ToggleSwitch();
-            overlaySwitch.CheckedChanged += delegate { if (!loading) engine.SetOverlayVisible(overlaySwitch.Checked); };
+            overlaySwitch.Checked = store.GetBool("overlay.startVisible", true);
+            overlaySwitch.CheckedChanged += delegate { if (!loading) SetBooleanPreference("overlay.startVisible", overlaySwitch.Checked); };
             FlatButton move = new FlatButton("Move overlay  ▸", false);
-            move.Click += delegate { engine.CycleOverlayPosition(); };
+            move.Click += delegate { CycleOverlayPreference(); };
             pauseBtn = new FlatButton("Pause for chatting", false);
             pauseBtn.Width = Theme.S(150);
             pauseBtn.Click += delegate { engine.TogglePauseForChat(); };
@@ -813,9 +1117,10 @@ namespace OscStats
         void BuildOverlayPage(FlowLayoutPanel page)
         {
             SettingsSection a = new SettingsSection("SteamVR overlay", "A floating stats panel inside your headset. It appears as soon as SteamVR is running.");
-            BoolSetting(a, "Visible when the app starts", null, "overlay.startVisible", true);
+            BoolSetting(a, "Show overlay in VR", null, "overlay.startVisible", true);
             NumSetting(a, "Update every", "Seconds between overlay refreshes", "overlay.updateSeconds", 1, 0.25, 10, 0.25, 2);
             ComboBox attach = Ui.Combo(AttachNames, Array.IndexOf(AttachKeys, store.GetStr("overlay.attachTo", "hmd")));
+            overlayAttachment = attach;
             attach.SelectedIndexChanged += delegate { store.Set("overlay.attachTo", AttachKeys[attach.SelectedIndex]); ScheduleSave(); };
             a.Row("Attach to", "Where the overlay sits by default", attach);
             autoLaunchSwitch = BoolSetting(a, "Start with SteamVR", "Same as SteamVR Settings → Startup → Choose startup overlay apps", "overlay.autoLaunchWithSteamVR", false);
@@ -827,7 +1132,9 @@ namespace OscStats
             p.Row("Editing", null, which);
             bool quietMirror = false;
             ValueSlider[] pos, rot; ValueSlider width;
-            PlacementSliders(p, 0.15, out pos, out rot, out width);
+            PlacementSliders(p, 0.15, out pos, out rot, out width, maxWidth: 2);
+            statsPlacementTarget = which;
+            statsOverlayWidth = width;
             Action loadPos = delegate { LoadPlacement("overlay." + AttachKeys[which.SelectedIndex], 0.15, pos, rot, width); };
             Action<string, string> mirrorHand = null;   // set below
             EventHandler savePos = delegate
@@ -893,6 +1200,19 @@ namespace OscStats
             p.Row("Reset", "Back to the original position, rotation and size", reset);
             page.Controls.Add(p.Finish());
 
+            SettingsSection music = new SettingsSection("Now Playing", "Set where the track popup appears when media changes.");
+            ToggleSwitch showMusic = BoolSetting(music, "Show Now Playing overlay", null, NowPlayingKey + ".enabled", true);
+            PlacementAxes(music, out nowPlayingPosition, out nowPlayingRotation);
+            LoadPlacementAxes(NowPlayingKey, nowPlayingPosition, nowPlayingRotation);
+            EventHandler saveMusic = delegate { SavePlacementAxes(NowPlayingKey, nowPlayingPosition, nowPlayingRotation); ScheduleSave(); };
+            foreach (ValueSlider axis in nowPlayingPosition) axis.ValueChanged += saveMusic;
+            foreach (ValueSlider axis in nowPlayingRotation) axis.ValueChanged += saveMusic;
+            FlatButton previewMusic = new FlatButton("Preview in VR", false) { Enabled = showMusic.Checked };
+            showMusic.CheckedChanged += delegate { previewMusic.Enabled = showMusic.Checked; };
+            previewMusic.Click += delegate { PreviewNowPlaying(); };
+            music.Row("Preview", null, previewMusic);
+            page.Controls.Add(music.Finish());
+
             // look
             SettingsSection l = new SettingsSection("Look", null);
             FlatButton font = new FlatButton(store.GetStr("overlay.fontName", "Segoe UI"), false); font.Width = Theme.S(160);
@@ -908,17 +1228,23 @@ namespace OscStats
             l.Row("Font", null, font);
             NumSetting(l, "Font size", "pixels on the overlay texture", "overlay.fontSize", 30, 10, 96, 1, 0);
             BoolSetting(l, "Bold text", null, "overlay.fontBold", true);
-            l.Row("Text color", null, ColorSetting("overlay.textColor", "#FFFFFF", false));
-            l.Row("Background color", null, ColorSetting("overlay.backgroundColor", "#B4101018", true));
-            NumericUpDown bgA = Ui.Number(Math.Round(ParseHex(store.GetStr("overlay.backgroundColor", "#B4101018")).A / 2.55), 0, 100, 5, 0);
-            bgA.ValueChanged += delegate
+            overlayTextSwatch = l.Row("Text color", null, ColorSetting("overlay.textColor", Theme.LightOverlayText, Theme.DarkOverlayText, false));
+            overlayBgSwatch = l.Row("Background color", null, ColorSetting("overlay.backgroundColor", Theme.LightOverlayBg, Theme.DarkOverlayBg, true));
+            Color initialOverlayBackground = overlayBgSwatch.Value;
+            overlayBackgroundAlpha = Ui.Number(Math.Round(initialOverlayBackground.A / 2.55), 0, 100, 5, 0);
+            overlayBackgroundAlpha.ValueChanged += delegate
             {
-                Color c0 = ParseHex(store.GetStr("overlay.backgroundColor", "#B4101018"));
-                store.Set("overlay.backgroundColor", ToHex(Color.FromArgb((int)Math.Round((double)bgA.Value * 2.55), c0), true));
+                if (refreshingAppearance) return;
+                Color current = AppearanceColor("overlay.backgroundColor", Theme.LightOverlayBg, Theme.DarkOverlayBg);
+                Color next = Color.FromArgb((int)Math.Round((double)overlayBackgroundAlpha.Value * 2.55), current);
+                store.Set(Theme.ColorPath("overlay.backgroundColor", LightTheme), ToHex(next, true));
+                overlayBgSwatch.Value = next;
+                overlayBgSwatch.Invalidate();
                 ScheduleSave();
             };
-            l.Row("Background opacity", "%", bgA);
+            l.Row("Background opacity", "%", overlayBackgroundAlpha);
             NumericUpDown op = Ui.Number(store.GetNum("overlay.opacity", 1) * 100, 10, 100, 5, 0);
+            statsOverlayOpacity = op;
             op.ValueChanged += delegate { store.Set("overlay.opacity", (double)op.Value / 100.0); ScheduleSave(); };
             l.Row("Overlay opacity", "% for the whole panel", op);
             BoolSetting(l, "Fit background to text", "Shrinks the background to the longest line", "overlay.fitToText", true);
@@ -933,17 +1259,28 @@ namespace OscStats
         }
 
         // ---- position / rotation / width sliders, shared by the stats overlay and the Discord popup
-        static void PlacementSliders(SettingsSection s, double defWidth, out ValueSlider[] pos, out ValueSlider[] rot, out ValueSlider width)
+        static void PlacementSliders(SettingsSection s, double defWidth, out ValueSlider[] pos, out ValueSlider[] rot, out ValueSlider width, string widthLabel = "Width", double maxWidth = 1)
+        {
+            PlacementAxes(s, out pos, out rot);
+            width = s.Row(widthLabel, "meters wide", new ValueSlider(0.03, maxWidth, 0.01, 2, defWidth));
+        }
+
+        static void PlacementAxes(SettingsSection s, out ValueSlider[] pos, out ValueSlider[] rot)
         {
             pos = new ValueSlider[3]; rot = new ValueSlider[3];
             string[] axes = { "X  (left − / right +)", "Y  (down − / up +)", "Z  (forward − / back +)" };
             string[] rots = { "Pitch  (tilt)", "Yaw  (turn)", "Roll" };
             for (int i = 0; i < 3; i++) pos[i] = s.Row(axes[i], "meters", new ValueSlider(-1, 1, 0.01, 2, 0));
             for (int i = 0; i < 3; i++) rot[i] = s.Row(rots[i], "degrees", new ValueSlider(-180, 180, 1, 0, 0));
-            width = s.Row("Width", "meters", new ValueSlider(0.03, 1, 0.01, 2, defWidth));
         }
 
         void LoadPlacement(string key, double defWidth, ValueSlider[] pos, ValueSlider[] rot, ValueSlider width)
+        {
+            LoadPlacementAxes(key, pos, rot);
+            width.SetSilently(store.GetNum(key + ".widthMeters", defWidth));
+        }
+
+        void LoadPlacementAxes(string key, ValueSlider[] pos, ValueSlider[] rot)
         {
             ArrayList pv = store.Get(key + ".position") as ArrayList, rv = store.Get(key + ".rotation") as ArrayList;
             for (int i = 0; i < 3; i++)
@@ -951,41 +1288,421 @@ namespace OscStats
                 pos[i].SetSilently(pv != null && pv.Count == 3 ? Convert.ToDouble(pv[i], CultureInfo.InvariantCulture) : 0);
                 rot[i].SetSilently(rv != null && rv.Count == 3 ? Convert.ToDouble(rv[i], CultureInfo.InvariantCulture) : 0);
             }
-            width.SetSilently(store.GetNum(key + ".widthMeters", defWidth));
         }
+
+        void PreviewNowPlaying()
+        {
+            if (!store.GetBool(NowPlayingKey + ".enabled", true)) return;
+            SaveNow();
+            engine.PreviewNowPlaying();
+        }
+
+        // ------------------------------------------------------------ Streaming
+        ComboBox streamingAttach;
+        ToggleSwitch streamingOverlay;
+        ValueSlider[] streamingPosition, streamingRotation;
+        ValueSlider streamingWidth, streamingHeight, streamingFontSize, streamingBackground;
+        Label twitchStatus, twitchModerationStatus;
+        FlatButton twitchAuthButton, twitchRedeemButton;
+        TextBox twitchSearch, twitchChannelField;
+        TwitchChatView twitchPreview;
+        TwitchChatState shownTwitchChat;
+        ToolStripDropDown twitchModerationMenu;
+        Action refreshTwitchModerationMenu;
+
+        void BuildStreamingPage(FlowLayoutPanel page)
+        {
+            SettingsSection twitch = new SettingsSection("Twitch", null);
+            twitchChannelField = TextSetting(twitch, "Channel", "Leave blank to follow your own channel", "streaming.channel", "", 240);
+            twitchChannelField.MaxLength = 26;
+            twitchAuthButton = new FlatButton("Sign in to Twitch", true) { Width = Theme.S(164) };
+            twitchAuthButton.Click += delegate { ToggleTwitchSignIn(); };
+            twitch.Row("Twitch account", "Authorize chat and moderation access in your browser", twitchAuthButton);
+            twitchRedeemButton = new FlatButton("Authorize Twitch", false);
+            twitchRedeemButton.Click += delegate { StartTwitchSignIn(); };
+            twitch.Row("Twitch permissions", "Channel activity and message moderation", twitchRedeemButton);
+            twitchStatus = Ui.Label("", Theme.Body, Theme.Accent);
+            twitchStatus.MaximumSize = new Size(Theme.S(620), 0);
+            twitchStatus.Height = Theme.S(24);
+            twitch.Wide(twitchStatus);
+            page.Controls.Add(twitch.Finish());
+
+            SettingsSection overlay = new SettingsSection("Chat overlay", "Position and rotation are relative to the selected device.");
+            streamingOverlay = BoolSetting(overlay, "Show chat overlay", null, "streaming.chatOverlay", true);
+            streamingAttach = Ui.Combo(AttachNames, Array.IndexOf(AttachKeys, store.GetStr("streaming.attachTo", "hmd")));
+            overlay.Row("Attach to", null, streamingAttach);
+            FlatButton font = new FlatButton(store.GetStr("streaming.fontName", "Segoe UI"), false) { Width = Theme.S(180) };
+            font.Click += delegate
+            {
+                string family = store.GetStr("streaming.fontName", "Segoe UI");
+                using (var selected = new Font(family, 11))
+                using (var dialog = new FontDialog { Font = selected })
+                {
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                    font.Text = dialog.Font.Name;
+                    store.Set("streaming.fontName", dialog.Font.Name);
+                    ScheduleSave();
+                }
+            };
+            overlay.Row("Font", null, font);
+            streamingFontSize = new ValueSlider(16, 44, 1, 0, store.GetNum("streaming.fontSize", 29));
+            streamingFontSize.ValueChanged += delegate { store.Set("streaming.fontSize", (int)streamingFontSize.Value); ScheduleSave(); };
+            overlay.Row("Font size", "Pixels on the chat panel", streamingFontSize);
+            streamingBackground = new ValueSlider(0, 100, 1, 0,
+                store.GetNum("streaming.backgroundOpacity", Config.DefaultFloatingBackgroundOpacity));
+            streamingBackground.ValueChanged += delegate
+            {
+                store.Set("streaming.backgroundOpacity", (int)streamingBackground.Value);
+                ScheduleSave();
+            };
+            overlay.Row("Background opacity", "Percent. At 0%, only the chat content is visible.", streamingBackground);
+            PlacementSliders(overlay, 0.34, out streamingPosition, out streamingRotation, out streamingWidth, "Width");
+            streamingHeight = new ValueSlider(0.10, 1, 0.01, 2, store.GetNum("streaming.heightMeters", 0.24));
+            streamingHeight.ValueChanged += delegate { store.Set("streaming.heightMeters", streamingHeight.Value); ScheduleSave(); };
+            overlay.Row("Height", "meters tall", streamingHeight);
+            streamingAttach.SelectedIndexChanged += delegate
+            {
+                if (streamingAttach.SelectedIndex < 0) return;
+                store.Set("streaming.attachTo", AttachKeys[streamingAttach.SelectedIndex]);
+                LoadStreamingPlacement();
+                ScheduleSave();
+            };
+            EventHandler save = delegate
+            {
+                if (streamingAttach.SelectedIndex >= 0)
+                    SavePlacement("streaming." + AttachKeys[streamingAttach.SelectedIndex], streamingPosition, streamingRotation, streamingWidth);
+            };
+            foreach (ValueSlider slider in streamingPosition) slider.ValueChanged += save;
+            foreach (ValueSlider slider in streamingRotation) slider.ValueChanged += save;
+            streamingWidth.ValueChanged += save;
+            LoadStreamingPlacement();
+            page.Controls.Add(overlay.Finish());
+            var alerts = new SettingsSection("Twitch notification popups", null);
+            for (int i = 0; i < TwitchStreaming.AlertKeys.Length; i++)
+                BoolSetting(alerts, TwitchStreaming.AlertLabels[i], null, "streaming.popups." + TwitchStreaming.AlertKeys[i], false);
+            page.Controls.Add(alerts.Finish());
+
+            SettingsSection chat = new SettingsSection("Twitch chat", null);
+            twitchSearch = Ui.TextBox("");
+            twitchSearch.MaxLength = 100;
+            twitchSearch.TextChanged += delegate { RefreshTwitchPreview(engine.Twitch.State); };
+            chat.Row("Search chat", null, twitchSearch);
+            twitchPreview = new TwitchChatView();
+            chat.Wide(twitchPreview);
+            Panel actions = new Panel { Size = new Size(Theme.S(274), Theme.S(30)) };
+            FlatButton moderate = new FlatButton("Moderation ▾", false) { Width = Theme.S(132) };
+            FlatButton modUsers = new FlatButton("Mod users", false) { Left = Theme.S(142), Width = Theme.S(132) };
+            moderate.Click += delegate { ShowTwitchModeration(moderate); };
+            modUsers.Click += delegate { ShowTwitchModUsers(); };
+            actions.Controls.AddRange(new Control[] { moderate, modUsers });
+            chat.Row("Channel tools", null, actions);
+            twitchModerationStatus = Ui.Label("", Theme.Small, Theme.Muted);
+            twitchModerationStatus.AutoSize = false;
+            twitchModerationStatus.Height = Theme.S(42);
+            chat.Wide(twitchModerationStatus);
+            page.Controls.Add(chat.Finish());
+
+            var tests = new SettingsSection("Twitch tests", "Chat samples appear locally. Test popups appear in SteamVR.");
+            for (int i = 0; i < TwitchStreaming.Tests.Length; i++)
+            {
+                int index = i;
+                var test = TwitchStreaming.Tests[i];
+                var buttons = new Panel { Size = new Size(Theme.S(190), Theme.S(30)) };
+                var chatTest = new FlatButton("Test chat", false) { Width = Theme.S(82) };
+                chatTest.Click += delegate { RunTwitchTest(index, false); };
+                buttons.Controls.Add(chatTest);
+                if (test.PopupTitle.Length > 0)
+                {
+                    var popupTest = new FlatButton("Test popup", false) { Left = Theme.S(90), Width = Theme.S(100) };
+                    popupTest.Click += delegate { RunTwitchTest(index, true); };
+                    buttons.Controls.Add(popupTest);
+                }
+                tests.Row(test.Label, null, buttons);
+            }
+            page.Controls.Add(tests.Finish());
+        }
+
+        void RunTwitchTest(int index, bool popup)
+        {
+            engine.Twitch.RunTest(index, popup);
+            if (!popup)
+            {
+                twitchSearch.Clear();
+                RefreshTwitchPreview(engine.Twitch.State);
+                pages[10].ScrollControlIntoView(twitchPreview.Parent);
+            }
+        }
+
+        void LoadStreamingPlacement()
+        {
+            if (streamingAttach.SelectedIndex < 0) return;
+            string attach = AttachKeys[streamingAttach.SelectedIndex];
+            LoadPlacement("streaming." + attach, Config.DefaultTwitchPlacement(attach).Width, streamingPosition, streamingRotation, streamingWidth);
+        }
+
+        void ToggleTwitchSignIn()
+        {
+            TwitchChatState current = engine.Twitch.State;
+            if (current.SigningIn || current.Login.Length > 0) { engine.Twitch.SignOut(); return; }
+            StartTwitchSignIn();
+        }
+
+        void StartTwitchSignIn()
+        {
+            SaveNow();
+            engine.Twitch.SignIn(store.GetStr("streaming.channel", "").Trim().TrimStart('#').ToLowerInvariant());
+        }
+
+        void RefreshStreaming()
+        {
+            if (twitchStatus == null) return;
+            twitchRedeemButton.Enabled = engine.Twitch.NeedsRedeemPermission;
+            twitchModerationStatus.Text = engine.Twitch.ModerationStatus;
+            TwitchChatState current = engine.Twitch.State;
+            if (ReferenceEquals(shownTwitchChat, current)) return;
+            bool changedLines = shownTwitchChat == null || shownTwitchChat.Revision != current.Revision ||
+                !System.Linq.Enumerable.SequenceEqual(shownTwitchChat.Lines, current.Lines);
+            shownTwitchChat = current;
+            twitchStatus.Text = current.Status;
+            twitchAuthButton.Text = current.SigningIn ? "Cancel sign-in" : current.Login.Length > 0 ? "Sign out of Twitch" : "Sign in to Twitch";
+            if (changedLines) RefreshTwitchPreview(current);
+            if (refreshTwitchModerationMenu != null) refreshTwitchModerationMenu();
+        }
+
+        void RefreshTwitchPreview(TwitchChatState current)
+        {
+            TwitchChatEntry[] matches = Array.FindAll(current.Entries, line => line.Matches(twitchSearch.Text));
+            twitchPreview.ShowEntries(matches, twitchSearch.Text.Trim().Length > 0 ? "No matching messages." : "");
+        }
+
+        void ShowTwitchModeration(Control under)
+        {
+            if (twitchModerationMenu != null) twitchModerationMenu.Dispose();
+            var panel = new Panel { Size = new Size(Theme.S(320), Theme.S(315)), BackColor = Theme.Card, Padding = new Padding(Theme.S(10)) };
+            TextBox search = Ui.TextBox(""); search.Dock = DockStyle.Top; search.MaxLength = 80;
+            var list = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false, BackColor = Theme.Input, ForeColor = Theme.Text, Font = Theme.Body };
+            var hint = new Label { Dock = DockStyle.Bottom, Height = Theme.S(28), ForeColor = Theme.Muted, Font = Theme.Small, TextAlign = ContentAlignment.MiddleLeft };
+            panel.Controls.Add(list); panel.Controls.Add(hint); panel.Controls.Add(search);
+            search.HandleCreated += delegate { SendMessage(search.Handle, 0x1501, (IntPtr)1, "Search Twitch chatters…"); };
+            var dropdown = new ToolStripDropDown { Padding = Padding.Empty, BackColor = Theme.Card };
+            twitchModerationMenu = dropdown;
+            dropdown.Items.Add(new ToolStripControlHost(panel) { Padding = Padding.Empty, Margin = Padding.Empty, AutoSize = false, Size = panel.Size });
+            Action fill = delegate
+            {
+                TwitchChatter[] chatters = engine.Twitch.State.Chatters;
+                TwitchChatter[] choices = Array.FindAll(chatters, chatter => chatter.Matches(search.Text));
+                Array.Sort(choices, (a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
+                if (choices.Length == list.Items.Count)
+                {
+                    bool same = true;
+                    for (int i = 0; i < choices.Length && same; i++)
+                    {
+                        var previous = (TwitchChatter)list.Items[i];
+                        same = previous.Id == choices[i].Id && previous.Name == choices[i].Name && previous.ChannelId == choices[i].ChannelId;
+                    }
+                    if (same && hint.Text.Length > 0 && choices.Length > 0) return;
+                }
+                int top = list.TopIndex;
+                list.BeginUpdate(); list.Items.Clear(); list.Items.AddRange(choices);
+                if (choices.Length > 0) list.TopIndex = Math.Min(top, choices.Length - 1);
+                list.EndUpdate();
+                hint.Text = choices.Length == 0 ? (chatters.Length == 0 ? "No recent chatters." : "No matching chatters.") : "Select a name to moderate";
+            };
+            Action open = delegate
+            {
+                var chatter = list.SelectedItem as TwitchChatter;
+                if (chatter == null) return;
+                dropdown.Close(ToolStripDropDownCloseReason.ItemClicked);
+                ShowTwitchModerationPopup(chatter, engine.Twitch.State.Channel);
+            };
+            list.MouseClick += (sender, e) => { if (e.Button == MouseButtons.Left && list.IndexFromPoint(e.Location) >= 0) open(); };
+            list.KeyDown += (sender, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; open(); } };
+            search.TextChanged += delegate { fill(); if (list.Items.Count > 0) list.TopIndex = 0; };
+            dropdown.Closing += (sender, e) =>
+            {
+                if (e.CloseReason == ToolStripDropDownCloseReason.AppClicked && dropdown.Bounds.Contains(Cursor.Position)) e.Cancel = true;
+            };
+            dropdown.Closed += delegate { refreshTwitchModerationMenu = null; };
+            refreshTwitchModerationMenu = fill;
+            fill(); dropdown.Show(under, new Point(0, under.Height + Theme.S(4))); search.Focus();
+        }
+
+        void ShowTwitchModerationPopup(TwitchChatter chatter, string channel)
+        {
+            using (var dialog = new Form { ClientSize = new Size(Theme.S(394), Theme.S(197)), StartPosition = FormStartPosition.CenterParent,
+                Text = "Moderate " + chatter.Name + " in #" + channel, FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false,
+                MaximizeBox = false, ShowInTaskbar = false, BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.Body })
+            {
+                Label label = Ui.Label("Timeout in seconds", Theme.Body, Theme.Text);
+                TextBox duration = Ui.TextBox(TwitchStreaming.DefaultTimeout); duration.MaxLength = 7;
+                Label error = Ui.Label("", Theme.Small, Theme.Muted);
+                var timeout = new FlatButton("Timeout", true);
+                var ban = new FlatButton("Ban", false) { ForeColor = Theme.DangerOn(Theme.Card) };
+                var untimeout = new FlatButton("Untimeout / unban", false);
+                var cancel = new FlatButton("Cancel", false);
+                label.Location = new Point(Theme.S(16), Theme.S(12)); duration.SetBounds(Theme.S(16), Theme.S(37), Theme.S(360), Theme.S(30));
+                error.Location = new Point(Theme.S(16), Theme.S(70));
+                timeout.SetBounds(Theme.S(16), Theme.S(105), Theme.S(112), Theme.S(35));
+                ban.SetBounds(Theme.S(140), Theme.S(105), Theme.S(112), Theme.S(35));
+                untimeout.SetBounds(Theme.S(264), Theme.S(105), Theme.S(112), Theme.S(35));
+                cancel.SetBounds(Theme.S(264), Theme.S(149), Theme.S(112), Theme.S(35));
+                int seconds = 0;
+                timeout.Click += delegate
+                {
+                    if (!TwitchStreaming.TryTimeout(duration.Text, out seconds)) { error.Text = "Enter 1–1,209,600 seconds."; duration.Focus(); return; }
+                    dialog.DialogResult = DialogResult.OK;
+                };
+                ban.Click += delegate { seconds = 0; dialog.DialogResult = DialogResult.OK; };
+                untimeout.Click += delegate { seconds = TwitchStreaming.Untimeout; dialog.DialogResult = DialogResult.OK; };
+                cancel.Click += delegate { dialog.DialogResult = DialogResult.Cancel; };
+                dialog.Controls.AddRange(new Control[] { label, duration, error, timeout, ban, untimeout, cancel });
+                dialog.ActiveControl = duration;
+                duration.SelectAll();
+                if (dialog.ShowDialog(this) == DialogResult.OK) SendTwitchModeration(chatter.ChannelId, chatter.Id, seconds);
+            }
+        }
+
+        async void SendTwitchModeration(string channelId, string userId, int seconds, string messageId = null)
+        { await engine.Twitch.Moderate(channelId, userId, seconds, messageId); }
+
+        void ShowTwitchModUsers()
+        {
+            TwitchRoleAccess access = engine.Twitch.RoleAccess;
+            if (access == TwitchRoleAccess.Connect)
+            {
+                PromptDialog.Ask(this, "Mod users", TwitchStreaming.RoleConnectHint, "OK");
+                return;
+            }
+            if (access == TwitchRoleAccess.Authorize)
+            {
+                if (PromptDialog.Ask(this, "Mod users", TwitchStreaming.RoleAuthorizeHint, "Authorize Twitch", "Cancel") == 0)
+                    StartTwitchSignIn();
+                return;
+            }
+
+            string channel = engine.Twitch.State.Channel;
+            string login = "";
+            using (var dialog = new Form { ClientSize = new Size(Theme.S(394), Theme.S(158)), StartPosition = FormStartPosition.CenterParent,
+                Text = "Mod users in #" + channel, FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false,
+                MaximizeBox = false, ShowInTaskbar = false, BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.Body })
+            {
+                var label = Ui.Label("Twitch username", Theme.Body, Theme.Text);
+                var name = Ui.TextBox(""); name.MaxLength = 26;
+                var error = Ui.Label("", Theme.Small, Theme.DangerOn(Theme.Card));
+                var add = new FlatButton("Add moderator", true);
+                var cancel = new FlatButton("Cancel", false);
+                label.Location = new Point(Theme.S(16), Theme.S(12));
+                name.SetBounds(Theme.S(16), Theme.S(37), Theme.S(362), Theme.S(30));
+                error.Location = new Point(Theme.S(16), Theme.S(76));
+                add.SetBounds(Theme.S(126), Theme.S(105), Theme.S(136), Theme.S(35));
+                cancel.SetBounds(Theme.S(274), Theme.S(105), Theme.S(104), Theme.S(35));
+                add.Click += delegate
+                {
+                    if (!TwitchStreaming.TryModeratorLogin(name.Text, out login))
+                    { error.Text = "Enter a Twitch username."; name.Focus(); return; }
+                    dialog.DialogResult = DialogResult.OK;
+                };
+                cancel.Click += delegate { dialog.DialogResult = DialogResult.Cancel; };
+                dialog.Controls.AddRange(new Control[] { label, name, error, add, cancel });
+                dialog.ActiveControl = name;
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            }
+            SendTwitchModeratorGrant(channel, login);
+        }
+
+        async void SendTwitchModeratorGrant(string channel, string login)
+        { await engine.Twitch.AddModerator(channel, login); }
 
         void SavePlacement(string key, ValueSlider[] pos, ValueSlider[] rot, ValueSlider width)
         {
-            store.Set(key + ".position", new ArrayList { pos[0].Value, pos[1].Value, pos[2].Value });
-            store.Set(key + ".rotation", new ArrayList { rot[0].Value, rot[1].Value, rot[2].Value });
+            SavePlacementAxes(key, pos, rot);
             store.Set(key + ".widthMeters", width.Value);
             ScheduleSave();
         }
 
-        ColorSwatch ColorSetting(string path, string def, bool keepAlpha)
+        void SavePlacementAxes(string key, ValueSlider[] pos, ValueSlider[] rot)
         {
-            ColorSwatch sw = new ColorSwatch(ParseHex(store.GetStr(path, def)));
+            store.Set(key + ".position", new ArrayList { pos[0].Value, pos[1].Value, pos[2].Value });
+            store.Set(key + ".rotation", new ArrayList { rot[0].Value, rot[1].Value, rot[2].Value });
+        }
+
+        ToggleSwitch lightMode;
+        ColorSwatch accentSwatch, backgroundSwatch, panelSwatch, textSwatch, overlayTextSwatch, overlayBgSwatch;
+        NumericUpDown overlayBackgroundAlpha;
+        bool refreshingAppearance;
+        bool LightTheme { get { return store.GetBool(Theme.LightModeSetting, true); } }
+
+        Color AppearanceColor(string path, string lightDefault, string darkDefault)
+        {
+            bool light = LightTheme;
+            return ParseHex(store.GetStr(Theme.ColorPath(path, light), light ? lightDefault : darkDefault));
+        }
+
+        ColorSwatch ColorSetting(string path, string lightDefault, string darkDefault, bool keepAlpha)
+        {
+            ColorSwatch sw = new ColorSwatch(AppearanceColor(path, lightDefault, darkDefault));
             sw.Click += delegate
             {
                 using (ColorDialog cd = new ColorDialog())
                 {
-                    Color cur = ParseHex(store.GetStr(path, def));
+                    Color cur = AppearanceColor(path, lightDefault, darkDefault);
                     cd.Color = Color.FromArgb(255, cur); cd.FullOpen = true;
                     if (cd.ShowDialog(this) != DialogResult.OK) return;
                     Color nc = Color.FromArgb(keepAlpha ? cur.A : 255, cd.Color);
-                    store.Set(path, ToHex(nc, keepAlpha));
-                    sw.Value = nc; sw.Invalidate();
-                    if (path == "ui.colors.accent" || path == "ui.colors.background") RefreshThemeIcons();
+                    store.Set(Theme.ColorPath(path, LightTheme), ToHex(nc, keepAlpha));
+                    RefreshAppearance();
                     ScheduleSave();
                 }
             };
             return sw;
         }
 
-        void RefreshThemeIcons()
+        void RefreshAppearance()
         {
-            ApplyThemeIcons(ParseHex(store.GetStr("ui.colors.accent", Theme.DefAccent)),
-                            ParseHex(store.GetStr("ui.colors.background", Theme.DefBg)));
+            Theme.Apply(store, this, optionsPopup);
+            if (optionsGear != null) optionsGear.ForeColor = Theme.Accent;
+            ApplyThemeIcons(Theme.Accent, Theme.Bg);
+            if (lightMode != null) lightMode.SetSilently(LightTheme);
+            UpdateSwatch(accentSwatch, Theme.Accent);
+            UpdateSwatch(backgroundSwatch, Theme.Bg);
+            UpdateSwatch(panelSwatch, Theme.Card);
+            UpdateSwatch(textSwatch, Theme.Text);
+            RefreshInputControls();
+            Color overlayText = AppearanceColor("overlay.textColor", Theme.LightOverlayText, Theme.DarkOverlayText);
+            Color overlayBackground = AppearanceColor("overlay.backgroundColor", Theme.LightOverlayBg, Theme.DarkOverlayBg);
+            UpdateSwatch(overlayTextSwatch, overlayText);
+            UpdateSwatch(overlayBgSwatch, overlayBackground);
+            if (overlayPreview != null)
+            {
+                overlayPreview.ForeColor = overlayText;
+                var card = (Card)overlayPreview.Parent;
+                card.Fill = Color.FromArgb(255, overlayBackground);
+                card.Invalidate();
+            }
+            if (overlayBackgroundAlpha != null)
+            {
+                refreshingAppearance = true;
+                try { overlayBackgroundAlpha.Value = (decimal)Math.Round(overlayBackground.A / 2.55); }
+                finally { refreshingAppearance = false; }
+            }
+        }
+
+        static void UpdateSwatch(ColorSwatch swatch, Color color)
+        {
+            if (swatch == null) return;
+            swatch.Value = color;
+            swatch.Invalidate();
+        }
+
+        void ResetAppearanceColors()
+        {
+            bool light = LightTheme;
+            store.Set(Theme.ColorPath("ui.colors.accent", light), light ? Theme.DefAccent : Theme.DarkAccent);
+            store.Set(Theme.ColorPath("ui.colors.background", light), light ? Theme.DefBg : Theme.DarkBg);
+            store.Set(Theme.ColorPath("ui.colors.panels", light), light ? Theme.DefCard : Theme.DarkCard);
+            store.Set(Theme.ColorPath("ui.colors.text", light), light ? Theme.DefText : Theme.DarkText);
+            RefreshAppearance();
+            ScheduleSave();
         }
 
         void ApplyThemeIcons(Color accent, Color background)
@@ -1020,12 +1737,16 @@ namespace OscStats
 
         // ------------------------------------------------------------ Discord page
         Label discordStatus, vesktopWarning;
+        FlowLayoutPanel discordVoiceButtons;
         DateTime nextVesktopCheck = DateTime.MinValue;
 
         void BuildDiscordPage(FlowLayoutPanel page)
         {
             SettingsSection c = new SettingsSection("Discord",
                 "Mute, deafen and push-to-talk through Discord Client Local RPC. The first connection asks for approval inside Discord.");
+            ToggleSwitch connection = BoolSetting(c, "Connect to Discord voice", null, "discord.voiceRpcEnabled", false);
+            connection.CheckedChanged += delegate { SaveNow(); };
+            c.Text(DiscordControl.InviteRequired).ForeColor = Theme.Warn;
             discordStatus = Ui.Label("", Theme.Section, Theme.Text);
             // This always contains two lines (voice/PTT state + Local RPC state). Reserve both
             // lines up front so the live text cannot grow over the button row beneath it.
@@ -1034,6 +1755,8 @@ namespace OscStats
             discordStatus.TextAlign = ContentAlignment.MiddleLeft;
             c.Wide(discordStatus);
             FlowLayoutPanel buttons = new FlowLayoutPanel(); buttons.BackColor = Color.Transparent; buttons.Height = Theme.S(44);
+            discordVoiceButtons = buttons;
+            buttons.Enabled = connection.Checked;
             FlatButton mute = new FlatButton("Mute / unmute", true);
             mute.Click += delegate { engine.EngineRequests.Enqueue("discord:mute"); };
             FlatButton deafen = new FlatButton("Deafen / undeafen", false);
@@ -1057,13 +1780,12 @@ namespace OscStats
             page.Controls.Add(p.Finish());
 
             SettingsSection pp = new SettingsSection("Discord popups in VR",
-                "Shows your Discord notifications (messages, calls) as a popup in SteamVR. Uses Vesktop's “XSOverlay” add-on to get them; the XSOverlay app itself is not needed.");
+                "Shows your Discord notifications (messages, calls) as a native SteamVR popup. OSC Stats receives them directly from Vesktop's compatible add-on; XSOverlay is not required.");
             vesktopWarning = Ui.Label("", Theme.Body, Theme.Warn);
             vesktopWarning.MaximumSize = new Size(Theme.S(640), 0);
             pp.Wide(vesktopWarning);
             BoolSetting(pp, "Show Discord popups", null, "discord.popups", true);
             BoolSetting(pp, "Show custom emotes", "Found by name on Twitch / 7TV (Vesktop only sends the name)", "discord.customEmotes7tv", true);
-            BoolSetting(pp, "Also send them to XSOverlay", "Only if you also run XSOverlay on another port", "discord.forwardToXsOverlay", false);
             NumSetting(pp, "Port", "42070 = the add-on's default (no Vesktop changes needed)", "discord.popupPort", 42070, 1024, 65535, 1, 0);
             FlatButton point = new FlatButton("Point Vesktop at OSC Stats", true);
             point.Click += delegate
@@ -1164,9 +1886,12 @@ namespace OscStats
                 presenceStatus.ForeColor = st.StartsWith("showing") || st.StartsWith("connected") ? Theme.Accent : (st == "off" ? Theme.Muted : Theme.Warn);
             }
             DiscordControl d = engine.Discord;
-            string s = (d.Deafened ? "Deafened" : (d.Muted ? "Muted" : "Unmuted")) +
-                       (d.PttActive ? (d.Talking ? "   ·   Push-to-talk: TALKING" : "   ·   Push-to-talk on") : "   ·   Push-to-talk off") +
-                       "\n" + d.Status;
+            bool voiceEnabled = store.GetBool("discord.voiceRpcEnabled", false);
+            discordVoiceButtons.Enabled = voiceEnabled;
+            string s = !voiceEnabled ? DiscordControl.ConnectionOff : d.Enabled ? d.Status : "Connecting to Discord…";
+            if (voiceEnabled && s == "Local RPC connected")
+                s = (d.Deafened ? "Deafened" : d.Muted ? "Muted" : "Unmuted") +
+                    (d.PttActive ? (d.Talking ? "   ·   Push-to-talk: TALKING" : "   ·   Push-to-talk on") : "   ·   Push-to-talk off") + "\n" + s;
             if (discordStatus.Text != s) discordStatus.Text = s;
             Color col = d.Talking ? Theme.Accent : (d.Muted || d.Deafened ? Theme.Warn : Theme.Text);
             if (discordStatus.ForeColor != col) discordStatus.ForeColor = col;
@@ -1188,8 +1913,288 @@ namespace OscStats
         }
 
         // ------------------------------------------------------------ Options page
+        FlatButton dragInstall, calibrationInstall;
+
+        ComboBox keyboardLayout;
+        ValueSlider keyboardScale;
+        readonly ValueSlider[] keyboardRotation = new ValueSlider[VrKeyboard.RotationAxes.Length];
+        KeyColorSpectrum keyboardColor;
+        bool refreshingInput;
+
+        FlatButton steamVrRestart, vrChatLaunch, vrChatRestart, beatSaberLaunch, beatSaberRestart;
+        Label gamesStatus;
+
+        void BuildGamesPage(FlowLayoutPanel page)
+        {
+            var runtime = new SettingsSection("SteamVR", "Reopens VRChat and rejoins its instance when available.");
+            steamVrRestart = GameCommandButton("Restart SteamVR", VrGames.RestartSteamVr,
+                "Restarting SteamVR may close VR apps. If VRChat is open, OSC Stats will reopen it.");
+            runtime.Row("Runtime", null, steamVrRestart);
+            gamesStatus = Ui.Label("", Theme.Small, Theme.Muted);
+            gamesStatus.AutoSize = false;
+            gamesStatus.Height = Theme.S(42);
+            runtime.Wide(gamesStatus);
+            page.Controls.Add(runtime.Finish());
+
+            var games = new SettingsSection("Games", null);
+            vrChatLaunch = games.Row("VRChat", null, GameCommandButton("Launch VRChat", VrGames.StartVrChat));
+            vrChatRestart = games.Row("Rejoin the current instance when available", null,
+                GameCommandButton("Restart VRChat", VrGames.RestartVrChat, "Restart VRChat and request a rejoin to its current instance?"));
+            beatSaberLaunch = games.Row("Beat Saber", null, GameCommandButton("Launch Beat Saber", VrGames.StartBeatSaber));
+            beatSaberRestart = games.Row("Close and launch Beat Saber again", null,
+                GameCommandButton("Restart Beat Saber", VrGames.RestartBeatSaber, "Restarting Beat Saber ends the current song or session."));
+            page.Controls.Add(games.Finish());
+            RefreshGames();
+        }
+
+        FlatButton GameCommandButton(string caption, string action, string confirm = null)
+        {
+            var button = new FlatButton(caption, confirm == null) { Width = Theme.S(180) };
+            button.Click += delegate
+            {
+                if (confirm != null && PromptDialog.Ask(this, caption, confirm, "Restart", "Cancel") != 0) return;
+                engine.Games.Request(action);
+                RefreshGames();
+            };
+            return button;
+        }
+
+        void RefreshGames()
+        {
+            if (gamesStatus == null) return;
+            VrGames games = engine.Games;
+            bool ready = !games.Busy;
+            steamVrRestart.Enabled = ready;
+            vrChatLaunch.Enabled = ready && !games.VrChatRunning;
+            vrChatRestart.Enabled = ready && games.VrChatRunning;
+            beatSaberLaunch.Enabled = ready && !games.BeatSaberRunning;
+            beatSaberRestart.Enabled = ready && games.BeatSaberRunning;
+            gamesStatus.Text = games.Status;
+        }
+
+        void BuildInputPage(FlowLayoutPanel page)
+        {
+            SettingsSection input = new SettingsSection("OSC Stats keyboard",
+                "Opens when you select a text field in the SteamVR dashboard.");
+            keyboardLayout = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = Theme.S(190) };
+            keyboardLayout.Items.AddRange(VrKeyboard.LayoutNames);
+            keyboardLayout.SelectedIndexChanged += delegate
+            {
+                if (refreshingInput || keyboardLayout.SelectedIndex < 0) return;
+                store.Set("input.keyboardLayout", VrKeyboard.Layouts[keyboardLayout.SelectedIndex]);
+                ScheduleSave();
+            };
+            input.Row("Layout", null, keyboardLayout);
+            keyboardScale = new ValueSlider(VrKeyboard.MinScale, VrKeyboard.MaxScale, 1, 0, VrKeyboard.DefaultScale);
+            keyboardScale.Width = Theme.S(265);
+            keyboardScale.ValueChanged += delegate
+            {
+                if (refreshingInput) return;
+                store.Set("input.keyboardScale", (int)keyboardScale.Value);
+                ScheduleSave();
+            };
+            input.Row("Display scale", "Percentage of the selected layout’s default size", keyboardScale);
+            input.Text("Key color");
+            keyboardColor = input.Wide(new KeyColorSpectrum());
+            keyboardColor.ColorChanged += color => SetKeyboardColor(ToHex(color, false));
+            page.Controls.Add(input.Finish());
+
+            SettingsSection rotation = new SettingsSection("Keyboard rotation", "Tilt and roll the keyboard relative to your view.");
+            for (int i = 0; i < keyboardRotation.Length; i++)
+            {
+                string axis = VrKeyboard.RotationAxes[i];
+                int range = VrKeyboard.RotationRange(i);
+                var angle = new ValueSlider(-range, range, 1, 0, 0);
+                angle.ValueChanged += delegate
+                {
+                    if (refreshingInput) return;
+                    store.Set("input.keyboard" + axis, (int)angle.Value);
+                    ScheduleSave();
+                };
+                keyboardRotation[i] = rotation.Row(axis, "Degrees", angle);
+            }
+            FlatButton resetRotation = new FlatButton("Reset rotation", false);
+            resetRotation.Click += delegate { SetKeyboardRotation(new VrKeyboard.Rotation()); };
+            rotation.Row("Reset to 0°", null, resetRotation);
+            page.Controls.Add(rotation.Finish());
+            RefreshInputControls();
+        }
+
+        readonly ComboBox[,] renderingControls = new ComboBox[OverlayRenderProfile.Keys.Length, 4];
+        ValueSlider desktopFps;
+
+        void BuildOverlayRenderingPage(FlowLayoutPanel page)
+        {
+            for (int i = 0; i < OverlayRenderProfile.Keys.Length; i++)
+            {
+                var section = new SettingsSection(OverlayRenderProfile.Labels[i], null);
+                string path = OverlayRenderProfile.Path(i);
+                bool chat = i == OverlayRenderProfile.TwitchChat || i == OverlayRenderProfile.Desktop;
+                string[] resolutions = i == OverlayRenderProfile.Keyboard ? VrKeyboard.ResolutionNames : OverlayRenderProfile.PercentNames;
+                renderingControls[i, 0] = RenderChoice(section, "Resolution", path + ".resolutionPercent", resolutions,
+                    VrKeyboard.RenderScales, VrKeyboard.RenderScale((int)store.GetNum(path + ".resolutionPercent",
+                        chat ? 100 : store.GetNum("overlayRendering.resolutionPercent", 200))));
+                renderingControls[i, 1] = RenderChoice(section, "Antialiasing", path + ".antialiasing", VrKeyboard.AntialiasingNames,
+                    VrKeyboard.AntialiasingLevels, VrKeyboard.Antialiasing((int)store.GetNum(path + ".antialiasing",
+                        chat ? 0 : store.GetNum("overlayRendering.antialiasing", 0))));
+                if (i == OverlayRenderProfile.Keyboard)
+                    BoolSetting(section, "Latency reduction", "Polls keyboard input more often while it is open", "overlayRendering.lowLatency", false);
+                if (i == OverlayRenderProfile.Desktop)
+                {
+                    desktopFps = new ValueSlider(30, Config.DesktopFpsLimit(engine.Vrc.Api.UserId), 1, 0, store.GetNum("overlayRendering.desktopFps", 60));
+                    desktopFps.ValueChanged += delegate { store.Set("overlayRendering.desktopFps", desktopFps.Value); ScheduleSave(); };
+                    section.Row("Desktop refresh rate", "Frames per second in game and in the dashboard", desktopFps);
+                }
+                AddUpscalerControls(section, i, path);
+                page.Controls.Add(section.Finish());
+            }
+
+            var providers = new SettingsSection("OptiScaler render types", null);
+            var frameGen = Ui.Combo(new[] { "Off · unavailable" }, 0);
+            frameGen.Width = Theme.S(190);
+            frameGen.Enabled = false;
+            providers.Row("Frame Gen", null, frameGen);
+            providers.Text("Super Resolution · DLSS, XeSS, FidelityFX Super Resolution");
+            providers.Text("Frame Gen · DLSS-FG, FSR Frame Generation, XeSS-FG");
+            providers.Text("Latency reduction · Reflex, Anti-Lag 2, XeLL, LatencyFleX");
+            providers.Text("Frame Gen is unavailable. OptiScaler requires game-rendered frame data.");
+            page.Controls.Add(providers.Finish());
+        }
+
+        ComboBox RenderChoice(SettingsSection section, string label, string path, string[] names, int[] values, int selected)
+        {
+            ComboBox choice = Ui.Combo(names, Array.IndexOf(values, selected));
+            choice.Width = Theme.S(190);
+            choice.SelectedIndexChanged += delegate
+            {
+                if (choice.SelectedIndex < 0) return;
+                store.Set(path, values[choice.SelectedIndex]);
+                ScheduleSave();
+            };
+            return section.Row(label, null, choice);
+        }
+
+        void AddUpscalerControls(SettingsSection section, int target, string path)
+        {
+            var provider = Ui.Combo(OverlayRenderProfile.UpscalerNames,
+                OverlayRenderProfile.UpscalerIndex(store.GetStr(path + ".upscaler", "native")));
+            var version = Ui.Combo(new string[0], -1);
+            provider.Width = version.Width = Theme.S(190);
+            bool loadingVersions = false;
+            Action loadVersions = delegate
+            {
+                int index = provider.SelectedIndex;
+                if (index < 0) return;
+                loadingVersions = true;
+                version.BeginUpdate();
+                try
+                {
+                    version.Items.Clear();
+                    version.Items.AddRange(OverlayRenderProfile.UpscalerVersions[index]);
+                    version.SelectedIndex = OverlayRenderProfile.VersionIndex(index,
+                        store.GetStr(path + "." + OverlayRenderProfile.VersionKey(index), ""));
+                    version.Enabled = index != 0;
+                }
+                finally { version.EndUpdate(); loadingVersions = false; }
+            };
+            loadVersions();
+            provider.SelectedIndexChanged += delegate
+            {
+                if (provider.SelectedIndex < 0) return;
+                store.Set(path + ".upscaler", OverlayRenderProfile.UpscalerKeys[provider.SelectedIndex]);
+                loadVersions();
+                ScheduleSave();
+            };
+            version.SelectedIndexChanged += delegate
+            {
+                int index = provider.SelectedIndex;
+                if (loadingVersions || index <= 0 || version.SelectedIndex < 0) return;
+                store.Set(path + "." + OverlayRenderProfile.VersionKey(index),
+                    OverlayRenderProfile.UpscalerVersions[index][version.SelectedIndex]);
+                ScheduleSave();
+            };
+            renderingControls[target, 2] = section.Row("Upscaler preference", "Active renderer · Native overlay", provider);
+            renderingControls[target, 3] = section.Row("Version", null, version);
+        }
+
+        void SetKeyboardRotation(VrKeyboard.Rotation rotation)
+        {
+            rotation = VrKeyboard.FacingTilt(rotation);
+            for (int i = 0; i < keyboardRotation.Length; i++)
+                store.Set("input.keyboard" + VrKeyboard.RotationAxes[i], rotation[i]);
+            RefreshInputControls();
+            ScheduleSave();
+        }
+
+        void SetKeyboardColor(string color)
+        {
+            store.Set("input.keyboardColor", color);
+            RefreshInputControls();
+            ScheduleSave();
+        }
+
+        void RefreshInputControls()
+        {
+            if (keyboardColor == null) return;
+            refreshingInput = true;
+            try
+            {
+                keyboardLayout.SelectedIndex = Array.IndexOf(VrKeyboard.Layouts, VrKeyboard.Layout((int)store.GetNum("input.keyboardLayout", 100)));
+                keyboardScale.Value = VrKeyboard.Scale((int)store.GetNum("input.keyboardScale", VrKeyboard.DefaultScale));
+                keyboardColor.SetColor(Theme.FromHex(store.GetStr("input.keyboardColor", ""), Theme.Bg));
+                for (int i = 0; i < keyboardRotation.Length; i++)
+                    keyboardRotation[i].SetSilently(VrKeyboard.Angle(store.GetNum("input.keyboard" + VrKeyboard.RotationAxes[i], 0)));
+            }
+            finally { refreshingInput = false; }
+        }
+
         void BuildOptionsPage(FlowLayoutPanel page)
         {
+            var desktop = new SettingsSection("Desktop environment", "Restart OSC Stats to apply the administrator setting. Windows asks for approval at startup.");
+            BoolSetting(desktop, "Run as administrator", "Allows the desktop controls to interact with elevated Windows apps", "ui.desktopAdmin", false);
+            page.Controls.Add(desktop.Finish());
+
+            var order = new SettingsSection("Tab order", "Changes apply to desktop and SteamVR.");
+            var choice = Ui.Combo(new string[0], -1);
+            choice.Width = Theme.S(225);
+            Action<string> populate = selected =>
+            {
+                string[] keys = OrderedTabKeys();
+                choice.Items.Clear();
+                foreach (string key in keys) choice.Items.Add(desktopTabNames[Array.IndexOf(desktopTabKeys, key)]);
+                choice.SelectedIndex = Math.Max(0, Array.IndexOf(keys, selected));
+            };
+            populate(null);
+            Action<int> move = delta =>
+            {
+                string[] keys = OrderedTabKeys();
+                int from = choice.SelectedIndex, to = from + delta;
+                if (from < 0 || to < 0 || to >= keys.Length) return;
+                string key = keys[from]; keys[from] = keys[to]; keys[to] = key;
+                store.Set("ui.tabOrder", keys);
+                populate(key);
+                if (relayoutHeader != null) relayoutHeader();
+                ScheduleSave();
+            };
+            var left = new FlatButton("Move left", false);
+            var right = new FlatButton("Move right", false);
+            left.Click += delegate { move(-1); };
+            right.Click += delegate { move(1); };
+            order.Row("Tab", null, choice);
+            order.Row("Earlier in the tab bar", null, left);
+            order.Row("Later in the tab bar", null, right);
+            page.Controls.Add(order.Finish());
+
+            SettingsSection lg = new SettingsSection("Log", null);
+            FlatButton openLogs = new FlatButton("Open logs folder", false);
+            openLogs.Click += delegate { OpenLogsFolder(); };
+            lg.Row("Log files", null, openLogs);
+            logBox = new TextBox(); logBox.Multiline = true; logBox.ReadOnly = true; logBox.ScrollBars = ScrollBars.Vertical;
+            logBox.Height = Theme.S(170); logBox.BorderStyle = BorderStyle.FixedSingle; logBox.BackColor = Theme.Input;
+            logBox.ForeColor = Theme.Muted; logBox.Font = Theme.Mono;
+            lg.Wide(logBox);
+            page.Controls.Add(lg.Finish());
+
             SettingsSection o = new SettingsSection("VRChat chatbox (OSC)", "Turn OSC on in VRChat: Action Menu → Options → OSC → Enabled.");
             TextSetting(o, "OSC address", null, "oscIp", "127.0.0.1", 160);
             NumSetting(o, "OSC port", "VRChat listens on 9000", "oscPort", 9000, 1, 65535, 1, 0);
@@ -1236,7 +2241,7 @@ namespace OscStats
             BoolSetting(h, "Use LibreHardwareMonitor", "CPU temperature, power, clocks and more", "libreHardwareMonitor.enabled", true);
             TextSetting(h, "LibreHardwareMonitor address", null, "libreHardwareMonitor.url", "http://127.0.0.1:8085/data.json", 280);
             FlatButton setupLhm = new FlatButton("Install / start", false);
-            setupLhm.Click += delegate { CheckLhm(true); };
+            setupLhm.Click += delegate { CheckLhm(); };
             h.Row("Set up LibreHardwareMonitor", "Installs it with winget, or starts it if it's installed", setupLhm);
             FlatButton openLhm = new FlatButton("Open sensor list", false);
             openLhm.Click += delegate
@@ -1268,6 +2273,15 @@ namespace OscStats
             h.Wide(sensors);
             page.Controls.Add(h.Finish());
 
+            SettingsSection drivers = new SettingsSection("Tracking drivers", "Install or repair drivers for Space Drag and calibration.");
+            dragInstall = new FlatButton(SpaceDragDriver.Installed ? "Repair driver" : "Install driver", false);
+            dragInstall.Click += delegate { engine.InstallSpaceDragDriver((error, status) => ShowDriverInstallResult("Space Drag", error, status)); };
+            drivers.Row("OSC Stats Space Drag", "Restart SteamVR after installing or repairing the driver", dragInstall);
+            calibrationInstall = new FlatButton(CalibrationDriverButtonLabel(), false);
+            calibrationInstall.Click += delegate { engine.InstallCalibrationDriver((error, status) => ShowDriverInstallResult("Calibration", error, status)); };
+            drivers.Row("Space Calibrator", "Uses an existing compatible driver or installs our fork for calibration and tracking estimation", calibrationInstall);
+            page.Controls.Add(drivers.Finish());
+
             SettingsSection a = new SettingsSection("App", null);
             BoolSetting(a, "Close to tray", "The X button keeps it running in the tray", "ui.closeToTray", true);
             BoolSetting(a, "Start minimized", null, "ui.startMinimized", false);
@@ -1277,29 +2291,16 @@ namespace OscStats
             page.Controls.Add(a.Finish());
 
             // ---- colors (this window + the SteamVR panel)
-            SettingsSection col = new SettingsSection("Colors",
-                "Your own colors for this window and the OSC Stats panel in SteamVR. The VR panel changes right away; this window after a restart.");
-            ColorSwatch swA = col.Row("Accent", "Switches, buttons, highlights", ColorSetting("ui.colors.accent", Theme.DefAccent, false));
-            ColorSwatch swB = col.Row("Background", null, ColorSetting("ui.colors.background", Theme.DefBg, false));
-            ColorSwatch swP = col.Row("Panels", "The cards and sections", ColorSetting("ui.colors.panels", Theme.DefCard, false));
-            ColorSwatch swT = col.Row("Text", null, ColorSetting("ui.colors.text", Theme.DefText, false));
-            col.Text("Click the Accent swatch to choose any color from the full rainbow color picker.");
+            SettingsSection col = new SettingsSection("Colors", "Theme for the desktop window and SteamVR panels.");
+            lightMode = BoolSetting(col, "Light mode", "Switch between light and dark on desktop and in VR", Theme.LightModeSetting, true);
+            lightMode.CheckedChanged += delegate { RefreshAppearance(); };
+            accentSwatch = col.Row("Accent", "Switches, buttons, highlights", ColorSetting("ui.colors.accent", Theme.DefAccent, Theme.DarkAccent, false));
+            backgroundSwatch = col.Row("Background", null, ColorSetting("ui.colors.background", Theme.DefBg, Theme.DarkBg, false));
+            panelSwatch = col.Row("Panels", "The cards and sections", ColorSetting("ui.colors.panels", Theme.DefCard, Theme.DarkCard, false));
+            textSwatch = col.Row("Text", null, ColorSetting("ui.colors.text", Theme.DefText, Theme.DarkText, false));
             FlatButton resetCol = new FlatButton("Reset colors", false);
-            resetCol.Click += delegate
-            {
-                store.Set("ui.colors.accent", Theme.DefAccent); store.Set("ui.colors.background", Theme.DefBg);
-                store.Set("ui.colors.panels", Theme.DefCard); store.Set("ui.colors.text", Theme.DefText);
-                ScheduleSave();
-                swA.Value = Theme.FromHex(Theme.DefAccent, swA.Value); swB.Value = Theme.FromHex(Theme.DefBg, swB.Value);
-                swP.Value = Theme.FromHex(Theme.DefCard, swP.Value); swT.Value = Theme.FromHex(Theme.DefText, swT.Value);
-                foreach (ColorSwatch s0 in new[] { swA, swB, swP, swT }) s0.Invalidate();
-                RefreshThemeIcons();
-                Engine.Log("Colors reset. Restart to see it in this window.");
-            };
-            col.Row("Reset", "Back to the original teal look", resetCol);
-            FlatButton restart = new FlatButton("Restart OSC Stats", true);
-            restart.Click += delegate { RestartApp(); };
-            col.Row("Apply here", "Restarts this window with the new colors", restart);
+            resetCol.Click += delegate { ResetAppearanceColors(); };
+            col.Row("Reset", "Restore the active theme's colors", resetCol);
             page.Controls.Add(col.Finish());
 
             SettingsSection up = new SettingsSection("Updates",
@@ -1313,12 +2314,45 @@ namespace OscStats
             up.Row("Check for updates", "Looks for a newer release now", checkNow);
             page.Controls.Add(up.Finish());
 
-            SettingsSection lg = new SettingsSection("Log", null);
-            logBox = new TextBox(); logBox.Multiline = true; logBox.ReadOnly = true; logBox.ScrollBars = ScrollBars.Vertical;
-            logBox.Height = Theme.S(170); logBox.BorderStyle = BorderStyle.FixedSingle; logBox.BackColor = Theme.Input;
-            logBox.ForeColor = Theme.Muted; logBox.Font = Theme.Mono;
-            lg.Wide(logBox);
-            page.Controls.Add(lg.Finish());
+            SettingsSection maintenance = new SettingsSection("App maintenance", null);
+            foreach (MaintenanceAction action in Enum.GetValues(typeof(MaintenanceAction)))
+            {
+                MaintenanceAction selected = action;
+                FlatButton button = new FlatButton(action.ToString(), false);
+                button.Click += delegate { MaintainApp(selected, false); };
+                string hint = action == MaintenanceAction.Reinstall ? "Replace the current version's application files" :
+                    action == MaintenanceAction.Repair ? "Restore missing files and refresh the executable and OpenVR library" :
+                    "Remove this copy of OSC Stats and keep your settings";
+                maintenance.Row(action.ToString() + " OSC Stats", hint, button);
+            }
+            page.Controls.Add(maintenance.Finish());
+        }
+
+        void MaintainApp(MaintenanceAction action, bool confirmed)
+        {
+            if (updating || exiting) return;
+            if (!confirmed && PromptDialog.Ask(this, action + " OSC Stats", AppMaintenance.Description(action),
+                "Cancel", action.ToString()) != 1) return;
+            if (updating || exiting) return;
+            if (!SaveNow())
+            {
+                PromptDialog.Ask(optionsPopup ?? this, "Could not save settings", lastSaveError, "OK");
+                return;
+            }
+            try { AppMaintenance.Start(action); }
+            catch (Exception e) { PromptDialog.Ask(this, action + " could not start", e.Message, "OK"); return; }
+            updating = true;
+            QuitApp();
+        }
+
+        void OpenLogsFolder()
+        {
+            try
+            {
+                Directory.CreateDirectory(log.DirectoryPath);
+                using (Process.Start(new ProcessStartInfo(log.DirectoryPath) { UseShellExecute = true, Verb = "open" })) { }
+            }
+            catch (Exception e) { PromptDialog.Ask(this, "Couldn't open logs folder", e.Message, "OK"); }
         }
 
         // ------------------------------------------------------------ live refresh
@@ -1350,16 +2384,53 @@ namespace OscStats
 
         void DoShortcut(string a)
         {
-            if (a == "chatbox") engine.ChatboxOn = !engine.ChatboxOn;
-            else if (a == "overlay") engine.SetOverlayVisible(!engine.OverlayVisible);
+            if (a == "chatbox") SetChatboxPreference(!store.GetBool("chatboxEnabled", true));
+            else if (a == "overlay") SetBooleanPreference("overlay.startVisible", !store.GetBool("overlay.startVisible", true));
             else if (a == "pause") engine.TogglePauseForChat();
-            else if (a == "move") engine.CycleOverlayPosition();
+            else if (a == "move") CycleOverlayPreference();
             else if (a == "presence") TogglePresence();
             else if (a.StartsWith("module:"))
             {
                 string mid = a.Substring(7);
                 ToggleCards(delegate (Dictionary<string, object> m) { return S(m, "id", "") == mid; });
             }
+        }
+
+        void SetChatboxPreference(bool enabled)
+        {
+            engine.ChatboxOn = enabled;
+            SetBooleanPreference("chatboxEnabled", enabled);
+        }
+
+        void SetBooleanPreference(string path, bool value)
+        {
+            if (store.Get(path) is bool && store.GetBool(path, false) == value) return;
+            store.Set(path, value);
+            ToggleSwitch control;
+            if (boolSwitches.TryGetValue(path, out control)) control.SetSilently(value);
+            ScheduleSave();
+        }
+
+        void CycleOverlayPreference()
+        {
+            int index = Array.IndexOf(AttachKeys, store.GetStr("overlay.attachTo", "hmd"));
+            overlayAttachment.SelectedIndex = (index + 1) % AttachKeys.Length;
+        }
+
+        void ApplyRuntimePreference(string request)
+        {
+            int separator = request.LastIndexOf(':');
+            if (separator <= "preference:".Length) return;
+            string path = request.Substring("preference:".Length, separator - "preference:".Length);
+            string value = request.Substring(separator + 1);
+            if (path == "overlay.attachTo")
+            {
+                int index = Array.IndexOf(AttachKeys, value);
+                if (index >= 0) overlayAttachment.SelectedIndex = index;
+            }
+            else if ((value == "0" || value == "1") &&
+                (path == "chatboxEnabled" || path == "overlay.startVisible" || path == "battery.overlay"))
+                SetBooleanPreference(path, value == "1");
         }
 
         // Switches matching stat cards on/off (keyboard shortcut or a SteamVR "Custom toggle").
@@ -1467,6 +2538,11 @@ namespace OscStats
 
         void StartUpdate(UpdateInfo u)
         {
+            if (!SaveNow())
+            {
+                PromptDialog.Ask(optionsPopup ?? this, "Could not save settings", lastSaveError, "OK");
+                return;
+            }
             updating = true;
             Engine.Log("Updating to " + u.Tag + "…");
             System.Threading.Thread t = new System.Threading.Thread(delegate ()
@@ -1491,7 +2567,11 @@ namespace OscStats
         // closes and starts again (the new copy waits for this one to let go)
         void RestartApp()
         {
-            SaveNow();
+            if (!SaveNow())
+            {
+                PromptDialog.Ask(this, "Could not save settings", lastSaveError, "OK");
+                return;
+            }
             try { Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--wait") { WorkingDirectory = engine.BaseDir }); } catch (Exception e) { Engine.Log("Couldn't restart: " + e.Message); return; }
             QuitApp();
         }
@@ -1506,13 +2586,17 @@ namespace OscStats
         // ------------------------------------------------------------ Devices page
         DeviceListView deviceView;
         Card deviceCard;
-        Label batteryState;
+        Label batteryState, trackerPowerState;
 
         void BuildDevicesPage(FlowLayoutPanel page)
         {
             SettingsSection d = new SettingsSection("SteamVR devices",
-                "Battery of everything connected in SteamVR (headset, controllers, trackers), live. Type a name to rename a device on the battery overlay (leave it empty for SteamVR's name). The switch shows or hides it on the overlay.");
+                "Rename devices, turn off supported hardware, or choose what appears on the battery overlay.");
+            trackerPowerState = Ui.Label("", Theme.Small, Theme.Muted);
+            trackerPowerState.Height = Theme.S(20);
+            d.Wide(trackerPowerState);
             deviceView = d.Wide(new DeviceListView());
+            deviceView.PowerOff = delegate (VrDevice v) { engine.RequestTrackerPowerOff(v.Serial); };
             deviceView.GetName = delegate (VrDevice v) { return store.GetStr("battery.devices." + v.Key + ".name", ""); };
             deviceView.GetShow = delegate (VrDevice v)
             {
@@ -1626,17 +2710,21 @@ namespace OscStats
         bool mirroringBattery;
 
         // ------------------------------------------------------------ Playspace page
-        Label spaceStatus, floorStatus;
-        ValueSlider dragSens, gravSlider, spaceHeight, bedHeight;
+        Label spaceStatus, floorStatus, standingHeightStatus;
+        ValueSlider floorOffset, calibratedHeight;
+        FlatButton manualFloor, autoFloor;
+        ValueSlider dragSens, gravSlider, bedHeight;
 
         void BuildPlayspacePage(FlowLayoutPanel page)
         {
             SettingsSection d = new SettingsSection("Space drag",
-                "Hold a button and pull the world around you: move up, down or anywhere in the room without walking. Your real boundary stays where it really is. Bind the buttons in SteamVR: “Playspace: drag the space (hold, left / right hand)”.");
+                "Press and hold your Space Drag button to pull the world with that hand. Release it to stop. Set your button under SteamVR keybinds.");
             spaceStatus = Ui.Label("", Theme.Body, Theme.Accent);
+            spaceStatus.MaximumSize = new Size(Theme.S(640), 0);
             d.Wide(spaceStatus);
             BoolSetting(d, "Space drag", "Turns the drag buttons on", "playspace.drag", true);
-            dragSens = new ValueSlider(0.1, 12, 0.05, 2, store.GetNum("playspace.dragSensitivity", 1.0));
+            dragSens = new ValueSlider(Config.MinDragSensitivity, Config.MaxDragSensitivity, Config.DragSensitivityStep,
+                2, store.GetNum("playspace.dragSensitivity", 1.0));
             dragSens.ValueChanged += delegate { store.Set("playspace.dragSensitivity", Math.Round(dragSens.Value, 2)); ScheduleSave(); };
             d.Row("Drag sensitivity", "1 = the world moves exactly with your hand; up to 12 = twelve times as far", dragSens);
             FlatButton reset = new FlatButton("Reset space", true);
@@ -1655,13 +2743,6 @@ namespace OscStats
             g.Row("Gravity strength", "m/s² (Earth = 9.8; lower = floatier)", gravSlider);
             page.Controls.Add(g.Finish());
 
-            SettingsSection h = new SettingsSection("Height",
-                "Raise or lower yourself in the game world, in meters (e.g. to be taller or shorter). Gravity treats this height as your floor.");
-            spaceHeight = new ValueSlider(-2, 2, 0.01, 2, store.GetNum("playspace.height", 0));
-            spaceHeight.ValueChanged += delegate { store.Set("playspace.height", Math.Round(spaceHeight.Value, 2)); ScheduleSave(); };
-            h.Row("Height adjustment", "meters up (+) or down (−); 0 = your real height; double-click for 0", spaceHeight);
-            page.Controls.Add(h.Finish());
-
             SettingsSection bed = new SettingsSection("Bed Height",
                 "Sets your game floor to the height of your bed by lowering the playspace by the mattress height. Turn it off when you get up.");
             BoolSetting(bed, "Use bed height", "Sets your floor height to your bed height; also on the VR PLAYSPACE tab", "playspace.bed", false);
@@ -1674,26 +2755,90 @@ namespace OscStats
             page.Controls.Add(bed.Finish());
 
             SettingsSection f = new SettingsSection("Space fix", null);
+            Panel modes = new Panel { Size = new Size(Theme.S(154), Theme.S(30)) };
+            manualFloor = new FlatButton("Manual", false) { Width = Theme.S(74) };
+            autoFloor = new FlatButton("Auto", false) { Width = Theme.S(74), Left = Theme.S(80) };
+            manualFloor.Click += delegate { SetFloorMode(false); };
+            autoFloor.Click += delegate { SetFloorMode(true); };
+            modes.Controls.AddRange(new Control[] { manualFloor, autoFloor });
+            f.Row("Floor height mode", "Auto uses the captured floor without a manual offset.", modes);
+            floorOffset = new ValueSlider(-2, 2, 0.01, 2, -store.GetNum("playspace.height", 0)) { Width = Theme.S(260) };
+            floorOffset.AccessibleName = "Floor height offset in meters";
+            floorOffset.ValueChanged += delegate { SetFloorOffset(floorOffset.Value); };
+            f.Row("Floor height offset", "Manual only · 0.01 m steps", floorOffset);
+            RefreshFloorControls();
             FlatButton fix = new FlatButton("Fix floor", false);
-            fix.Click += delegate { engine.Space.RequestFixFloor(); };
-            f.Row("Fix floor", "Click, wait 2 seconds, put a controller on the floor, then click its trigger once", fix);
+            fix.Click += delegate { BeginFloorCalibration(false); };
+            f.Row("Fix floor", "Capture the floor only.", fix);
+            BoolSetting(f, "Use both controllers for the floor", "Place both flat and still. Two-controller tracking may be slightly inaccurate.", "playspace.floorUseBothControllers", false);
             FlatButton hcal = new FlatButton("Calibrate height", false);
-            hcal.Click += delegate { engine.Space.RequestHeightCal(); };
-            f.Row("Height calibration", "Click, wait 2 seconds, click the floor controller's trigger once, then stand straight for 3 seconds", hcal);
-            BoolSetting(f, "Automatic height calibration", "After Fix Floor captures the floor, automatically continue into the 3-second stand-up height phase", "playspace.autoHeightCalibration", false);
+            hcal.Click += delegate { BeginFloorCalibration(true); };
+            f.Row("Height calibration", "Capture the floor, then stand upright for 3 seconds.", hcal);
+            double savedHeight = store.GetNum("playspace.calibratedHeightCentimeters", -1) / 100;
+            calibratedHeight = new ValueSlider(0.50, 2.50, 0.01, 2, savedHeight >= 0.50 ? savedHeight : 1.60);
+            calibratedHeight.ValueChanged += delegate { SetStandingHeight(calibratedHeight.Value); };
+            f.Row("Calibrated standing height", "Meters", calibratedHeight);
+            standingHeightStatus = f.Text(savedHeight < 0.50 ? "Standing height hasn’t been measured." : " ");
             FlatButton floorHelp = new FlatButton("?", false); floorHelp.Width = Theme.S(36);
             floorHelp.Click += delegate
             {
                 PromptDialog.Ask(this, "How floor calibration works",
-                    "Fix Floor:\n1. Click Fix floor.\n2. Wait for the 2-second arming countdown so the UI click is ignored.\n3. Put either controller on the real floor and click its trigger once. The floor is captured immediately from that controller.\n\nTrigger is the default Playspace calibration keybind and can be remapped in SteamVR Controller Bindings. This works whether the dashboard is open or closed.\n\nCalibrate Height uses the same single-click floor capture, then asks you to stand upright for 3 seconds. Automatic height calibration makes Fix Floor continue into that stand-up phase too.", "Got it");
+                    "Click Fix Floor, then wait for the 2-second countdown.\n\nFor two-controller capture, place both controllers flat and still on the floor. Two-controller tracking may be slightly inaccurate. For single-controller capture, place the controller with the calibration binding on the floor and click its trigger.\n\nManual mode lets you adjust the floor offset in 0.01 m steps. Auto uses the captured floor. To measure standing height, choose Calibrate Height and stand upright for 3 seconds after the floor is captured.", "Got it");
             };
             f.Row("How to use", "Floor and height calibration instructions", floorHelp);
-            floorStatus = Ui.Label("", Theme.Small, Theme.Muted);
-            floorStatus.MaximumSize = new Size(Theme.S(760), 0);
+            floorStatus = Ui.Label("", Theme.Body, Theme.Text);
+            floorStatus.AutoSize = false;
+            floorStatus.Height = Theme.S(48);
             f.Wide(floorStatus);
             BoolSetting(f, "Hide the boundary", "Turns SteamVR's boundary (chaperone) walls off; turning this off brings them back", "playspace.hideBoundary", false);
             BoolSetting(f, "Mark the center of the playspace", "A ring on the floor at the real middle of your room", "playspace.markCenter", false);
             page.Controls.Add(f.Finish());
+        }
+
+        void SetFloorMode(bool auto)
+        {
+            if (engine.Space.FloorCalibrationActive) return;
+            store.Set("playspace.autoHeightCalibration", auto);
+            RefreshFloorControls();
+            ScheduleSave();
+        }
+
+        void SetFloorOffset(double meters)
+        {
+            if (engine.Space.FloorCalibrationActive || store.GetBool("playspace.autoHeightCalibration", false))
+            {
+                RefreshFloorControls();
+                return;
+            }
+            double height = Math.Max(-2, Math.Min(2, Math.Round(-meters, 2)));
+            store.Set("playspace.height", height);
+            RefreshFloorControls();
+            ScheduleSave();
+        }
+
+        void RefreshFloorControls()
+        {
+            bool auto = store.GetBool("playspace.autoHeightCalibration", false);
+            manualFloor.Primary = !auto; autoFloor.Primary = auto;
+            manualFloor.Invalidate(); autoFloor.Invalidate();
+            floorOffset.SetSilently(auto ? 0 : -store.GetNum("playspace.height", 0));
+            manualFloor.Enabled = autoFloor.Enabled = !engine.Space.FloorCalibrationActive;
+            floorOffset.Enabled = !auto && manualFloor.Enabled;
+        }
+
+        void SetStandingHeight(double meters)
+        {
+            int centimeters = (int)Math.Round(Math.Max(0.50, Math.Min(2.50, meters)) * 100);
+            if (!engine.Space.SetStandingHeight(centimeters)) return;
+            store.Set("playspace.calibratedHeightCentimeters", centimeters);
+            ScheduleSave();
+        }
+
+        void BeginFloorCalibration(bool measureHeight)
+        {
+            engine.Space.RequestFloorCalibration(measureHeight,
+                store.GetBool("playspace.floorUseBothControllers", false));
+            RefreshFloorControls();
         }
 
         void RefreshPlayspace()
@@ -1702,7 +2847,14 @@ namespace OscStats
             string s = !engine.VrConnected ? "SteamVR isn't running" : engine.Space.Status;
             if (spaceStatus.Text != s) { spaceStatus.Text = s; spaceStatus.Size = spaceStatus.PreferredSize; }
             string fs = engine.Space.FixFloorStatus;
-            if (floorStatus.Text != fs) { floorStatus.Text = fs; floorStatus.Size = floorStatus.PreferredSize; }
+            if (floorStatus.Text != fs) floorStatus.Text = fs;
+            bool canAdjust = !engine.Space.FloorCalibrationActive;
+            manualFloor.Enabled = autoFloor.Enabled = calibratedHeight.Enabled = canAdjust;
+            floorOffset.Enabled = canAdjust && !store.GetBool("playspace.autoHeightCalibration", false);
+            int centimeters = engine.Space.CalibratedHeightCentimeters;
+            if (centimeters >= 50 && calibratedHeight.Value != centimeters / 100.0)
+                calibratedHeight.SetSilently(centimeters / 100.0);
+            standingHeightStatus.Text = centimeters < 50 ? "Standing height hasn’t been measured." : " ";
             double mb = engine.Space.MeasuredBed;   // a bed measurement finished: save it
             if (!double.IsNaN(mb))
             {
@@ -1713,11 +2865,248 @@ namespace OscStats
         }
 
         // ------------------------------------------------------------ VRChat page: crash relaunch, avatar height, invites
-        Label vrcRelaunchStatus, vrcAvatarLabel, vrcAccountStatus, vrcInviteStatus, vrcReplyStatus, vrcHeightStatus;
-        ValueSlider vrcHeightSlider;
+        Label vrcRelaunchStatus, vrcAvatarLabel, vrcAccountStatus, vrcInviteStatus, vrcReplyStatus, vrcHeightStatus, vrcFaceStatus, vrcAutomationStatus;
+        ValueSlider vrcHeightSlider, vrcIdleDelay, vrcWakeDelay;
+        ComboBox vrcSleepColor;
+        TextBox vrcExitAvatarField;
+        ComboBox vrcSafetyChoice;
+        TextBox vrcSafetyName;
+        EventHandler saveVrcSafety, applyVrcSafety;
+        ComboBox savedVrcAccounts;
+        KeyValuePair<string, string>[] displayedAccounts = new KeyValuePair<string, string>[0];
+        Action refreshWhitelist;
+        string shownWhitelistAccount;
+        int accountOperation;
+        ListBox instancePlayerList;
+        Label instanceName, instanceAvatar, instanceFeedback;
+        TextBox instanceAbout;
+        FlatButton instanceFriend, instanceWhitelist, instanceModerate;
+        ComboBox instanceModeration;
+        InstancePlayer[] displayedRoster;
+        string displayedRosterPlayer;
+        bool loadingRoster;
+
+        void RunAccountAction(Action action)
+        {
+            if (System.Threading.Interlocked.CompareExchange(ref accountOperation, 1, 0) != 0) return;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { action(); }
+                catch (Exception e) { engine.Vrc.Api.Status = "VRChat account operation failed: " + e.Message; }
+                finally { System.Threading.Interlocked.Exchange(ref accountOperation, 0); }
+            });
+        }
+
+        string SelectedVrcAccount()
+        {
+            int index = savedVrcAccounts.SelectedIndex;
+            return index >= 0 && index < displayedAccounts.Length ? displayedAccounts[index].Key : null;
+        }
+
+        void BuildVrchatAutomation(FlowLayoutPanel page)
+        {
+            var sleep = new SettingsSection("Sleep detection", "After the headset stays still, a silent Yes/No prompt asks if you are idle.");
+            BoolSetting(sleep, "Detect sleep", null, "vrchat.sleep.enabled", false);
+            var idle = new ValueSlider(15, 60, 1, 0, store.GetNum("vrchat.sleep.idleMinutes", 30));
+            var wake = new ValueSlider(5, 120, 1, 0, store.GetNum("vrchat.sleep.wakeSeconds", 30));
+            vrcIdleDelay = idle; vrcWakeDelay = wake;
+            idle.ValueChanged += delegate { store.Set("vrchat.sleep.idleMinutes", idle.Value); ScheduleSave(); };
+            wake.ValueChanged += delegate { store.Set("vrchat.sleep.wakeSeconds", wake.Value); ScheduleSave(); };
+            sleep.Row("Show prompt after", "Minutes without headset motion", idle);
+            sleep.Row("Wake after", "Seconds of sustained headset motion", wake);
+            BoolSetting(sleep, "Change VRChat status while asleep", "Requires VRChat sign-in below", "vrchat.sleep.autoStatus", false);
+            var status = Ui.Combo(VrcSleepMonitor.StatusNames, VrcSleepMonitor.StatusIndex(store.GetStr("vrchat.sleep.status", "ask me")));
+            vrcSleepColor = status;
+            status.SelectedIndexChanged += delegate
+            {
+                if (status.SelectedIndex < 0) return;
+                store.Set("vrchat.sleep.status", VrcSleepMonitor.StatusKeys[status.SelectedIndex]); ScheduleSave();
+            };
+            sleep.Row("Sleep status", null, status);
+            TextSetting(sleep, "Sleep status message", "Leave blank to keep your current message", "vrchat.sleep.text", "", 200).MaxLength = 64;
+            BoolSetting(sleep, "Mute microphone while asleep", "Mutes the default Windows communications microphone", "vrchat.sleep.muteMic", false);
+            vrcAutomationStatus = sleep.Text("");
+            page.Controls.Add(sleep.Finish());
+
+            var avatar = new SettingsSection("Exit avatar", "Select an avatar when leaving an instance or closing VRChat. Requires VRChat sign-in.");
+            BoolSetting(avatar, "Switch avatar on exit", null, "vrchat.autoAvatar", false);
+            var id = TextSetting(avatar, "Avatar ID", "Starts with avtr_", "vrchat.exitAvatar", "", 270);
+            vrcExitAvatarField = id;
+            var useCurrent = new FlatButton("Use current avatar", false);
+            var avatarStatus = avatar.Text("");
+            useCurrent.Click += delegate
+            {
+                string current = engine.Vrc.CurrentAvatar();
+                if (!VrcFeatures.IsAvatarId(current)) { avatarStatus.Text = "Current avatar ID is unavailable."; return; }
+                id.Text = current;
+                avatarStatus.Text = "Current avatar saved.";
+            };
+            avatar.Row("Capture current avatar", null, useCurrent);
+            page.Controls.Add(avatar.Finish());
+
+            var safety = new SettingsSection("Player safety presets", "Save VRChat’s current safety settings. Close VRChat before applying a preset.");
+            var presets = store.Section("vrchat.safetyPresets");
+            var name = Ui.TextBox(""); name.Width = Theme.S(200); name.MaxLength = 48;
+            vrcSafetyName = name;
+            safety.Row("Preset name", null, name);
+            var save = new FlatButton("Save current", false);
+            safety.Row("Capture settings", null, save);
+            var choices = Ui.Combo(new string[0], -1);
+            vrcSafetyChoice = choices;
+            safety.Row("Saved preset", null, choices);
+            var apply = new FlatButton("Apply preset", false);
+            safety.Row("Apply", "Click twice to confirm", apply);
+            var feedback = safety.Text("");
+            feedback.TextChanged += delegate { engine.Vrc.SafetyStatus = feedback.Text; };
+            string armed = null;
+            DateTime expires = DateTime.MinValue;
+            Action<string> reload = key =>
+            {
+                choices.Items.Clear();
+                var names = new List<string>(presets.Keys);
+                names.Sort(StringComparer.CurrentCultureIgnoreCase);
+                foreach (string item in names) choices.Items.Add(item);
+                choices.SelectedItem = key;
+            };
+            reload(store.GetStr("vrchat.selectedSafetyPreset", ""));
+            choices.SelectedIndexChanged += delegate
+            {
+                armed = null;
+                if (choices.SelectedItem == null) return;
+                store.Set("vrchat.selectedSafetyPreset", choices.SelectedItem.ToString()); ScheduleSave();
+            };
+            saveVrcSafety = delegate
+            {
+                string key = name.Text.Trim();
+                if (key.Length == 0) { feedback.Text = "Enter a preset name."; return; }
+                try
+                {
+                    var values = VrcSafety.Read();
+                    if (values.Count == 0) { feedback.Text = "No VRChat safety settings were found."; return; }
+                    presets[key] = values;
+                    reload(key); ScheduleSave();
+                    feedback.Text = "Saved " + key + ".";
+                }
+                catch (Exception e) { feedback.Text = e.Message; }
+            };
+            applyVrcSafety = delegate
+            {
+                string key = choices.SelectedItem as string;
+                if (key == null) { feedback.Text = "Choose a saved preset."; return; }
+                if (armed != key || DateTime.UtcNow > expires)
+                {
+                    armed = key; expires = DateTime.UtcNow.AddSeconds(4);
+                    feedback.Text = "Click Apply preset again to confirm.";
+                    return;
+                }
+                armed = null;
+                try
+                {
+                    VrcSafety.Apply((Dictionary<string, object>)presets[key]);
+                    feedback.Text = "Applied " + key + ".";
+                }
+                catch (Exception e) { feedback.Text = e.Message; }
+            };
+            save.Click += saveVrcSafety;
+            apply.Click += applyVrcSafety;
+            page.Controls.Add(safety.Finish());
+        }
+
+        void BuildInstancePlayers(FlowLayoutPanel page)
+        {
+            var section = new SettingsSection("Instance players", "Open in VR with the Instance player list action in SteamVR Controller Bindings.");
+            instanceName = section.Text("Join a VRChat lobby to see its players.");
+            instancePlayerList = new ListBox { Height = Theme.S(164), Font = Theme.Body, BackColor = Theme.Input, ForeColor = Theme.Text };
+            instancePlayerList.SelectedIndexChanged += delegate
+            {
+                var player = instancePlayerList.SelectedItem as InstancePlayer;
+                if (!loadingRoster) engine.SelectRosterPlayer(player == null ? null : player.Id);
+            };
+            section.Wide(instancePlayerList);
+            instanceAvatar = section.Text("");
+            instanceAbout = Ui.TextBox("");
+            instanceAbout.Multiline = instanceAbout.ReadOnly = true;
+            instanceAbout.ScrollBars = ScrollBars.Vertical;
+            instanceAbout.Height = Theme.S(98);
+            section.Row("About", null, Ui.Label("", Theme.Small, Theme.Muted));
+            section.Wide(instanceAbout);
+            instanceWhitelist = new FlatButton("Toggle auto-accept", false);
+            instanceWhitelist.Width = Theme.S(200);
+            instanceWhitelist.Click += delegate
+            {
+                var player = instancePlayerList.SelectedItem as InstancePlayer;
+                string account = engine.Vrc.Api.UserId;
+                if (player != null && account != null)
+                    DashTracking("vrc:friend:" + account + ":" + Uri.EscapeDataString(player.Id + "|" + player.Name));
+            };
+            section.Row("Auto-accept list", "Uses the active account’s auto-invite list", instanceWhitelist);
+            instanceFriend = new FlatButton("Send friend request", false);
+            instanceFriend.Width = Theme.S(200);
+            instanceFriend.Click += delegate
+            {
+                InstanceProfile profile = engine.RosterProfile;
+                var player = instancePlayerList.SelectedItem as InstancePlayer;
+                if (player == null) return;
+                bool friend = profile != null && profile.Id == player.Id && profile.Friend;
+                if (!friend || PromptDialog.Ask(this, "Unfriend player?", player.Name, "Unfriend", "Cancel") == 0)
+                    engine.ApplyRosterAction(player.Id, friend ? "unfriend" : "friend");
+            };
+            section.Row("Friends", null, instanceFriend);
+            instanceModeration = Ui.Combo(VrDashboard.PlayerActionLabels, 0);
+            section.Row("Player moderation", null, instanceModeration);
+            instanceModerate = new FlatButton("Apply action", false);
+            instanceModerate.Click += delegate
+            {
+                var player = instancePlayerList.SelectedItem as InstancePlayer;
+                int index = instanceModeration.SelectedIndex;
+                if (player == null || index < 0) return;
+                string action = VrDashboard.PlayerActions[index];
+                if (action != "block" || PromptDialog.Ask(this, "Block player?", player.Name, "Block", "Cancel") == 0)
+                    engine.ApplyRosterAction(player.Id, action);
+            };
+            section.Row("Moderate selected player", null, instanceModerate);
+            instanceFeedback = section.Text("");
+            page.Controls.Add(section.Finish());
+        }
+
+        void RefreshInstancePlayers()
+        {
+            InstancePlayer[] players = engine.InstanceRoster();
+            string selectedId = engine.RosterPlayerId;
+            if (players != displayedRoster || selectedId != displayedRosterPlayer)
+            {
+                displayedRoster = players; displayedRosterPlayer = selectedId;
+                loadingRoster = true;
+                int top = instancePlayerList.TopIndex;
+                instancePlayerList.BeginUpdate();
+                instancePlayerList.Items.Clear();
+                instancePlayerList.Items.AddRange(players);
+                instancePlayerList.SelectedIndex = Array.FindIndex(players, p => p.Id == selectedId);
+                if (players.Length != 0) instancePlayerList.TopIndex = Math.Max(0, Math.Min(top, players.Length - 1));
+                instancePlayerList.EndUpdate();
+                loadingRoster = false;
+            }
+            InstanceInfo room = engine.CurrentInstance;
+            instanceName.Text = room == null ? "Join a VRChat lobby to see its players." :
+                (room.WorldName ?? "Current instance") + " · " + players.Length + " players";
+            var player = instancePlayerList.SelectedItem as InstancePlayer;
+            InstanceProfile profile = engine.RosterProfile;
+            if (player == null || (profile != null && profile.Id != player.Id)) profile = null;
+            instanceAvatar.Text = player == null ? "" : "Avatar · " + (player.Avatar.Length != 0 ? player.Avatar :
+                profile != null && profile.AvatarId.Length != 0 ? profile.AvatarId : "Unavailable");
+            instanceAbout.Text = profile == null ? "" : profile.About;
+            instanceFeedback.Text = player == null ? "" : engine.RosterStatus;
+            string account = engine.Vrc.Api.UserId;
+            bool enabled = player != null && account != null && player.Id != account;
+            instanceModerate.Enabled = instanceFriend.Enabled = instanceWhitelist.Enabled = enabled;
+            instanceFriend.Text = profile != null && profile.Friend ? "Unfriend" : "Send friend request";
+            instanceWhitelist.Text = enabled && WhitelistEntries(account).Exists(e => EntryMatches(e, player.Id, player.Name)) ?
+                "Remove from auto-accept" : "Add to auto-accept";
+        }
 
         void BuildVrchatPage(FlowLayoutPanel page)
         {
+            BuildInstancePlayers(page);
             // ---- crash relaunch
             SettingsSection rl = new SettingsSection("Crash relaunch",
                 "When VRChat crashes (it closes without its normal quit), OSC Stats starts it again straight into the instance you were in, in VR or desktop like before. Closing VRChat yourself never relaunches it. At most 3 relaunches in 10 minutes.");
@@ -1732,36 +3121,66 @@ namespace OscStats
 
             // ---- avatar height
             SettingsSection av = new SettingsSection("Avatar height",
-                "Your avatar's eye height, as VRChat reports it over OSC (port 9001). Add the “Avatar height” card on the Stats tab to show it in the chatbox or overlay.");
-            BoolSetting(av, "Read avatar height", "Listens on port 9001 (only if no other OSC app uses it)", "vrchat.avatarHeight", true);
+                "Your avatar's eye height, as VRChat reports it over OSC. Add the “Avatar height” card on the Stats tab to show it.");
+            BoolSetting(av, "Read avatar height", null, "vrchat.avatarHeight", true);
             vrcAvatarLabel = Ui.Label("", Theme.Body, Theme.Accent);
             av.Wide(vrcAvatarLabel);
             av.Text("Change your avatar's target eye height through VRChat's native OSC scaling endpoint. A world can still disable or enforce avatar scaling.");
             BoolSetting(av, "Set avatar height", "Also on the VR panel's VRCHAT tab", "vrchat.heightParamOn", false);
-            vrcHeightSlider = new ValueSlider(0.05, 10, 0.01, 2, store.GetNum("vrchat.heightValueMeters", 1.6));
-            vrcHeightSlider.ValueChanged += delegate { store.Set("vrchat.heightValueMeters", Math.Round(vrcHeightSlider.Value, 2)); ScheduleSave(); };
-            av.Row("Target eye height", "metres (0.05 m minimum, 10.00 m maximum)", vrcHeightSlider);
+            vrcHeightSlider = new ValueSlider(Config.MinVrcHeight, Config.MaxVrcHeight, 0.01, 2, store.GetNum("vrchat.heightValueMeters", 1.6));
+            vrcHeightSlider.ValueChanged += delegate { SetVrcHeight(vrcHeightSlider.Value); };
+            av.Row("Target eye height", "0.03–10.00 m. Changing this enables height enforcement.", vrcHeightSlider);
             vrcHeightStatus = Ui.Label("", Theme.Small, Theme.Muted);
             av.Wide(vrcHeightStatus);
             page.Controls.Add(av.Finish());
+            BuildVrchatAutomation(page);
+
+            SettingsSection face = new SettingsSection("VRCFaceTracking",
+                "Use your hardware module in VRCFaceTracking and enable OSC and a compatible avatar in VRChat.");
+            BoolSetting(face, "Use OSCQuery", "Gives OSC Stats and VRCFaceTracking separate OSC receive ports", "vrchat.oscQuery", true);
+            var launchFace = new FlatButton("Open in Steam", false);
+            launchFace.Click += delegate { OpenFaceTracking(VrcFeatures.FaceTrackingSteam); };
+            face.Row("VRCFaceTracking", null, launchFace);
+            var downloads = new FlatButton("GitHub releases", false);
+            downloads.Click += delegate { OpenFaceTracking(VrcFeatures.FaceTrackingDownloads); };
+            face.Row("Portable downloads", null, downloads);
+            vrcFaceStatus = face.Text("");
+            page.Controls.Add(face.Finish());
 
             // ---- account
             SettingsSection ac = new SettingsSection("VRChat account",
-                "Needed for auto invite. Your password is only sent to VRChat to log in and is never saved; OSC Stats keeps the login session encrypted on this PC (like VRCX does). Log out removes it.");
+                "Save up to three encrypted login sessions on this PC. Each account has its own auto-invite list.");
             vrcAccountStatus = Ui.Label("", Theme.Body, Theme.Accent);
             ac.Wide(vrcAccountStatus);
+            savedVrcAccounts = Ui.Combo(new string[0], -1);
+            savedVrcAccounts.Width = Theme.S(260);
+            ac.Row("Saved accounts", null, savedVrcAccounts);
+            var use = new FlatButton("Use selected account", false);
+            use.Click += delegate
+            {
+                string id = SelectedVrcAccount();
+                if (id != null) RunAccountAction(() => engine.Vrc.Api.UseAccount(id));
+            };
+            ac.Row("Switch account", null, use);
+            var remove = new FlatButton("Remove selected account", false);
+            remove.Click += delegate
+            {
+                string id = SelectedVrcAccount();
+                if (id != null) RunAccountAction(() => engine.Vrc.Api.RemoveAccount(id));
+            };
+            ac.Row("Remove saved login", null, remove);
             TextBox user = Ui.TextBox(""); user.Width = Theme.S(260);
             ac.Row("Username or email", null, user);
             TextBox pass = Ui.TextBox(""); pass.Width = Theme.S(260); pass.UseSystemPasswordChar = true;
             ac.Row("Password", null, pass);
-            FlatButton login = new FlatButton("Log in", true);
+            FlatButton login = new FlatButton("Log in and save", true);
             login.Click += delegate
             {
                 string u = user.Text, p = pass.Text;
                 pass.Text = "";
                 if (u.Trim().Length == 0 || p.Length == 0) { engine.Vrc.Api.Status = "Type your username and password first"; return; }
                 engine.Vrc.Api.Status = "Logging in…";
-                System.Threading.ThreadPool.QueueUserWorkItem(delegate { try { engine.Vrc.Api.Login(u, p); } catch (Exception ex) { engine.Vrc.Api.Status = "Login failed: " + ex.Message; } });
+                RunAccountAction(() => engine.Vrc.Api.Login(u, p));
             };
             ac.Row("", null, login);
             TextBox code = Ui.TextBox(""); code.Width = Theme.S(140);
@@ -1770,12 +3189,12 @@ namespace OscStats
             {
                 string c0 = code.Text; code.Text = "";
                 engine.Vrc.Api.Status = "Checking the code…";
-                System.Threading.ThreadPool.QueueUserWorkItem(delegate { try { engine.Vrc.Api.Verify(c0); } catch (Exception ex) { engine.Vrc.Api.Status = "Code check failed: " + ex.Message; } });
+                RunAccountAction(() => engine.Vrc.Api.Verify(c0));
             };
             ac.Row("2FA code", "From your authenticator app, or the email VRChat sends", code);
             ac.Row("", null, verify);
             FlatButton logout = new FlatButton("Log out", false);
-            logout.Click += delegate { System.Threading.ThreadPool.QueueUserWorkItem(delegate { engine.Vrc.Api.Logout(); }); };
+            logout.Click += delegate { RunAccountAction(engine.Vrc.Api.Logout); };
             ac.Row("Log out", null, logout);
             page.Controls.Add(ac.Finish());
 
@@ -1795,6 +3214,7 @@ namespace OscStats
                 picked.Size = picked.PreferredSize;
             };
             showPicked();
+            refreshWhitelist = showPicked;
             pick.Click += delegate { ShowWhitelistPicker(pick, showPicked); };
             BoolSetting(ai, "Reply to everyone else", "People not on the list get your reply message (optional)", "vrchat.replyOthers", false);
             TextBox reply = TextSetting(ai, "Reply message", "e.g. “Sorry, I'm busy right now!”", "vrchat.replyMessage", "", 320);
@@ -1821,10 +3241,14 @@ namespace OscStats
         }
 
         // ---- auto invite whitelist: entries are "usr_...|Display name" (older ones may be a bare name or ID)
-        List<string> WhitelistEntries()
+        List<string> WhitelistEntries(string account = null)
         {
             List<string> l = new List<string>();
-            ArrayList a = store.Get("vrchat.whitelist") as ArrayList;
+            account = account ?? engine.Vrc.Api.UserId;
+            if (account == null) return l;
+            ArrayList a = store.Get("vrchat.whitelists." + account) as ArrayList;
+            if (a == null && account == engine.Vrc.Api.LegacyWhitelistOwner)
+                a = store.Get("vrchat.whitelist") as ArrayList;
             if (a != null) foreach (object x in a) { string s = Convert.ToString(x).Trim(); if (s.Length > 0) l.Add(s); }
             return l;
         }
@@ -1853,6 +3277,8 @@ namespace OscStats
         // a dropdown with a search box and a check mark per friend
         void ShowWhitelistPicker(Control under, Action changed)
         {
+            string account = engine.Vrc.Api.UserId;
+            if (account == null) { engine.Vrc.Api.Status = "Log in to load your auto-invite list."; return; }
             Panel p = new Panel { Size = new Size(Theme.S(380), Theme.S(440)), BackColor = Theme.Card, Padding = new Padding(Theme.S(10)) };
             TextBox search = Ui.TextBox(""); search.Dock = DockStyle.Top;
             Label info = new Label { Dock = DockStyle.Bottom, Height = Theme.S(42), ForeColor = Theme.Muted, Font = Theme.Small, Text = "Loading your friends…", TextAlign = ContentAlignment.MiddleLeft };
@@ -1868,7 +3294,7 @@ namespace OscStats
                 filling = true;
                 list.BeginUpdate(); list.Items.Clear();
                 string q = search.Text.Trim();
-                List<string> wl = WhitelistEntries();
+                List<string> wl = WhitelistEntries(account);
                 foreach (FriendItem f in all)
                 {
                     if (q.Length > 0 && f.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
@@ -1880,12 +3306,12 @@ namespace OscStats
             };
             list.ItemCheck += (s, e) =>
             {
-                if (filling) return;
+                if (filling || engine.Vrc.Api.UserId != account) return;
                 FriendItem f = (FriendItem)list.Items[e.Index];
-                List<string> wl = WhitelistEntries();
+                List<string> wl = WhitelistEntries(account);
                 wl.RemoveAll(x => EntryMatches(x, f.Id, f.Name));
                 if (e.NewValue == CheckState.Checked) wl.Add(f.Id.Length > 0 ? f.Id + "|" + f.Name : f.Name);
-                store.Set("vrchat.whitelist", new ArrayList(wl)); ScheduleSave();
+                store.Set("vrchat.whitelists." + account, new ArrayList(wl)); ScheduleSave();
                 changed();
             };
             search.TextChanged += delegate { fill(); };
@@ -1912,10 +3338,10 @@ namespace OscStats
                 {
                     BeginInvoke((Action)delegate
                     {
-                        if (dd.IsDisposed) return;
+                        if (dd.IsDisposed || engine.Vrc.Api.UserId != account) return;
                         foreach (KeyValuePair<string, string> f in friends) all.Add(new FriendItem { Id = f.Key, Name = f.Value });
                         // people on the list who aren't in your friends list (older entries, or not loaded): keep them visible
-                        foreach (string e in WhitelistEntries())
+                        foreach (string e in WhitelistEntries(account))
                             if (!all.Exists(f => EntryMatches(e, f.Id, f.Name)))
                             {
                                 int bar = e.IndexOf('|');
@@ -1929,171 +3355,86 @@ namespace OscStats
             });
         }
 
+        void SetVrcHeight(double metres)
+        {
+            double value = Math.Round(Math.Max(Config.MinVrcHeight, Math.Min(Config.MaxVrcHeight, metres)), 2);
+            vrcHeightSlider.SetSilently(value);
+            store.Set("vrchat.heightValueMeters", value);
+            store.Set("vrchat.heightParamOn", true);
+            ToggleSwitch enabled;
+            if (boolSwitches.TryGetValue("vrchat.heightParamOn", out enabled)) enabled.SetSilently(true);
+            ScheduleSave();
+        }
+
         void RefreshVrchat()
         {
             if (vrcRelaunchStatus == null) return;
             VrcFeatures v = engine.Vrc;
+            RefreshInstancePlayers();
+            desktopFps.SetMaximum(Config.DesktopFpsLimit(v.Api.UserId), store.GetNum("overlayRendering.desktopFps", 60));
+            KeyValuePair<string, string>[] saved = v.Api.SavedAccounts;
+            bool accountChanged = shownWhitelistAccount != v.Api.UserId;
+            if (accountChanged || !System.Linq.Enumerable.SequenceEqual(displayedAccounts, saved))
+            {
+                string selected = accountChanged ? v.Api.UserId : SelectedVrcAccount();
+                displayedAccounts = saved;
+                savedVrcAccounts.Items.Clear();
+                foreach (var account in displayedAccounts) savedVrcAccounts.Items.Add(account.Value + (account.Key == v.Api.UserId ? " (active)" : ""));
+                int position = Array.FindIndex(displayedAccounts, a => a.Key == selected);
+                savedVrcAccounts.SelectedIndex = position >= 0 ? position : saved.Length == 0 ? -1 : 0;
+            }
+            if (accountChanged)
+            {
+                shownWhitelistAccount = v.Api.UserId;
+                if (pickerDropDown != null && pickerDropDown.Visible) pickerDropDown.Close();
+                if (refreshWhitelist != null) refreshWhitelist();
+            }
             Action<Label, string> set = (l, t) => { if (l.Text != t) { l.Text = t; l.Size = l.PreferredSize; } };
             set(vrcRelaunchStatus, v.RelaunchStatus + (string.IsNullOrEmpty(v.LastWorld) ? "" : "   ·   last world: " + v.LastWorld + " (" + v.LastType + ")"));
             double eye = v.Avatar.EyeHeight;
             set(vrcAvatarLabel, (double.IsNaN(eye) ? "Eye height: --" : "Eye height: " + eye.ToString("0.00") + " m") + "   ·   " + v.Avatar.Status);
             set(vrcAccountStatus, v.Api.Status);
             set(vrcInviteStatus, v.Api.InviteStatus);
-            set(vrcHeightStatus, v.HeightStatus);        }
+            set(vrcHeightStatus, v.HeightStatus);
+            set(vrcFaceStatus, v.FaceTrackingStatus);
+            if (vrcAutomationStatus.Text != v.AutomationStatus) vrcAutomationStatus.Text = v.AutomationStatus;
+        }
 
-        // ------------------------------------------------------------ Chat page: speech to text, translator, status messages
-        Label speechStatus, speechNow, transStatus, statusNow, speechRejected;
-        ValueSlider speechConfSlider;
+        void OpenFaceTracking(string uri)
+        {
+            try { using (Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true })) { } }
+            catch (Exception e) { PromptDialog.Ask(this, "Couldn’t open VRCFaceTracking", e.Message, "OK"); }
+        }
+
+        // ------------------------------------------------------------ Chat page: composer, transcript and status messages
+        Label statusNow;
         TextBox transcriptBox;
-        ComboBox chatToCombo, chatMicCombo; Action chatFillMics;
         int transcriptVersion = -1;
 
         void BuildChatPage(FlowLayoutPanel page)
         {
-            // ---- speech to text
-            SettingsSection sp = new SettingsSection("Speech to text",
-                "Turns what you say into text for the VRChat chatbox (and the translator). Uses Windows' speech recognition and your default microphone (in VR: set the headset's mic as Windows' default).");
-            BoolSetting(sp, "Listen", "Turn it on while you want your speech shown", "chat.listen", false);
-            speechStatus = Ui.Label("", Theme.Small, Theme.Muted);
-            speechStatus.MaximumSize = new Size(Theme.S(640), 0);
-            sp.Wide(speechStatus);
-            string[] engKeys = { "online", "auto", "offline" }, engNames = { "Microsoft online (best quality)", "Microsoft online, then offline", "Windows offline (no internet)" };
-            ComboBox eng = Ui.Combo(engNames, Math.Max(0, Array.IndexOf(engKeys, store.GetStr("chat.engine", "online")))); eng.Width = Theme.S(260);
-            eng.SelectedIndexChanged += delegate { store.Set("chat.engine", engKeys[eng.SelectedIndex]); ScheduleSave(); };
-            sp.Row("Speech engine", "Online needs Settings → Privacy & security → Speech → Online speech recognition", eng);
-            // microphone: Windows' default, or a specific one (re-scanned whenever the list opens)
-            ComboBox micBox = Ui.Combo(new string[0], 0); micBox.Width = Theme.S(330);
-            bool micFilling = false;
-            Action fillMics = delegate
-            {
-                micFilling = true;
-                try
-                {
-                    string want = store.GetStr("chat.microphone", "");
-                    micBox.Items.Clear();
-                    micBox.Items.Add("Windows default microphone");
-                    foreach (MicInfo m in Mics.List()) micBox.Items.Add(m.Name);
-                    int sel = 0;
-                    for (int i = 1; i < micBox.Items.Count; i++) if ((string)micBox.Items[i] == want) sel = i;
-                    if (want.Length > 0 && sel == 0) { micBox.Items.Add(want + "  (not connected)"); sel = micBox.Items.Count - 1; }
-                    micBox.SelectedIndex = sel;
-                }
-                finally { micFilling = false; }
-            };
-            fillMics();
-            micBox.DropDown += delegate { fillMics(); };
-            micBox.SelectedIndexChanged += delegate
-            {
-                if (micFilling) return;
-                string item = (string)micBox.SelectedItem;
-                if (item.EndsWith("  (not connected)")) return;
-                store.Set("chat.microphone", micBox.SelectedIndex == 0 ? "" : item); ScheduleSave();
-            };
-            sp.Row("Microphone", "A specific mic uses the offline engine (online always uses Windows' default)", micBox);
-            chatMicCombo = micBox; chatFillMics = fillMics;
-            List<string> langs = Transcriber.OnlineLanguages();
-            foreach (string l in Transcriber.OfflineLanguages()) if (!langs.Contains(l)) langs.Add(l);
-            if (langs.Count == 0) langs.Add("en-US");
-            langs.Sort(StringComparer.OrdinalIgnoreCase);
-            string[] langNames = langs.ConvertAll(l => { try { return new CultureInfo(l).DisplayName + "  (" + l + ")"; } catch { return l; } }).ToArray();
-            ComboBox lang = Ui.Combo(langNames, Math.Max(0, langs.IndexOf(store.GetStr("chat.language", "en-US")))); lang.Width = Theme.S(260);
-            lang.SelectedIndexChanged += delegate { store.Set("chat.language", langs[lang.SelectedIndex]); ScheduleSave(); };
-            sp.Row("Language you speak", null, lang);
-            BoolSetting(sp, "Send to chatbox", "What you say appears in the chatbox (stats pause meanwhile)", "chat.toChatbox", true);
-            NumSetting(sp, "Keep it in the chatbox for", "seconds before your stats come back", "chat.holdSeconds", 8, 2, 60, 1, 0);
-            speechNow = Ui.Label("", Theme.Body, Theme.Accent);
-            speechNow.MaximumSize = new Size(Theme.S(640), 0);
-            sp.Wide(speechNow);
-            page.Controls.Add(sp.Finish());
-
-            // ---- offline engine accuracy
-            SettingsSection acc = new SettingsSection("Offline accuracy",
-                "Windows' offline engine (used for a chosen microphone) is less accurate than online dictation. These help it hear you right.");
-            ValueSlider conf = new ValueSlider(0, 90, 1, 0, store.GetNum("chat.minConfidence", 0.5) * 100);
-            speechConfSlider = conf;
-            conf.ValueChanged += delegate { store.Set("chat.minConfidence", Math.Round(conf.Value) / 100.0); ScheduleSave(); };
-            acc.Row("Accuracy filter", "% sure it must be before sending; higher = fewer wrong words, but quiet / unclear speech is skipped (50 = default)", conf);
-            speechRejected = Ui.Label("", Theme.Small, Theme.Muted); speechRejected.MaximumSize = new Size(Theme.S(640), 0);
-            acc.Wide(speechRejected);
-            BoolSetting(acc, "Boost a quiet microphone", "Raises the chosen mic to a steady speech level (e.g. Virtual Desktop's mic)", "chat.autoGain", true);
-            acc.Text("Your words and phrases (one per line): names, greetings, things you say a lot. They're recognised exactly when you say them.");
-            TextBox phrases = new TextBox(); phrases.Multiline = true; phrases.ScrollBars = ScrollBars.Vertical; phrases.AcceptsReturn = true;
-            phrases.Height = Theme.S(90); phrases.BorderStyle = BorderStyle.FixedSingle; phrases.BackColor = Theme.Input; phrases.ForeColor = Theme.Text; phrases.Font = Theme.Body;
-            ArrayList savedPh = store.Get("chat.phrases") as ArrayList;
-            if (savedPh != null) phrases.Text = string.Join("\r\n", Array.ConvertAll(savedPh.ToArray(), x => Convert.ToString(x)));
-            phrases.TextChanged += delegate
-            {
-                ArrayList list = new ArrayList();
-                foreach (string line in phrases.Text.Replace("\r", "").Split('\n')) if (line.Trim().Length > 0) list.Add(line.Trim());
-                store.Set("chat.phrases", list); ScheduleSave();
-            };
-            acc.Wide(phrases);
-            FlatButton train = new FlatButton("Train to my voice", false);
-            train.Click += delegate
-            {
-                try { System.Diagnostics.Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"Speech\SpeechUX\SpeechUXWiz.exe"), "UserTraining"); }
-                catch (Exception ex) { Engine.Log("Couldn't open Windows' speech training: " + ex.Message); }
-            };
-            acc.Row("Voice training", "Opens Windows' speech training: read a few sentences and the offline engine learns your voice (the biggest improvement)", train);
-            page.Controls.Add(acc.Finish());
-
-            // ---- translator
-            SettingsSection tr = new SettingsSection("Translator",
-                "Translates what you say (or type below) before it goes to the chatbox. MyMemory is free with no key (about 5000 characters a day); DeepL and LibreTranslate use your own key / server.");
-            BoolSetting(tr, "Translate", null, "chat.translate", false);
-            string[] provKeys = Array.ConvertAll(Translator.Providers, p => p[0]), provNames = Array.ConvertAll(Translator.Providers, p => p[1]);
-            ComboBox prov = Ui.Combo(provNames, Math.Max(0, Array.IndexOf(provKeys, store.GetStr("chat.provider", "mymemory")))); prov.Width = Theme.S(260);
-            prov.SelectedIndexChanged += delegate { store.Set("chat.provider", provKeys[prov.SelectedIndex]); ScheduleSave(); };
-            tr.Row("Service", null, prov);
-            TextBox key = TextSetting(tr, "API key", "DeepL (free keys end in :fx) or LibreTranslate", "chat.apiKey", "", 260);
-            key.UseSystemPasswordChar = true;
-            TextSetting(tr, "LibreTranslate server", "e.g. https://libretranslate.com or your own (empty = libretranslate.com)", "chat.server", "", 260);
-            string[] fromKeys = new string[Langs.List.Length + 1], fromNames = new string[Langs.List.Length + 1];
-            fromKeys[0] = "auto"; fromNames[0] = "Detect automatically";
-            for (int i = 0; i < Langs.List.Length; i++) { fromKeys[i + 1] = Langs.List[i][0]; fromNames[i + 1] = Langs.List[i][1]; }
-            ComboBox from = Ui.Combo(fromNames, Math.Max(0, Array.IndexOf(fromKeys, store.GetStr("chat.from", "auto"))));
-            from.SelectedIndexChanged += delegate { store.Set("chat.from", fromKeys[from.SelectedIndex]); ScheduleSave(); };
-            tr.Row("From", null, from);
-            string[] toKeys = Array.ConvertAll(Langs.List, l => l[0]), toNames = Array.ConvertAll(Langs.List, l => l[1]);
-            ComboBox to = Ui.Combo(toNames, Math.Max(0, Array.IndexOf(toKeys, store.GetStr("chat.to", "en"))));
-            to.SelectedIndexChanged += delegate { store.Set("chat.to", toKeys[to.SelectedIndex]); ScheduleSave(); };
-            tr.Row("To", null, to);
-            chatToCombo = to;
-            string[] outKeys = { "both", "translation", "original" }, outNames = { "Original + translation", "Translation only", "Original only" };
-            ComboBox outp = Ui.Combo(outNames, Math.Max(0, Array.IndexOf(outKeys, store.GetStr("chat.output", "both")))); outp.Width = Theme.S(220);
-            outp.SelectedIndexChanged += delegate { store.Set("chat.output", outKeys[outp.SelectedIndex]); ScheduleSave(); };
-            tr.Row("In the chatbox", null, outp);
-            transStatus = Ui.Label("", Theme.Small, Theme.Muted);
-            tr.Row("Status", null, transStatus);
-            // type instead of talking
-            TextBox typed = Ui.TextBox(""); typed.Width = Theme.S(420);
-            FlatButton send = new FlatButton("Send", true);
-            Action doSend = delegate
-            {
-                string t0 = typed.Text.Trim();
-                if (t0.Length == 0) return;
-                engine.Chat.Said(t0, true);
-                typed.Text = "";
-            };
-            send.Click += delegate { doSend(); };
-            typed.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; doSend(); } };
-            tr.Row("Type a message", "Enter sends it (translated if Translate is on)", send);
-            tr.Wide(typed);
-            page.Controls.Add(tr.Finish());
-
-            // ---- transcript
-            SettingsSection ts = new SettingsSection("Transcript", "Everything you've said or typed this session, with its translation.");
-            transcriptBox = new TextBox(); transcriptBox.Multiline = true; transcriptBox.ReadOnly = true; transcriptBox.ScrollBars = ScrollBars.Vertical;
-            transcriptBox.Height = Theme.S(170); transcriptBox.BorderStyle = BorderStyle.FixedSingle; transcriptBox.BackColor = Theme.Input;
-            transcriptBox.ForeColor = Theme.Text; transcriptBox.Font = Theme.Body;
-            ts.Wide(transcriptBox);
-            page.Controls.Add(ts.Finish());
+            var compose = new SettingsSection("Chat message", "Send a message to the VRChat chatbox.");
+            TextBox typed = Ui.TextBox("");
+            typed.MaxLength = 144;
+            var send = new FlatButton("Send", true);
+            Action submit = delegate { if (engine.ChatboxOn && engine.Chat.Say(typed.Text)) typed.Clear(); };
+            send.Click += delegate { submit(); };
+            typed.KeyDown += (sender, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; submit(); } };
+            compose.Row("Type a message", "Enter sends it when Send to VRChat is on.", send);
+            compose.Wide(typed);
+            NumSetting(compose, "Keep message visible", "Seconds before stats return", "chat.holdSeconds", 8, 2, 60, 1, 0);
+            page.Controls.Add(compose.Finish());
+            var history = new SettingsSection("Transcript", null);
+            transcriptBox = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Height = Theme.S(170),
+                BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Input, ForeColor = Theme.Text, Font = Theme.Body };
+            history.Wide(transcriptBox);
+            page.Controls.Add(history.Finish());
 
             // ---- chatbox status
             SettingsSection st = new SettingsSection("Chatbox status",
                 "Your own status messages. They take turns as the “Status message” line (a card on the Stats tab, like the other stats).");
             BoolSetting(st, "Show status messages", null, "chat.status.enabled", true);
-            NumSetting(st, "Change every", "seconds", "chat.status.everySeconds", 10, 3, 600, 1, 0);
+            statusInterval = NumSetting(st, "Change every", "seconds", "chat.status.everySeconds", 10, 3, 600, 1, 0);
             st.Text("Messages (one per line):");
             TextBox msgs = new TextBox(); msgs.Multiline = true; msgs.ScrollBars = ScrollBars.Vertical; msgs.AcceptsReturn = true;
             msgs.Height = Theme.S(120); msgs.BorderStyle = BorderStyle.FixedSingle; msgs.BackColor = Theme.Input; msgs.ForeColor = Theme.Text; msgs.Font = Theme.Body;
@@ -2117,17 +3458,8 @@ namespace OscStats
 
         void RefreshChat()
         {
-            if (speechStatus == null) return;
+            if (statusNow == null) return;
             ChatFeatures ch = engine.Chat;
-            string s1 = "Status: " + ch.Speech.Status;
-            if (speechStatus.Text != s1) { speechStatus.Text = s1; speechStatus.Size = speechStatus.PreferredSize; }
-            string rj = ch.Speech.LastRejected;
-            string s5 = string.IsNullOrEmpty(rj) ? "" : "Last thing skipped by the filter: “" + rj + "”";
-            if (speechRejected != null && speechRejected.Text != s5) { speechRejected.Text = s5; speechRejected.Size = speechRejected.PreferredSize; }
-            string s2 = ch.Partial.Length > 0 ? "🎤 " + ch.Partial : "";
-            if (speechNow.Text != s2) { speechNow.Text = s2; speechNow.Size = speechNow.PreferredSize; }
-            string s3 = ch.TranslateStatus;
-            if (transStatus.Text != s3) { transStatus.Text = s3; transStatus.Size = transStatus.PreferredSize; transStatus.Left = transStatus.Parent.Width - Theme.S(18) - transStatus.Width; }
             string s4 = ch.CurrentStatus(CurrentConfigForStatus()) ?? "(nothing: add messages above, and keep the switch on)";
             if (statusNow.Text != s4) { statusNow.Text = s4; statusNow.Size = statusNow.PreferredSize; }
             if (ch.Version != transcriptVersion)
@@ -2135,12 +3467,7 @@ namespace OscStats
                 transcriptVersion = ch.Version;
                 StringBuilder sb = new StringBuilder();
                 foreach (ChatLine l in ch.History())
-                {
-                    sb.Append("[").Append(l.Time.ToString("HH:mm")).Append("] ").Append(l.Typed ? "⌨ " : "").Append(l.Text);
-                    if (!string.IsNullOrEmpty(l.Translation)) sb.Append("  →  ").Append(l.Translation);
-                    if (!string.IsNullOrEmpty(l.Error)) sb.Append("  (").Append(l.Error).Append(")");
-                    sb.Append("\r\n");
-                }
+                    sb.Append("[").Append(l.Time.ToString("HH:mm")).Append("] ").AppendLine(l.Text);
                 transcriptBox.Text = sb.ToString();
                 transcriptBox.SelectionStart = transcriptBox.TextLength; transcriptBox.ScrollToCaret();
             }
@@ -2164,7 +3491,7 @@ namespace OscStats
         void BuildTrackingPage(FlowLayoutPanel page)
         {
             SettingsSection s = new SettingsSection("Smooth tracking",
-                "Smooths out shaky tracking in SteamVR, using the OpenVR-SmoothTracking driver. Higher = smoother, but movement lags a little more. Changes apply live.");
+                "Smooths tracking through the OpenVR-SmoothTracking driver. Higher values are smoother, with a little more lag. Changes apply live.");
             smoothSwitch = BoolSetting(s, "Smoothing from OSC Stats", "Off = OSC Stats leaves the smoothing alone (e.g. to use the SmoothTracking app instead)", "tracking.smoothing", true);
             smoothStatus = Ui.Label("", Theme.Small, Theme.Muted);
             s.Row("Status", null, smoothStatus);
@@ -2187,7 +3514,7 @@ namespace OscStats
             page.Controls.Add(s.Finish());
 
             SettingsSection lo = new SettingsSection("Tracking Estimation",
-                "When a tracker loses tracking (blocked from the base stations), OSC Stats estimates where it is: it keeps it in the same spot relative to you (it turns with your body) and uses the tracker's own rotation if that still works, instead of letting it freeze or fly off. Needs Space Calibrator's SteamVR driver.");
+                "When a tracker loses tracking, OSC Stats estimates where it is until tracking returns. Requires Space Calibrator's SteamVR driver.");
             lossSwitch = BoolSetting(lo, "Tracking Estimation", "If trackers lose tracking, OSC Stats estimates where they move until tracking returns", "tracking.estimateLostTrackers", false);
             lossStrength = new ValueSlider(0, 100, 1, 0, store.GetNum("tracking.lossStrength", 100));
             lossStrength.ValueChanged += delegate { store.Set("tracking.lossStrength", (int)Math.Round(lossStrength.Value)); ScheduleSave(); };
@@ -2197,7 +3524,7 @@ namespace OscStats
             page.Controls.Add(lo.Finish());
 
             SettingsSection c = new SettingsSection("Space calibration",
-                "Lines up devices from a second tracking system (e.g. Lighthouse / Tundra trackers) with your headset's system (e.g. Quest). OSC Stats does the calibration itself; it only needs the SteamVR driver that comes with Space Calibrator (free on Steam).");
+                "Lines up devices from a second tracking system with your headset. Requires Space Calibrator's SteamVR driver.");
             calStatus = Ui.Label("", Theme.Body, Theme.Accent);
             calStatus.MaximumSize = new Size(Theme.S(640), 0);
             c.Wide(calStatus);
@@ -2205,19 +3532,24 @@ namespace OscStats
             calWarn.MaximumSize = new Size(Theme.S(640), 0);
             c.Wide(calWarn);
             calRef = Ui.Combo(new string[0], 0); calRef.Width = Theme.S(330);
-            calRef.SelectedIndexChanged += delegate { if (!calFilling && calRef.SelectedItem is CalDevice) { store.Set("tracking.calibration.referenceDevice", ((CalDevice)calRef.SelectedItem).Serial); ScheduleSave(); } };
+            calRef.SelectedIndexChanged += delegate { SaveCalSelection(calRef, CalReferenceSetting); };
             c.Row("Reference device", "From the headset's system (headset or a controller)", calRef);
             calTarget = Ui.Combo(new string[0], 0); calTarget.Width = Theme.S(330);
-            calTarget.SelectedIndexChanged += delegate { if (!calFilling && calTarget.SelectedItem is CalDevice) { store.Set("tracking.calibration.targetDevice", ((CalDevice)calTarget.SelectedItem).Serial); ScheduleSave(); } };
+            calTarget.SelectedIndexChanged += delegate { SaveCalSelection(calTarget, CalTargetSetting); };
             c.Row("Target device", "From the other system (a tracker or controller)", calTarget);
             calButton = new FlatButton("Calibrate (15 s)", true); calButton.Width = Theme.S(170);
-            calButton.Click += delegate
-            {
-                if (engine.Calibration.Busy) { engine.Calibration.RequestCancel(); return; }
-                SaveNow();   // the engine reads the chosen devices from config.json
-                engine.Calibration.RequestCalibrate();
-            };
+            calButton.Click += delegate { ToggleCalibration(); };
             c.Row("Calibrate", "Hold the two devices tightly together, then slowly move and turn them in every direction", calButton);
+            calQuickButton = new FlatButton("Select tracker", false) { Width = Theme.S(170) };
+            calQuickButton.Click += delegate { SelectRecoveryTracker(); };
+            c.Row("Align tracker set", "Place the controller top under one tracker. Hold the trigger for 3 seconds.", calQuickButton);
+            calQuickContact = new ValueSlider(0, 20, 0.5, 1, store.GetNum("tracking.calibration.quickContactCentimeters", 6));
+            calQuickContact.ValueChanged += delegate
+            {
+                store.Set("tracking.calibration.quickContactCentimeters", calQuickContact.Value);
+                ScheduleSave();
+            };
+            c.Row("Contact offset", "cm from the controller’s tracked origin toward the tracker’s center", calQuickContact);
             calUse = BoolSetting(c, "Use calibration", "Applies the offset to every device of the target system", "tracking.calibration.enabled", false);
             calCont = BoolSetting(c, "Continuous calibration", "For a tracker fixed to the headset or a controller: keeps re-aligning while you play", "tracking.calibration.continuous", false);
             calCheck = new ValueSlider(1, 60, 1, 0, store.GetNum("tracking.calibration.checkEverySeconds", 5));
@@ -2229,6 +3561,9 @@ namespace OscStats
             calDeg = new ValueSlider(0.1, 5, 0.1, 1, store.GetNum("tracking.calibration.recalibrateAboveDegrees", 1.0));
             calDeg.ValueChanged += delegate { store.Set("tracking.calibration.recalibrateAboveDegrees", Math.Round(calDeg.Value, 1)); ScheduleSave(); };
             c.Row("…or turned by", "Continuous: degrees of drift before it re-aligns", calDeg);
+            calOffsetButton = new FlatButton("Edit offset", false);
+            calOffsetButton.Click += delegate { EditCalibrationOffset(); };
+            c.Row("Calibration offset", "Edit the target tracking system’s translation and rotation", calOffsetButton);
             calHide = BoolSetting(c, "Hide that tracker from games", "VRChat and other games can't see it or use it in full-body calibration (T-pose)", "tracking.calibration.hideTargetFromGames", true);
             FlatButton clear = new FlatButton("Clear calibration", false);
             clear.Click += delegate
@@ -2240,17 +3575,322 @@ namespace OscStats
             page.Controls.Add(c.Finish());
         }
 
+        const string CalReferenceSetting = "tracking.calibration.referenceDevice";
+        const string CalTargetSetting = "tracking.calibration.targetDevice";
         ComboBox calRef, calTarget;
-        FlatButton calButton;
+        FlatButton calButton, calQuickButton, calOffsetButton;
         ToggleSwitch calUse, calCont, calHide, smoothSwitch;
         ValueSlider[] smoothSliders;
-        ValueSlider calCheck, calMm, calDeg;
+        ValueSlider calCheck, calMm, calDeg, calQuickContact;
         ToggleSwitch lossSwitch; Label lossStatus; ValueSlider lossStrength;
         ComboBox battAttach; ValueSlider battWarn;
+        NumericUpDown statusInterval, statsOverlayOpacity;
+        ComboBox statsPlacementTarget;
+        ValueSlider statsOverlayWidth;
+
+        void ApplyDashboardNumber(string edit)
+        {
+            int separator = edit.LastIndexOf(':');
+            double value;
+            if (separator <= 0 || !double.TryParse(edit.Substring(separator + 1), NumberStyles.Float, CultureInfo.InvariantCulture, out value) ||
+                double.IsNaN(value) || double.IsInfinity(value)) return;
+            string key = edit.Substring(0, separator);
+            switch (key)
+            {
+                case "space:standingheight": SetStandingHeight(value); return;
+                case "space:flooroffset": SetFloorOffset(value); return;
+                case "space:sens": dragSens.Value = value; return;
+                case "space:grav": gravSlider.Value = value; return;
+                case "space:bedh": bedHeight.Value = value; return;
+                case "vrc:height": SetVrcHeight(value); return;
+                case "chat:statussec": SetNumeric(statusInterval, value); return;
+                case "ov:opacity": SetNumeric(statsOverlayOpacity, value); return;
+                case "stream:background": streamingBackground.Value = value; return;
+                case "bat:warn": battWarn.Value = value; return;
+                case "loss:strset": lossStrength.Value = value; return;
+                case "cal:check": calCheck.Value = value; return;
+                case "cal:mm": calMm.Value = value; return;
+                case "cal:contact": if (!engine.Calibration.QuickActive) calQuickContact.Value = value; return;
+                case "input:scale": keyboardScale.Value = value; return;
+                case "smooth:hmd": smoothSliders[0].Value = value; return;
+                case "smooth:controllers": smoothSliders[1].Value = value; return;
+                case "smooth:trackers": smoothSliders[2].Value = value; return;
+            }
+
+            if (key.StartsWith("ov:width:", StringComparison.Ordinal))
+                SetStatsOverlayWidth(key.Substring(9), value / 100.0);
+            else if (key.StartsWith("stream:", StringComparison.Ordinal))
+            {
+                int axis = Array.IndexOf(VrDashboard.StreamAxes, key.Substring(7));
+                if (axis >= 0 && axis < 3) streamingPosition[axis].Value = value;
+                else if (axis >= 3 && axis < 6) streamingRotation[axis - 3].Value = value;
+                else if (axis == 6) streamingWidth.Value = value;
+                else if (axis == 7) streamingFontSize.Value = value;
+                else if (axis == 8) streamingHeight.Value = value;
+            }
+            else if (key.StartsWith("input:rotation:", StringComparison.Ordinal))
+            {
+                int axis;
+                if (int.TryParse(key.Substring(15), out axis) && axis >= 0 && axis < keyboardRotation.Length)
+                    keyboardRotation[axis].Value = value;
+            }
+            else if (key.StartsWith("nowplaying:step:", StringComparison.Ordinal))
+            {
+                int axis;
+                if (int.TryParse(key.Substring(16), out axis) && axis >= 0 && axis < 6)
+                {
+                    ValueSlider slider = axis < 3 ? nowPlayingPosition[axis] : nowPlayingRotation[axis - 3];
+                    slider.Value = value;
+                }
+            }
+        }
+
+        static void SetNumeric(NumericUpDown control, double value)
+        {
+            control.Value = (decimal)Math.Max((double)control.Minimum, Math.Min((double)control.Maximum, Math.Round(value, control.DecimalPlaces)));
+        }
+
+        void SetStatsOverlayWidth(string target, double meters)
+        {
+            if (Array.IndexOf(AttachKeys, target) < 0) return;
+            double width = Math.Max(0.03, Math.Min(2, Math.Round(meters, 2)));
+            store.Set("overlay." + target + ".widthMeters", width);
+            if (AttachKeys[statsPlacementTarget.SelectedIndex] == target) statsOverlayWidth.SetSilently(width);
+            ScheduleSave();
+        }
 
         // a Tracking change made in the SteamVR dashboard panel: save it and show it here too
         void DashTracking(string a)
         {
+            if (a == "community") { OpenCommunity(); return; }
+            if (a.StartsWith("desktop:monitor:", StringComparison.Ordinal))
+            {
+                store.Set("ui.desktopMonitor", Uri.UnescapeDataString(a.Substring("desktop:monitor:".Length)));
+                ScheduleSave();
+                return;
+            }
+            if (a.StartsWith("vrc:roster:select:", StringComparison.Ordinal))
+            {
+                engine.SelectRosterPlayer(Uri.UnescapeDataString(a.Substring("vrc:roster:select:".Length)));
+                return;
+            }
+            if (a.StartsWith("vrc:roster:action:", StringComparison.Ordinal))
+            {
+                string[] action = a.Substring("vrc:roster:action:".Length).Split(new[] { ':' }, 2);
+                if (action.Length == 2) engine.ApplyRosterAction(Uri.UnescapeDataString(action[0]), action[1]);
+                return;
+            }
+            if (a.StartsWith("vrc:account:use:", StringComparison.Ordinal))
+            {
+                string id = Uri.UnescapeDataString(a.Substring("vrc:account:use:".Length));
+                RunAccountAction(() => engine.Vrc.Api.UseAccount(id));
+                return;
+            }
+            if (a.StartsWith("vrc:safety:", StringComparison.Ordinal))
+            {
+                string command = a.Substring("vrc:safety:".Length);
+                if (command.StartsWith("save:", StringComparison.Ordinal))
+                {
+                    vrcSafetyName.Text = Uri.UnescapeDataString(command.Substring(5));
+                    saveVrcSafety(this, EventArgs.Empty);
+                }
+                else if (command.StartsWith("select:", StringComparison.Ordinal))
+                {
+                    string preset = Uri.UnescapeDataString(command.Substring(7));
+                    if (vrcSafetyChoice.Items.Contains(preset)) vrcSafetyChoice.SelectedItem = preset;
+                }
+                else if (command == "apply") applyVrcSafety(this, EventArgs.Empty);
+                return;
+            }
+            if (a.StartsWith("vrc:automation:", StringComparison.Ordinal))
+            {
+                string[] parts = a.Split(new[] { ':' }, 4);
+                int number;
+                if (parts[2] == "current")
+                {
+                    string current = engine.Vrc.CurrentAvatar();
+                    if (VrcFeatures.IsAvatarId(current)) vrcExitAvatarField.Text = current;
+                }
+                else if (parts[2] == "avatar" && parts.Length == 4) vrcExitAvatarField.Text = Uri.UnescapeDataString(parts[3]);
+                else if (parts[2] == "color") vrcSleepColor.SelectedIndex = (vrcSleepColor.SelectedIndex + 1) % VrcSleepMonitor.StatusKeys.Length;
+                else if (parts.Length == 4 && int.TryParse(parts[3], out number))
+                {
+                    if (parts[2] == "idle") vrcIdleDelay.Value = number;
+                    else if (parts[2] == "wake") vrcWakeDelay.Value = number;
+                }
+                return;
+            }
+            if (a.StartsWith("render:desktopfps:", StringComparison.Ordinal))
+            {
+                int fps;
+                if (int.TryParse(a.Substring("render:desktopfps:".Length), out fps))
+                    desktopFps.Value = Math.Max(30, Math.Min(Config.DesktopFpsLimit(engine.Vrc.Api.UserId), fps));
+                return;
+            }
+            const string offsetAction = "cal:offset:apply:";
+            if (a.StartsWith(offsetAction, StringComparison.Ordinal))
+            {
+                string[] parts = a.Substring(offsetAction.Length).Split(':');
+                if (parts.Length != 7) return;
+                var values = new double[6];
+                for (int i = 0; i < values.Length; i++)
+                    if (!double.TryParse(parts[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out values[i])) return;
+                ApplyCalibrationOffset(Uri.UnescapeDataString(parts[0]), values);
+                return;
+            }
+            if (a == "render:latency")
+            {
+                const string setting = "overlayRendering.lowLatency";
+                bool value = !store.GetBool(setting, false);
+                store.Set(setting, value);
+                boolSwitches[setting].SetSilently(value);
+                ScheduleSave();
+                return;
+            }
+            if (a.StartsWith("render:select:", StringComparison.Ordinal))
+            {
+                string[] parts = a.Split(':');
+                int target, index;
+                if ((parts.Length == 5 || parts.Length == 6) && int.TryParse(parts[3], out target) &&
+                    target >= 0 && target < OverlayRenderProfile.Keys.Length && int.TryParse(parts[parts.Length - 1], out index))
+                {
+                    ComboBox control = null;
+                    if (parts.Length == 5)
+                        control = parts[2] == "resolution" ? renderingControls[target, 0] : parts[2] == "aa" ? renderingControls[target, 1] :
+                            parts[2] == "upscaler" ? renderingControls[target, 2] : null;
+                    else if (parts[2] == "version")
+                    {
+                        int provider;
+                        if (int.TryParse(parts[4], out provider) && provider > 0 && renderingControls[target, 2].SelectedIndex == provider)
+                            control = renderingControls[target, 3];
+                    }
+                    if (control != null && index >= 0 && index < control.Items.Count) control.SelectedIndex = index;
+                }
+                return;
+            }
+            const string quickPrefix = "cal:quick:set:";
+            if (a == "cal:quick:cancel") { engine.Calibration.RequestCancel(); return; }
+            if (a == "cal:contact:lower" || a == "cal:contact:raise")
+            {
+                if (!engine.Calibration.QuickActive) calQuickContact.Value += a.EndsWith(":raise", StringComparison.Ordinal) ? 0.5 : -0.5;
+                return;
+            }
+            if (a.StartsWith(quickPrefix, StringComparison.Ordinal))
+            {
+                StartTrackerSetCalibration(Uri.UnescapeDataString(a.Substring(quickPrefix.Length)));
+                return;
+            }
+            if (a.StartsWith("number:", StringComparison.Ordinal)) { ApplyDashboardNumber(a.Substring(7)); return; }
+            if (a.StartsWith("input:colorhex:", StringComparison.Ordinal))
+            {
+                string hex = a.Substring(15);
+                int rgb;
+                if (hex.Length == 7 && hex[0] == '#' && int.TryParse(hex.Substring(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out rgb))
+                    SetKeyboardColor(hex);
+                return;
+            }
+            if (a == "stream:auth") { ToggleTwitchSignIn(); return; }
+            if (a == "stream:redeemauth")
+            {
+                if (engine.Twitch.NeedsRedeemPermission) StartTwitchSignIn();
+                return;
+            }
+            if (a == "vrc:facetracking") { OpenFaceTracking(VrcFeatures.FaceTrackingSteam); return; }
+            if (a == "stream:modauth")
+            {
+                if (engine.Twitch.RoleAccess == TwitchRoleAccess.Authorize) StartTwitchSignIn();
+                return;
+            }
+            if (a.StartsWith("stream:grantmod:", StringComparison.Ordinal))
+            {
+                string[] grant = a.Split(':');
+                if (grant.Length == 4) SendTwitchModeratorGrant(grant[2], grant[3]);
+                return;
+            }
+            const string channelPrefix = "stream:text:channel:";
+            if (a.StartsWith(channelPrefix, StringComparison.Ordinal))
+            {
+                twitchChannelField.Text = Uri.UnescapeDataString(a.Substring(channelPrefix.Length));
+                SaveNow();
+                return;
+            }
+            if (a.StartsWith("stream:moderate:", StringComparison.Ordinal))
+            {
+                string[] parts = a.Split(':');
+                int seconds;
+                if (parts.Length == 5 && int.TryParse(parts[4], out seconds)) SendTwitchModeration(parts[2], parts[3], seconds);
+                return;
+            }
+            if (a.StartsWith("stream:delete:", StringComparison.Ordinal))
+            {
+                string[] parts = a.Split(':');
+                if (parts.Length == 5) SendTwitchModeration(parts[2], parts[3], 0, Uri.UnescapeDataString(parts[4]));
+                return;
+            }
+            if (a.StartsWith("stream:alert:", StringComparison.Ordinal))
+            {
+                string key = a.Substring("stream:alert:".Length);
+                if (Array.IndexOf(TwitchStreaming.AlertKeys, key) < 0) return;
+                string path = "streaming.popups." + key;
+                bool next = !store.GetBool(path, false);
+                store.Set(path, next);
+                boolSwitches[path].SetSilently(next);
+                ScheduleSave();
+                return;
+            }
+            if (a.StartsWith("stream:test:", StringComparison.Ordinal))
+            {
+                string[] parts = a.Split(':');
+                int index;
+                if (parts.Length == 4 && (parts[2] == "chat" || parts[2] == "popup") && int.TryParse(parts[3], out index))
+                    engine.Twitch.RunTest(index, parts[2] == "popup");
+                return;
+            }
+            if (a == "stream:overlay")
+            {
+                bool show = !store.GetBool("streaming.chatOverlay", true);
+                store.Set("streaming.chatOverlay", show);
+                streamingOverlay.SetSilently(show);
+                ScheduleSave();
+                return;
+            }
+            if (a.StartsWith("stream:attach:", StringComparison.Ordinal))
+            {
+                int index = Array.IndexOf(AttachKeys, a.Substring("stream:attach:".Length));
+                if (index >= 0) streamingAttach.SelectedIndex = index;
+                return;
+            }
+            if (a.StartsWith("stream:background:", StringComparison.Ordinal))
+            {
+                int step;
+                if (int.TryParse(a.Substring("stream:background:".Length), out step)) streamingBackground.Value += step;
+                return;
+            }
+            if (a.StartsWith("stream:", StringComparison.Ordinal))
+            {
+                string[] parts = a.Split(':');
+                int step;
+                if (parts.Length != 3 || !int.TryParse(parts[2], out step)) return;
+                int axis = Array.IndexOf(VrDashboard.StreamAxes, parts[1]);
+                if (axis < 0) return;
+                step = Math.Max(0, Math.Min(VrDashboard.StreamSteps(axis), step));
+                if (axis < 3) streamingPosition[axis].Value = step / 100.0 - 1;
+                else if (axis < 6) streamingRotation[axis - 3].Value = step - 180;
+                else if (axis == 6) streamingWidth.Value = (step + 3) / 100.0;
+                else if (axis == 7) streamingFontSize.Value = step + 16;
+                else streamingHeight.Value = (step + 10) / 100.0;
+                return;
+            }
+            if (a == "cal:calibrate") { ToggleCalibration(); return; }
+            string calPrefix = a.StartsWith("cal:ref:set:", StringComparison.Ordinal) ? "cal:ref:set:" :
+                a.StartsWith("cal:target:set:", StringComparison.Ordinal) ? "cal:target:set:" : null;
+            if (calPrefix != null)
+            {
+                SetCalSelection(calPrefix == "cal:ref:set:" ? CalReferenceSetting : CalTargetSetting,
+                    Uri.UnescapeDataString(a.Substring(calPrefix.Length)));
+                FillCalCombos();
+                return;
+            }
             Action<ToggleSwitch, string, bool> flip = delegate (ToggleSwitch sw, string path, bool def)
             {
                 bool v = !store.GetBool(path, def);
@@ -2267,14 +3907,24 @@ namespace OscStats
                 new[] { "dc:pttfollowsvr", "discord.pushToTalkFollowsSteamVr", "0" },
                 new[] { "dc:popups", "discord.popups", "1" }, new[] { "dc:emotes", "discord.customEmotes7tv", "1" },
                 new[] { "opt:updates", "ui.autoUpdates", "1" },
-                new[] { "chat:listen", "chat.listen", "0" }, new[] { "chat:tochat", "chat.toChatbox", "1" },
-                new[] { "chat:translate", "chat.translate", "0" }, new[] { "chat:status", "chat.status.enabled", "1" },
+                new[] { "opt:desktopadmin", "ui.desktopAdmin", "0" },
+
+                new[] { "chat:status", "chat.status.enabled", "1" },
                 new[] { "space:drag", "playspace.drag", "1" }, new[] { "space:gravity", "playspace.gravity", "0" },
                 new[] { "space:hideboundary", "playspace.hideBoundary", "0" }, new[] { "space:center", "playspace.markCenter", "0" },
-                new[] { "space:bed", "playspace.bed", "0" }, new[] { "space:autoheight", "playspace.autoHeightCalibration", "0" },
+                new[] { "space:bed", "playspace.bed", "0" },
+                new[] { "space:bothfloor", "playspace.floorUseBothControllers", "0" },
                 new[] { "vrc:relaunch", "vrchat.relaunch", "1" }, new[] { "vrc:avatar", "vrchat.avatarHeight", "1" },
                 new[] { "vrc:heighton", "vrchat.heightParamOn", "0" },
+                new[] { "vrc:sleep", "vrchat.sleep.enabled", "0" }, new[] { "vrc:sleepstatus", "vrchat.sleep.autoStatus", "0" },
+                new[] { "vrc:sleepmute", "vrchat.sleep.muteMic", "0" }, new[] { "vrc:exitavatar", "vrchat.autoAvatar", "0" },
                 new[] { "vrc:autoinvite", "vrchat.autoInvite", "0" }, new[] { "vrc:reply", "vrchat.replyOthers", "0" }, new[] { "vrc:accept", "vrchat.acceptInvites", "0" } };
+            if (a == "dc:voice")
+            {
+                flip(boolSwitches["discord.voiceRpcEnabled"], "discord.voiceRpcEnabled", false);
+                SaveNow();
+                return;
+            }
             if (a == "dc:ptt")
             {
                 bool enabled = !store.GetBool("discord.pushToTalk", false);
@@ -2292,7 +3942,81 @@ namespace OscStats
                     return;
                 }
             if (a == "dc:rpc") { TogglePresence(); return; }
+            if (a == "space:fixfloor" || a == "space:heightcal") { BeginFloorCalibration(a == "space:heightcal"); return; }
             if (a == "opt:checknow") { CheckForUpdates(true); return; }
+            if (a == "nowplaying:toggle")
+            {
+                ToggleSwitch music = boolSwitches[NowPlayingKey + ".enabled"];
+                music.Checked = !music.Checked;
+                return;
+            }
+            if (a == "nowplaying:preview") { PreviewNowPlaying(); return; }
+            if (a.StartsWith("nowplaying:step:", StringComparison.Ordinal))
+            {
+                string[] parts = a.Split(':');
+                int axis, direction;
+                if (parts.Length == 4 && int.TryParse(parts[2], out axis) && axis >= 0 && axis < 6 &&
+                    int.TryParse(parts[3], out direction) && (direction == -1 || direction == 1))
+                {
+                    ValueSlider slider = axis < 3 ? nowPlayingPosition[axis] : nowPlayingRotation[axis - 3];
+                    slider.Value = Math.Round(slider.Value + (axis < 3 ? direction * 0.01 : direction), 2);
+                }
+                return;
+            }
+            if (a.StartsWith("opt:maintenance:", StringComparison.Ordinal))
+            {
+                MaintenanceAction action;
+                if (Enum.TryParse(a.Substring(16), out action) && Enum.IsDefined(typeof(MaintenanceAction), action)) MaintainApp(action, true);
+                return;
+            }
+            if (a == "opt:openlogs") { OpenLogsFolder(); return; }
+            if (a == "input:pin:1" || a == "input:pin:0")
+            {
+                SetBooleanPreference("input.keyboardPinned", a.EndsWith(":1", StringComparison.Ordinal));
+                return;
+            }
+            if (a.StartsWith("input:offset:", StringComparison.Ordinal))
+            {
+                string[] parts = a.Substring("input:offset:".Length).Split(':');
+                var position = new ArrayList();
+                foreach (string part in parts)
+                {
+                    float value;
+                    if (!float.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out value) ||
+                        float.IsNaN(value) || float.IsInfinity(value)) return;
+                    position.Add(value);
+                }
+                if (position.Count == 3) { store.Set("input.keyboardOffset", position); ScheduleSave(); }
+                return;
+            }
+            if (a.StartsWith("input:rotation:", StringComparison.Ordinal))
+            {
+                string[] parts = a.Split(':');
+                int axis, angle, pitch, yaw, roll;
+                if (a == "input:rotation:reset") SetKeyboardRotation(new VrKeyboard.Rotation());
+                else if (parts.Length == 6 && parts[2] == "pose" &&
+                    int.TryParse(parts[3], out pitch) && int.TryParse(parts[4], out yaw) && int.TryParse(parts[5], out roll))
+                    SetKeyboardRotation(new VrKeyboard.Rotation(pitch, yaw, roll));
+                else if (parts.Length == 5 && parts[2] == "set" &&
+                    int.TryParse(parts[3], out axis) && axis >= 0 && axis < keyboardRotation.Length &&
+                    int.TryParse(parts[4], out angle))
+                    keyboardRotation[axis].Value = VrKeyboard.Angle(angle);
+                return;
+            }
+            if (a.StartsWith("input:", StringComparison.Ordinal))
+            {
+                int value;
+                if (a.StartsWith("input:layout:", StringComparison.Ordinal) && int.TryParse(a.Substring(13), out value))
+                    store.Set("input.keyboardLayout", VrKeyboard.Layout(value));
+                else if (a == "input:scale:up" || a == "input:scale:down")
+                    store.Set("input.keyboardScale", VrKeyboard.Scale((int)store.GetNum("input.keyboardScale", VrKeyboard.DefaultScale) +
+                        (a == "input:scale:up" ? 5 : -5)));
+                else if (a.StartsWith("input:scaleset:", StringComparison.Ordinal) && int.TryParse(a.Substring(15), out value))
+                    store.Set("input.keyboardScale", VrKeyboard.Scale(value));
+                RefreshInputControls();
+                ScheduleSave();
+                return;
+            }
             if (a == "update:accept") { ResolveUpdate(true); return; }
             if (a == "update:decline") { ResolveUpdate(false); return; }
             if (a.StartsWith("device:toggle:"))
@@ -2304,38 +4028,32 @@ namespace OscStats
             }
             if (a.StartsWith("vrc:friend:"))
             {
-                string entry;
-                try { entry = Uri.UnescapeDataString(a.Substring(11)); } catch { return; }
+                string[] parts = a.Substring(11).Split(new[] { ':' }, 2);
+                if (parts.Length != 2 || engine.Vrc.Api.UserId == null || parts[0] != engine.Vrc.Api.UserId) return;
+                string entry = Uri.UnescapeDataString(parts[1]);
                 int bar = entry.IndexOf('|');
                 string id = bar > 0 ? entry.Substring(0, bar) : (entry.StartsWith("usr_") ? entry : "");
                 string name = bar > 0 ? entry.Substring(bar + 1) : entry;
-                List<string> wl = WhitelistEntries();
+                List<string> wl = WhitelistEntries(parts[0]);
                 bool wasOn = wl.Exists(x => EntryMatches(x, id, name));
                 wl.RemoveAll(x => EntryMatches(x, id, name));
                 if (!wasOn && entry.Trim().Length > 0) wl.Add(entry.Trim());
-                store.Set("vrchat.whitelist", new ArrayList(wl));
+                store.Set("vrchat.whitelists." + parts[0], new ArrayList(wl));
+                if (refreshWhitelist != null) refreshWhitelist();
                 ScheduleSave(); return;
             }
-            if (a.StartsWith("space:height:"))
-            {
-                double step; if (!double.TryParse(a.Substring(13), NumberStyles.Float, CultureInfo.InvariantCulture, out step)) return;
-                double v = Math.Max(-2, Math.Min(2, Math.Round(store.GetNum("playspace.height", 0) + step, 2)));
-                store.Set("playspace.height", v); if (spaceHeight != null) spaceHeight.SetSilently(v);
-                ScheduleSave(); return;
-            }
-            if (a.StartsWith("vrc:heightset:"))   // the VR panel's slider: 0..995 => 0.05..10.00 m in 0.01 m steps
+            if (a == "space:floormode:manual" || a == "space:floormode:auto") { SetFloorMode(a.EndsWith(":auto", StringComparison.Ordinal)); return; }
+            if (a.StartsWith("vrc:heightset:"))
             {
                 int step; if (!int.TryParse(a.Substring(14), out step)) return;
-                double v = Math.Round(0.05 + Math.Max(0, Math.Min(995, step)) * 0.01, 2);
-                store.Set("vrchat.heightValueMeters", v); if (vrcHeightSlider != null) vrcHeightSlider.SetSilently(v);
-                ScheduleSave(); return;
+                SetVrcHeight(Config.MinVrcHeight + Math.Max(0, Math.Min(Config.VrcHeightSteps, step)) * 0.01);
+                return;
             }
             if (a.StartsWith("vrc:height:"))
             {
                 double step; if (!double.TryParse(a.Substring(11), NumberStyles.Float, CultureInfo.InvariantCulture, out step)) return;
-                double v = Math.Max(0.05, Math.Min(10, Math.Round(store.GetNum("vrchat.heightValueMeters", 1.6) + step, 2)));
-                store.Set("vrchat.heightValueMeters", v); if (vrcHeightSlider != null) vrcHeightSlider.SetSilently(v);
-                ScheduleSave(); return;
+                if (!double.IsNaN(step) && !double.IsInfinity(step)) SetVrcHeight(store.GetNum("vrchat.heightValueMeters", 1.6) + step);
+                return;
             }
             if (a.StartsWith("space:bedh:"))
             {
@@ -2350,63 +4068,35 @@ namespace OscStats
                 double step; if (!double.TryParse(a.Substring(11), NumberStyles.Float, CultureInfo.InvariantCulture, out step)) return;
                 string path = sens ? "playspace.dragSensitivity" : "playspace.gravityStrength";
                 double v = Math.Round(store.GetNum(path, sens ? 1.0 : 9.8) + step, sens ? 2 : 1);
-                v = sens ? Math.Max(0.1, Math.Min(12, v)) : Math.Max(0.5, Math.Min(30, v));
+                v = sens ? Math.Max(Config.MinDragSensitivity, Math.Min(Config.MaxDragSensitivity, v)) : Math.Max(0.5, Math.Min(30, v));
                 store.Set(path, v);
                 ValueSlider vs = sens ? dragSens : gravSlider; if (vs != null) vs.SetSilently(v);
                 ScheduleSave(); return;
             }
-            if (a.StartsWith("chat:mic:set:"))   // picked in the VR panel's mic dropdown
+            if (a.StartsWith("chat:send:", StringComparison.Ordinal))
             {
-                string name = a.Substring(13);
-                if (chatMicCombo == null) { store.Set("chat.microphone", name == "Windows default" ? "" : name); ScheduleSave(); return; }
-                if (chatFillMics != null) chatFillMics();
-                if (name == "Windows default") { chatMicCombo.SelectedIndex = 0; return; }
-                for (int i = 1; i < chatMicCombo.Items.Count; i++)
-                    if ((string)chatMicCombo.Items[i] == name) { chatMicCombo.SelectedIndex = i; return; }
+                if (engine.ChatboxOn) engine.Chat.Say(Uri.UnescapeDataString(a.Substring("chat:send:".Length)));
                 return;
-            }
-            if (a == "chat:mic:next")
-            {
-                if (chatMicCombo == null) return;
-                if (chatFillMics != null) chatFillMics();
-                int n = chatMicCombo.Items.Count, i = chatMicCombo.SelectedIndex;
-                for (int k = 1; k <= n; k++)   // next connected mic (skip a "not connected" entry)
-                {
-                    int j = (i + k) % n;
-                    if (!((string)chatMicCombo.Items[j]).EndsWith("  (not connected)")) { chatMicCombo.SelectedIndex = j; break; }
-                }
-                return;
-            }
-            if (a == "chat:to:next")
-            {
-                if (chatToCombo != null && chatToCombo.Items.Count > 0) chatToCombo.SelectedIndex = (chatToCombo.SelectedIndex + 1) % chatToCombo.Items.Count;   // saves
-                return;
-            }
-            if (a.StartsWith("chat:conf:"))
-            {
-                int step; if (!int.TryParse(a.Substring(10), out step)) return;
-                int v = Math.Max(0, Math.Min(90, (int)Math.Round(store.GetNum("chat.minConfidence", 0.5) * 100) + step));
-                store.Set("chat.minConfidence", v / 100.0); if (speechConfSlider != null) speechConfSlider.SetSilently(v);
-                ScheduleSave(); return;
             }
             if (a.StartsWith("chat:statussec:"))
             {
                 int step; if (!int.TryParse(a.Substring(15), out step)) return;
-                store.Set("chat.status.everySeconds", Math.Max(3, Math.Min(600, (int)store.GetNum("chat.status.everySeconds", 10) + step)));
-                ScheduleSave(); return;
+                SetNumeric(statusInterval, (double)statusInterval.Value + step);
+                return;
             }
             if (a.StartsWith("ov:opacity:"))
             {
                 int step; if (!int.TryParse(a.Substring(11), out step)) return;
                 double v = Math.Max(0.1, Math.Min(1, Math.Round(store.GetNum("overlay.opacity", 1) + step / 100.0, 2)));
-                store.Set("overlay.opacity", v); ScheduleSave(); return;
+                SetNumeric(statsOverlayOpacity, v * 100); return;
             }
             if (a.StartsWith("ov:width:"))
             {
                 string[] p = a.Split(':');   // ov:width:hmd:1  (centimetres)
                 int step; if (p.Length != 4 || Array.IndexOf(AttachKeys, p[2]) < 0 || !int.TryParse(p[3], out step)) return;
                 string path = "overlay." + p[2] + ".widthMeters";
-                store.Set(path, Math.Max(0.03, Math.Min(2, Math.Round(store.GetNum(path, 0.17) + step / 100.0, 2)))); ScheduleSave(); return;
+                SetStatsOverlayWidth(p[2], store.GetNum(path, 0.17) + step / 100.0);
+                return;
             }
             if (a == "bat:hand:left" || a == "bat:hand:right")
             {
@@ -2420,14 +4110,14 @@ namespace OscStats
                 store.Set("battery.lowWarningPercent", v); if (battWarn != null) battWarn.SetSilently(v);
                 ScheduleSave(); return;
             }
-            if (a.StartsWith("opt:accent:")) { store.Set("ui.colors.accent", a.Substring(11)); RefreshThemeIcons(); ScheduleSave(); return; }
-            if (a == "opt:colors:reset")
+            if (a == "opt:theme:light" || a == "opt:theme:dark")
             {
-                store.Set("ui.colors.accent", Theme.DefAccent); store.Set("ui.colors.background", Theme.DefBg);
-                store.Set("ui.colors.panels", Theme.DefCard); store.Set("ui.colors.text", Theme.DefText);
-                RefreshThemeIcons();
+                store.Set(Theme.LightModeSetting, a == "opt:theme:light");
+                RefreshAppearance();
                 ScheduleSave(); return;
             }
+            if (a.StartsWith("opt:accent:")) { store.Set(Theme.ColorPath("ui.colors.accent", LightTheme), a.Substring(11)); RefreshAppearance(); ScheduleSave(); return; }
+            if (a == "opt:colors:reset") { ResetAppearanceColors(); return; }
             if (a == "smooth:on") flip(smoothSwitch, "tracking.smoothing", true);
             else if (a == "smooth:reset") { for (int i = 0; i < 3; i++) { store.Set("tracking." + keys[i], defs[i]); if (smoothSliders != null) smoothSliders[i].SetSilently(defs[i]); } ScheduleSave(); }
             else if (a.StartsWith("smooth:"))
@@ -2470,47 +4160,186 @@ namespace OscStats
                 ValueSlider vs = check ? calCheck : calMm; if (vs != null) vs.SetSilently(v);
                 ScheduleSave();
             }
-            else if (a == "cal:ref:next" || a == "cal:target:next")
-            {
-                calDevSig = null; FillCalCombos();   // make sure the lists are current
-                ComboBox cb = a == "cal:ref:next" ? calRef : calTarget;
-                if (cb.Items.Count > 0) cb.SelectedIndex = (cb.SelectedIndex + 1) % cb.Items.Count;   // saves via its handler
-                if (cb.Items.Count == 1)   // same item: still make sure it's saved
-                { store.Set(a == "cal:ref:next" ? "tracking.calibration.referenceDevice" : "tracking.calibration.targetDevice", ((CalDevice)cb.Items[0]).Serial); ScheduleSave(); }
-            }
         }
         Label calWarn;
         bool calFilling;
         string calDevSig;
 
+        void ToggleCalibration()
+        {
+            if (engine.Calibration.Busy) { engine.Calibration.RequestCancel(); return; }
+            FillCalCombos();
+            SaveNow();
+            engine.Calibration.RequestCalibrate(store.GetStr(CalReferenceSetting, ""), store.GetStr(CalTargetSetting, ""));
+        }
+
+        void SelectRecoveryTracker()
+        {
+            Calibrator cal = engine.Calibration;
+            if (cal.QuickActive) { cal.RequestCancel(); return; }
+            var menu = new ContextMenuStrip();
+            foreach (CalDevice tracker in cal.Devices)
+            {
+                if (!tracker.IsTracker || string.IsNullOrEmpty(tracker.Serial)) continue;
+                string serial = tracker.Serial;
+                menu.Items.Add(tracker.DisplayName, null, (sender, args) => StartTrackerSetCalibration(serial));
+            }
+            if (menu.Items.Count == 0) menu.Items.Add("No connected trackers").Enabled = false;
+            menu.Closed += delegate { menu.Dispose(); };
+            menu.Show(calQuickButton, 0, calQuickButton.Height);
+        }
+
+        void StartTrackerSetCalibration(string serial)
+        {
+            engine.Calibration.RequestQuickCalibration(serial, calQuickContact.Value);
+        }
+
+        string OffsetEditorSystem()
+        {
+            return engine.Calibration.EditOffsetSystem(store.GetStr("tracking.calibration.targetSystem", ""),
+                store.GetStr(CalTargetSetting, ""));
+        }
+
+        bool CanEditCalibrationOffset()
+        {
+            return !engine.Calibration.Busy && !engine.Calibration.QuickActive &&
+                !store.GetBool("tracking.calibration.continuous", false) && OffsetEditorSystem().Length > 0;
+        }
+
+        double[] StoredCalibrationVector(string key, int size)
+        {
+            var items = store.Get("tracking.calibration." + key) as IList;
+            if (items == null || items.Count != size) return null;
+            var result = new double[size];
+            for (int i = 0; i < size; i++)
+                if (!double.TryParse(Convert.ToString(items[i], CultureInfo.InvariantCulture), NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out result[i]) || double.IsNaN(result[i]) || double.IsInfinity(result[i])) return null;
+            return result;
+        }
+
+        void EditCalibrationOffset()
+        {
+            if (!CanEditCalibrationOffset()) return;
+            string system = OffsetEditorSystem();
+            var current = M.CalibrationOffset(StoredCalibrationVector("translation", 3), StoredCalibrationVector("rotation", 4));
+            using (var dialog = new Form { ClientSize = new Size(Theme.S(484), Theme.S(338)), Text = "Edit calibration offset",
+                StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
+                MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false, BackColor = Theme.Card, ForeColor = Theme.Text })
+            {
+                var label = Ui.Label("Target tracking system · " + system, Theme.Body, Theme.Text);
+                label.Location = new Point(Theme.S(18), Theme.S(16));
+                dialog.Controls.Add(label);
+                var controls = new ValueSlider[6];
+                for (int i = 0; i < controls.Length; i++)
+                {
+                    int row = 48 + i * 37;
+                    var axis = Ui.Label(Calibrator.OffsetAxes[i] + (i < 3 ? " (m)" : " (°)"), Theme.Body, Theme.Text);
+                    axis.Location = new Point(Theme.S(18), Theme.S(row + 6));
+                    double limit = Calibrator.OffsetLimit(i);
+                    controls[i] = new ValueSlider(-limit, limit, i < 3 ? 0.01 : 1, i < 3 ? 2 : 0, current[i]);
+                    controls[i].SetBounds(Theme.S(140), Theme.S(row), Theme.S(324), Theme.S(30));
+                    dialog.Controls.AddRange(new Control[] { axis, controls[i] });
+                }
+                var apply = new FlatButton("Apply offset", true);
+                apply.Click += delegate { dialog.DialogResult = DialogResult.OK; };
+                apply.SetBounds(Theme.S(347), Theme.S(280), Theme.S(116), Theme.S(36));
+                var cancel = new FlatButton("Cancel", false);
+                cancel.Click += delegate { dialog.DialogResult = DialogResult.Cancel; };
+                cancel.SetBounds(Theme.S(219), Theme.S(280), Theme.S(116), Theme.S(36));
+                dialog.Controls.AddRange(new Control[] { apply, cancel });
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                var values = Array.ConvertAll(controls, control => control.Value);
+                ApplyCalibrationOffset(system, values);
+            }
+        }
+
+        void ApplyCalibrationOffset(string system, double[] values)
+        {
+            if (!CanEditCalibrationOffset() || system != OffsetEditorSystem() || values.Length != 6) return;
+            for (int i = 0; i < values.Length; i++)
+            {
+                if (double.IsNaN(values[i]) || double.IsInfinity(values[i])) return;
+                double limit = Calibrator.OffsetLimit(i);
+                values[i] = Math.Max(-limit, Math.Min(limit, values[i]));
+            }
+            var translation = new ArrayList { values[0], values[1], values[2] };
+            store.Set("tracking.calibration.translation", translation);
+            store.Set("tracking.calibration.rotation", new ArrayList(M.CalibrationRotation(values)));
+            store.Set("tracking.calibration.targetSystem", system);
+            store.Set("tracking.calibration.enabled", true);
+            store.Set("tracking.calibration.manualOffset", true);
+            calUse.SetSilently(true);
+            engine.Calibration.ManualOffsetSaved(system);
+            SaveNow();
+        }
+
+        void SetCalSelection(string setting, string serial)
+        {
+            if (string.IsNullOrEmpty(serial) || store.GetStr(setting, "") == serial) return;
+            store.Set(setting, serial);
+            ScheduleSave();
+        }
+
+        void SaveCalSelection(ComboBox combo, string setting)
+        {
+            CalDevice device = combo.SelectedItem as CalDevice;
+            if (calFilling || device == null) return;
+            SetCalSelection(setting, device.Serial);
+            int last = combo.Items.Count - 1;
+            if (combo.Items[last] is string) combo.Items.RemoveAt(last);
+        }
+
         void FillCalCombos()
         {
             Calibrator cal = engine.Calibration;
             List<CalDevice> devs = cal.Devices;
-            string sig = cal.HmdSystem + "|" + string.Join("|", devs.ConvertAll(d => d.Serial + d.Name).ToArray());
+            string headsetSystem = cal.HmdSystem;
+            string refSel = store.GetStr(CalReferenceSetting, ""), tgtSel = store.GetStr(CalTargetSetting, "");
+            string refOffline = CalOfflineLabel(refSel), tgtOffline = CalOfflineLabel(tgtSel);
+            string sig = headsetSystem + "|" + refSel + "|" + tgtSel + "|" + refOffline + "|" + tgtOffline + "|" +
+                string.Join("|", devs.ConvertAll(d => d.Serial + ":" + d.System + ":" + d.DisplayName).ToArray());
             if (sig == calDevSig) return;
             calDevSig = sig;
             calFilling = true;
             try
             {
-                string refSel = store.GetStr("tracking.calibration.referenceDevice", ""), tgtSel = store.GetStr("tracking.calibration.targetDevice", "");
                 calRef.Items.Clear(); calTarget.Items.Clear();
                 foreach (CalDevice d in devs)
                 {
-                    if (d.System == cal.HmdSystem) calRef.Items.Add(d); else calTarget.Items.Add(d);
+                    if (d.CanCalibrate(headsetSystem, true)) calRef.Items.Add(d);
+                    else if (d.CanCalibrate(headsetSystem, false)) calTarget.Items.Add(d);
                 }
-                for (int i = 0; i < calRef.Items.Count; i++) if (((CalDevice)calRef.Items[i]).Serial == refSel) calRef.SelectedIndex = i;
-                for (int i = 0; i < calTarget.Items.Count; i++) if (((CalDevice)calTarget.Items[i]).Serial == tgtSel) calTarget.SelectedIndex = i;
-                // sensible picks when nothing is chosen yet: the headset, and the first other-system device
-                if (calRef.SelectedIndex < 0 && calRef.Items.Count > 0)
-                {
-                    int h = 0; for (int i = 0; i < calRef.Items.Count; i++) if (((CalDevice)calRef.Items[i]).IsHmd) h = i;
-                    calRef.SelectedIndex = h; store.Set("tracking.calibration.referenceDevice", ((CalDevice)calRef.Items[h]).Serial); ScheduleSave();
-                }
-                if (calTarget.SelectedIndex < 0 && calTarget.Items.Count > 0)
-                { calTarget.SelectedIndex = 0; store.Set("tracking.calibration.targetDevice", ((CalDevice)calTarget.Items[0]).Serial); ScheduleSave(); }
+                RestoreCalSelection(calRef, CalReferenceSetting, refSel, refOffline, true);
+                RestoreCalSelection(calTarget, CalTargetSetting, tgtSel, tgtOffline, false);
             }
             finally { calFilling = false; }
+        }
+
+        string CalOfflineLabel(string serial)
+        {
+            return CalDevice.OfflineName(serial, store.GetStr("battery.devices." + VrDevice.SettingsKey(serial) + ".name", "").Trim());
+        }
+
+        void RestoreCalSelection(ComboBox combo, string setting, string serial, string offlineLabel, bool preferHeadset)
+        {
+            if (!string.IsNullOrEmpty(serial))
+            {
+                for (int i = 0; i < combo.Items.Count; i++)
+                {
+                    if (((CalDevice)combo.Items[i]).Serial != serial) continue;
+                    combo.SelectedIndex = i;
+                    return;
+                }
+                combo.SelectedIndex = combo.Items.Add(offlineLabel);
+                return;
+            }
+            if (combo.Items.Count == 0) return;
+            int preferred = 0;
+            if (preferHeadset)
+                for (int i = 0; i < combo.Items.Count; i++)
+                    if (((CalDevice)combo.Items[i]).IsHmd) { preferred = i; break; }
+            combo.SelectedIndex = preferred;
+            SetCalSelection(setting, ((CalDevice)combo.Items[preferred]).Serial);
         }
 
         // a calibration result from the engine -> config.json
@@ -2538,11 +4367,17 @@ namespace OscStats
             if (calStatus.Text != st) { calStatus.Text = st; calStatus.Size = calStatus.PreferredSize; }
             string bt = cal.Busy ? "Cancel" : "Calibrate (15 s)";
             if (calButton.Text != bt) { calButton.Text = bt; calButton.Invalidate(); }
+            calButton.Enabled = !cal.QuickActive;
+            calQuickButton.Enabled = !cal.Busy;
+            calOffsetButton.Enabled = CanEditCalibrationOffset();
+            calQuickContact.Enabled = !cal.QuickActive;
+            string quickText = cal.QuickActive ? "Cancel alignment" : "Select tracker";
+            if (calQuickButton.Text != quickText) { calQuickButton.Text = quickText; calQuickButton.Invalidate(); }
             if (DateTime.Now < nextCalCheck) return;
             nextCalCheck = DateTime.Now.AddSeconds(2);
             FillCalCombos();
-            string w = SpaceCalibrator.Running ? "⚠  Space Calibrator's own app is running. Close it, or it and OSC Stats will fight over the offsets." :
-                       (!SpaceCalibrator.Installed ? "⚠  Space Calibrator isn't installed. Its SteamVR driver is needed (get it free on Steam)." : "");
+            string w = SpaceCalibrator.Running ? "Close the Space Calibrator app while OSC Stats is applying offsets." :
+                       (!SpaceCalibrator.Installed ? "Install the calibration driver from Options → Tracking drivers." : "");
             if (calWarn.Text != w) { calWarn.Text = w; calWarn.Size = calWarn.PreferredSize; }
         }
         DateTime nextCalCheck = DateTime.MinValue;
@@ -2550,10 +4385,36 @@ namespace OscStats
         void RefreshDevices()
         {
             if (deviceView == null) return;
+            trackerPowerState.Text = engine.TrackerPowerStatus;
             if (deviceView.SetDevices(engine.DeviceList, engine.VrConnected))
                 deviceCard.Height = deviceView.Bottom + Theme.S(12);
             string st = !engine.VrConnected ? "SteamVR isn't running" : engine.BatteryOverlayShown ? "Showing in your headset" : "Hidden";
             if (batteryState.Text != st) { batteryState.Text = st; batteryState.Size = batteryState.PreferredSize; batteryState.Left = batteryState.Parent.Width - Theme.S(18) - batteryState.Width; }
+        }
+
+        static string CalibrationDriverButtonLabel()
+        {
+            return SpaceCalibrator.ExternalInstalled ? "Check existing driver" : SpaceCalibrator.ManagedInstalled ? "Repair driver" : "Install driver";
+        }
+
+        void ShowDriverInstallResult(string name, string error, string status)
+        {
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    PromptDialog.Ask(this, name + (error != null ? " driver installation failed" : " driver"), status, "OK");
+                });
+            }
+            catch (InvalidOperationException) { } // The window closed during installation.
+        }
+
+        static void RefreshDriverButton(FlatButton button, string idleLabel, Engine.DriverInstall installing, Engine.DriverInstall driver)
+        {
+            if (button == null) return;
+            button.Enabled = installing == Engine.DriverInstall.None;
+            string label = installing == driver ? "Working…" : idleLabel;
+            if (button.Text != label) { button.Text = label; button.Invalidate(); }
         }
 
         void RefreshLive()
@@ -2565,16 +4426,31 @@ namespace OscStats
             RefreshChat();
             RefreshPlayspace();
             RefreshVrchat();
-            // settings changed from the SteamVR dashboard panel
+            RefreshStreaming();
+            RefreshGames();
+            Engine.DriverInstall installing = engine.InstallingDriver;
+            RefreshDriverButton(dragInstall, SpaceDragDriver.Installed ? "Repair driver" : "Install driver", installing, Engine.DriverInstall.SpaceDrag);
+            RefreshDriverButton(calibrationInstall, CalibrationDriverButtonLabel(), installing, Engine.DriverInstall.Calibration);
+            ApplyQueuedSettings();
+
+            // "Start with SteamVR" follows SteamVR's own startup list
+            SyncSteamVrLaunchPreference();
+
+            RefreshPreviews();
+        }
+
+        void ApplyQueuedSettings()
+        {
             string req;
             bool rebuild = false;
             while (engine.UiRequests.TryDequeue(out req))
             {
-                if (req == "presence") TogglePresence();
+                if (req.StartsWith("preference:", StringComparison.Ordinal)) ApplyRuntimePreference(req);
+                else if (req == "presence") TogglePresence();
                 else if (req.StartsWith("playspace:calibratedHeight:"))
                 {
                     int centimeters;
-                    if (int.TryParse(req.Substring(req.LastIndexOf(':') + 1), out centimeters))
+                    if (int.TryParse(req.Substring(req.LastIndexOf(':') + 1), out centimeters) && centimeters == engine.Space.CalibratedHeightCentimeters)
                     { store.Set("playspace.calibratedHeightCentimeters", centimeters); ScheduleSave(); }
                 }
                 else if (req.StartsWith("calibration:")) SaveCalibration(req.Substring(12));
@@ -2601,8 +4477,10 @@ namespace OscStats
                 }
             }
             if (rebuild) RebuildStats();
+        }
 
-            // "Start with SteamVR" follows SteamVR's own startup list
+        void SyncSteamVrLaunchPreference()
+        {
             int al = engine.SteamVrAutoLaunch;
             if (al >= 0 && autoLaunchGrace-- <= 0)
             {
@@ -2618,7 +4496,10 @@ namespace OscStats
                 if (changed) ScheduleSave();
             }
             else if (al < 0) autoLaunchGrace = 4; // after (re)connecting, give the engine ~1 s to push the app's setting first
+        }
 
+        void RefreshPreviews()
+        {
             string cp = engine.ChatboxPreview ?? "";
             bool chatOut = engine.ChatboxOn && store.GetStr("outputMode", "both") != "overlay";
             string paused = engine.ChatPauseStatus;
@@ -2633,9 +4514,10 @@ namespace OscStats
             string op = engine.OverlayPreview ?? "";
             if (overlayPreview.Text != op) overlayPreview.Text = op;
 
-            if (sendSwitch.Checked != engine.ChatboxOn) sendSwitch.SetSilently(engine.ChatboxOn);
-            if (overlaySwitch.Checked != engine.OverlayVisible) overlaySwitch.SetSilently(engine.OverlayVisible);
-            traySend.Checked = engine.ChatboxOn; trayOverlay.Checked = engine.OverlayVisible;
+            bool send = store.GetBool("chatboxEnabled", true), visible = store.GetBool("overlay.startVisible", true);
+            if (sendSwitch.Checked != send) sendSwitch.SetSilently(send);
+            if (overlaySwitch.Checked != visible) overlaySwitch.SetSilently(visible);
+            traySend.Checked = sendSwitch.Checked; trayOverlay.Checked = overlaySwitch.Checked;
 
             string vs = engine.VrchatStatus;
             SetStatus(stVrchat, "VRChat: " + vs, vs.StartsWith("Running"), false);
@@ -2662,8 +4544,8 @@ namespace OscStats
         {
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.Items.Add("Open OSC Stats", null, delegate { ShowFromTray(); });
-            traySend = new ToolStripMenuItem("Send to VRChat"); traySend.Click += delegate { engine.ChatboxOn = !engine.ChatboxOn; };
-            trayOverlay = new ToolStripMenuItem("Show overlay"); trayOverlay.Click += delegate { engine.SetOverlayVisible(!engine.OverlayVisible); };
+            traySend = new ToolStripMenuItem("Send to VRChat"); traySend.Click += delegate { DoShortcut("chatbox"); };
+            trayOverlay = new ToolStripMenuItem("Show overlay"); trayOverlay.Click += delegate { DoShortcut("overlay"); };
             menu.Items.Add(traySend); menu.Items.Add(trayOverlay);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Quit OSC Stats", null, delegate { QuitApp(); });
@@ -2691,9 +4573,6 @@ namespace OscStats
             // started by SteamVR ("--vr") or set to start minimized: go straight to the tray
             if (store.GetBool("ui.startMinimized", false) || Array.IndexOf(Environment.GetCommandLineArgs(), "--vr") >= 0)
                 BeginInvoke((Action)delegate { Hide(); });
-            Timer lhmCheck = new Timer(); lhmCheck.Interval = 2500;
-            lhmCheck.Tick += delegate { lhmCheck.Stop(); lhmCheck.Dispose(); CheckLhm(false); };
-            lhmCheck.Start();
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "--updated") >= 0) Engine.Log("Updated to " + Updater.CurrentText + ".");
             if (store.GetBool("ui.autoUpdates", store.GetBool("ui.checkUpdates", true)))
             {
@@ -2711,7 +4590,6 @@ namespace OscStats
                 Hide();
                 return;
             }
-            if (saveTimer.Enabled) { saveTimer.Stop(); SaveNow(); }
             uiTimer.Stop();
             if (updatePrompt != null && !updatePrompt.IsDisposed) { closingUpdatePrompt = true; updatePrompt.Close(); updatePrompt = null; }
             try { Hotkeys.UnregisterAll(Handle); } catch { }
@@ -2719,6 +4597,8 @@ namespace OscStats
             if (themedTrayIcon != null) { themedTrayIcon.Dispose(); themedTrayIcon = null; }
             Hide();          // disappear right away; the engine may wait ~1.5 s to clear the chatbox
             engine.Stop();
+            ApplyQueuedSettings();
+            if (saveTimer.Enabled) { saveTimer.Stop(); SaveNow(false); }
             base.OnFormClosing(e);
         }
 

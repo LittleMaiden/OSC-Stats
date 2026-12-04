@@ -41,7 +41,78 @@ namespace OscStats
         public string Location;   // full "wrld_...:12345~private(usr_...)~region(eu)", for rejoining / inviting
         public volatile int Players;
         public volatile int Capacity, SoftCapacity;   // 0 = not known (yet)
-        public readonly System.Collections.Generic.HashSet<string> Ids = new System.Collections.Generic.HashSet<string>();
+        readonly System.Collections.Generic.Dictionary<string, InstancePlayer> roster =
+            new System.Collections.Generic.Dictionary<string, InstancePlayer>(StringComparer.Ordinal);
+        readonly System.Collections.Generic.Dictionary<string, string> pendingAvatars =
+            new System.Collections.Generic.Dictionary<string, string>(StringComparer.Ordinal);
+        InstancePlayer[] rosterSnapshot;
+
+        internal void UpdatePlayer(string id, string name, bool joined)
+        {
+            lock (roster)
+            {
+                if (joined)
+                {
+                    if (roster.ContainsKey(id)) return;
+                    string avatar;
+                    pendingAvatars.TryGetValue(name, out avatar);
+                    roster[id] = new InstancePlayer(id, name, avatar ?? "");
+                    pendingAvatars.Remove(name);
+                }
+                else if (!roster.Remove(id)) return;
+                Players = roster.Count;
+                rosterSnapshot = null;
+            }
+        }
+
+        internal void UpdateAvatar(string name, string avatar)
+        {
+            lock (roster)
+            {
+                InstancePlayer found = null;
+                foreach (InstancePlayer player in roster.Values)
+                    if (string.Equals(player.Name, name, StringComparison.Ordinal))
+                    {
+                        if (found != null) return;
+                        found = player;
+                    }
+                if (found == null)
+                {
+                    if (pendingAvatars.Count < 128) pendingAvatars[name] = avatar;
+                }
+                else if (found.Avatar != avatar)
+                {
+                    roster[found.Id] = new InstancePlayer(found.Id, found.Name, avatar);
+                    rosterSnapshot = null;
+                }
+            }
+        }
+
+        internal InstancePlayer[] Roster()
+        {
+            lock (roster)
+            {
+                if (rosterSnapshot != null) return rosterSnapshot;
+                var copy = new System.Collections.Generic.List<InstancePlayer>(roster.Values);
+                copy.Sort((a, b) => StringComparer.CurrentCultureIgnoreCase.Compare(a.Name, b.Name));
+                return rosterSnapshot = copy.ToArray();
+            }
+        }
+    }
+
+    internal sealed class InstancePlayer
+    {
+        internal readonly string Id, Name, Avatar;
+        internal InstancePlayer(string id, string name, string avatar) { Id = id; Name = name; Avatar = avatar; }
+        public override string ToString() { return Name; }
+    }
+
+    internal sealed class InstanceProfile
+    {
+        internal readonly string Id, About, AvatarId;
+        internal readonly bool Friend;
+        internal InstanceProfile(string id, string about, string avatarId, bool friend)
+        { Id = id; About = about; AvatarId = avatarId; Friend = friend; }
     }
 
     public class VrcVideo
@@ -55,6 +126,7 @@ namespace OscStats
         static readonly Regex Entering = new Regex(@"\[Behaviour\] Entering Room: (.+?)\s*$");
         static readonly Regex PlayerJoined = new Regex(@"\[Behaviour\] OnPlayerJoined (.*?)\s*\((usr_[0-9a-fA-F-]+)\)");
         static readonly Regex PlayerLeft = new Regex(@"\[Behaviour\] OnPlayerLeft (.*?)\s*\((usr_[0-9a-fA-F-]+)\)");
+        static readonly Regex AvatarChanged = new Regex(@"\[Behaviour\] Switching (.+?) to avatar (.+?)\s*$");
         static readonly System.Collections.Generic.Dictionary<string, int[]> capCache = new System.Collections.Generic.Dictionary<string, int[]>();
         const int MaxCapacityCache = 128;
 
@@ -235,9 +307,11 @@ namespace OscStats
                     im = Joining.Match(line);
                     if (im.Success) { Joined(im.Groups[1].Value, im.Groups[2].Value); if (pendingName != null) Instance.WorldName = pendingName; }
                     im = PlayerJoined.Match(line);
-                    if (im.Success) { InstanceInfo cur = Instance; if (cur != null) { cur.Ids.Add(im.Groups[2].Value); cur.Players = cur.Ids.Count; } continue; }
+                    if (im.Success) { InstanceInfo cur = Instance; if (cur != null) cur.UpdatePlayer(im.Groups[2].Value, im.Groups[1].Value, true); continue; }
                     im = PlayerLeft.Match(line);
-                    if (im.Success) { InstanceInfo cur = Instance; if (cur != null) { cur.Ids.Remove(im.Groups[2].Value); cur.Players = cur.Ids.Count; } continue; }
+                    if (im.Success) { InstanceInfo cur = Instance; if (cur != null) cur.UpdatePlayer(im.Groups[2].Value, im.Groups[1].Value, false); continue; }
+                    im = AvatarChanged.Match(line);
+                    if (im.Success) { InstanceInfo cur = Instance; if (cur != null) cur.UpdateAvatar(im.Groups[1].Value, im.Groups[2].Value); continue; }
                     if (line.Contains("[Behaviour] OnLeftRoom")) Instance = null;
 
                     Match m = Resolve.Match(line);

@@ -2,6 +2,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net.Sockets;
@@ -22,8 +23,36 @@ namespace OscStats
         }
     }
 
+    internal static class TabOrder
+    {
+        internal static string[] Resolve(object order, string[] defaults)
+        {
+            var list = new List<string>();
+            var allowed = new HashSet<string>(defaults, StringComparer.Ordinal);
+            var entries = order as IEnumerable;
+            if (entries != null && !(order is string))
+                foreach (object item in entries)
+                {
+                    string key = item as string;
+                    if (key != null && allowed.Remove(key)) list.Add(key);
+                }
+            foreach (string key in defaults)
+                if (allowed.Remove(key)) list.Add(key);
+            return list.ToArray();
+        }
+    }
+
     public class Config
     {
+        internal string[] PreferredTabs = new string[0];
+        internal int DesktopRefreshRate = 60;
+        internal bool DesktopAdmin;
+        internal string DesktopMonitor = "";
+        internal static int DesktopFpsLimit(string authenticatedUserId)
+        {
+            return authenticatedUserId == "usr_ce811bf1-9a2c-4245-ab3e-6e4c4bd130a5" ||
+                authenticatedUserId == "usr_9e7c0baa-a992-4c86-8272-f5311f01f037" ? 360 : 144;
+        }
         public string OutputMode = "both";        // chatbox | overlay | both
         public string OscIp = "127.0.0.1";
         public int OscPort = 9000;
@@ -37,8 +66,9 @@ namespace OscStats
         public Dictionary<string, string> Names = new Dictionary<string, string>();
         public bool VdEnabled = true;
         public string DiscordMuteKey = "Ctrl+Alt+Shift+M", DiscordDeafenKey = "Ctrl+Alt+Shift+D";
+        public bool DiscordVoiceRpcEnabled;
         public bool DiscordAutoPtt = true, DiscordManualPtt = false, DiscordPttFollowsSteamVr = false;
-        public bool DiscordPopups = true, DiscordForwardXs = false;
+        public bool DiscordPopups = true;
         public int DiscordPopupPort = 42070;   // the Vesktop add-on's default port: works without XSOverlay
         public string PopupAttach = "hmd";     // hmd | leftHand | rightHand
         public bool PopupEmoteLookup = true;   // find custom emote pictures by name on 7TV
@@ -67,39 +97,91 @@ namespace OscStats
         public bool LossPrediction = false;
         public int LossStrength = 100;   // 0 = lost trackers stay where they were, 100 = they fully follow you                   // estimate where trackers are while they've lost tracking
         // colors (window + SteamVR panel)
+        public bool LightTheme = true;
+        public bool ChatboxOn = true;
+        public int KeyboardLayout = 100, KeyboardScale = VrKeyboard.DefaultScale;
+        public string KeyboardColor = "";
+        internal VrKeyboard.Rotation KeyboardRotation;
+        internal float[] KeyboardOffset = new float[3];
+        internal bool KeyboardPinned;
+        internal int OverlayRenderScale = 200, OverlayAntialiasing;
+        internal bool OverlayLowLatency;
+        internal OverlayRenderProfile[] OverlayProfiles = OverlayRenderProfile.Defaults();
         public string ColAccent = Theme.DefAccent, ColBg = Theme.DefBg, ColCard = Theme.DefCard, ColText = Theme.DefText;
         public bool AutoUpdates = true;
-        // Chat tab: speech to text, translator, status messages
-        public bool ChatListen = false, ChatToChatbox = true, Translate = false, StatusOn = true;
-        public string ChatEngine = "online", ChatLanguage = "en-US", ChatOutput = "both";
-        public string ChatMic = "";   // "" = Windows' default microphone
+        // Chat tab: typed messages and rotating status
         // Playspace tab
         public bool DragEnabled = true, GravityOn = false, HideBoundary = false, MarkCenter = false, AutoHeightCalibration = false;
+        public bool FloorUseBothControllers;
         public double DragSensitivity = 1.0, Gravity = 9.8, BoundaryFadeBefore = 0.7;
+        internal const double MinDragSensitivity = 0.1, MaxDragSensitivity = 20, DragSensitivityStep = 0.05;
+        internal const int DragSensitivitySteps = 398;
         public double SpaceHeight = 0;   // metres you're raised (negative = lowered)
         public bool BedOn = false;       // lying in bed: you're lowered by the bed's height, so the bed is the game's floor
         public double BedHeight = 0.6;   // metres from the floor to the top of the bed
         public int CalibratedHeightCentimeters = -1;
         // VRChat tab
         public bool VrcRelaunch = true, VrcAvatarOsc = true, VrcAutoInvite = false, VrcReplyOthers = false, VrcAcceptInvites = false;
+        public bool VrcOscQuery = true;
+        internal bool VrcSleepEnabled, VrcSleepAutoStatus, VrcSleepMute, VrcAutoAvatar;
+        internal int VrcSleepIdleMinutes = 30, VrcSleepWakeSeconds = 30;
+        internal string VrcSleepStatus = "ask me", VrcSleepText = "", VrcExitAvatar = "";
+        internal string[] VrcSafetyPresets = new string[0];
+        internal string VrcSelectedSafetyPreset = "";
         public int VrcRelaunchDelay = 5, VrcReplySlot = 0;
         // VRChat's native OSC avatar eye-height endpoint, in metres.
         public bool VrcHeightOn = false; public double VrcHeightMeters = 1.6;
-        public List<string> VrcWhitelist = new List<string>();        public double SpeechHoldSeconds = 8;
-        public double SpeechMinConfidence = 0.5;          // offline engine: drop guesses below this (0..0.9)
-        public bool SpeechAutoGain = true;                // boost a quiet microphone
-        public List<string> SpeechPhrases = new List<string>();   // your own words / phrases
-        public string TransProvider = "mymemory", TransKey = "", TransServer = "", TransFrom = "auto", TransTo = "en";
+        internal const double MinVrcHeight = 0.03, MaxVrcHeight = 10.0;
+        internal const int VrcHeightSteps = 997;
+        public List<string> VrcWhitelist = new List<string>();
+        readonly Dictionary<string, List<string>> accountWhitelists = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        internal List<string> VrcWhitelistFor(string account, string legacyOwner)
+        {
+            List<string> entries;
+            if (account != null && accountWhitelists.TryGetValue(account, out entries)) return entries;
+            if (account != null && account == legacyOwner) return VrcWhitelist;
+            return new List<string>();
+        }
+        public bool StatusOn = true;
+        public double TypedChatHoldSeconds = 8;
         public int StatusSeconds = 10;
         public List<string> StatusMessages = new List<string>();
         public double CalRecalMm = 5, CalRecalDeg = 1.0;     // continuous: recalibrate when it's further off than this
+        public double CalQuickContactCm = 6;
         public string CalRefSerial = "", CalTargetSerial = "", CalTargetSystem = "";
         public double[] CalT, CalQ;   // translation (m), rotation quaternion w,x,y,z; null = not calibrated
+        internal bool CalManualOffset;
         // per device (by serial): shown on the battery overlay, and your own name for it
         public Dictionary<string, bool> BatteryDeviceShow = new Dictionary<string, bool>();
         public Dictionary<string, string> BatteryDeviceName = new Dictionary<string, string>();
+        internal string DeviceAlias(string serial)
+        {
+            string name;
+            return !string.IsNullOrEmpty(serial) && BatteryDeviceName.TryGetValue(VrDevice.SettingsKey(serial), out name) ? name : "";
+        }
         public Placement PopupPlacement = DefaultPopupPlacement();
+        public Placement NowPlayingPlacement = DefaultPopupPlacement();
+        public bool NowPlayingOverlay = true;
         public static Placement DefaultPopupPlacement() { return new Placement(0f, -0.2f, -0.7f, -15f, 0f, 0f, 0.42f); }
+        public string TwitchChannel = "", TwitchAttach = "hmd";
+        public bool TwitchOverlay = true;
+        public string TwitchFontName = "Segoe UI";
+        public int TwitchFontSize = 29;
+        public double TwitchHeight = 0.24;
+        internal TwitchActivity TwitchAlertPopups;
+        internal const int DefaultFloatingBackgroundOpacity = 55;
+        public int TwitchBackgroundOpacity = DefaultFloatingBackgroundOpacity;
+        public readonly Dictionary<string, Placement> TwitchPlacements = new Dictionary<string, Placement>();
+        public static Placement DefaultTwitchPlacement(string attach)
+        {
+            if (attach == "leftHand") return new Placement(0.07f, 0.06f, 0.14f, 0f, 70f, -45f, 0.23f);
+            if (attach == "rightHand") return new Placement(-0.07f, 0.06f, 0.14f, 0f, -70f, 45f, 0.23f);
+            return new Placement(-0.31f, -0.19f, -0.72f, -8f, 15f, 0f, 0.34f);
+        }
+        public Placement TwitchPlacement
+        {
+            get { Placement p; return TwitchPlacements.TryGetValue(TwitchAttach, out p) ? p : DefaultTwitchPlacement(TwitchAttach); }
+        }
         public bool RpcEnabled = false;
         public string RpcAppId = DiscordControl.DefaultAppId, RpcDetails = "{worldName}", RpcState = "{instanceType} · {players}/{playersMax} · {fps} fps";
         public bool ChatPauseEnabled = true;
@@ -123,8 +205,8 @@ namespace OscStats
         public string FontName = "Segoe UI";
         public float FontSize = 30f;
         public bool FontBold = true;
-        public string TextColor = "#FFFFFF";
-        public string BackgroundColor = "#B4101018";
+        public string TextColor = Theme.LightOverlayText;
+        public string BackgroundColor = Theme.LightOverlayBg;
         public int PixelWidth = 640;
         public bool OverlayFitToText = true;
         public int OverlayPadding = -1;   // -1 = automatic (60% of the font size)
@@ -158,6 +240,7 @@ namespace OscStats
             Dictionary<string, object> d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
 
             c.OutputMode = Str(d, "outputMode", c.OutputMode).ToLowerInvariant();
+            c.ChatboxOn = Bool(d, "chatboxEnabled", c.ChatboxOn);
             c.OscIp = Str(d, "oscIp", c.OscIp);
             c.OscPort = (int)Num(d, "oscPort", c.OscPort);
             c.ChatboxSeconds = Math.Max(1.5, Num(d, "chatboxUpdateSeconds", c.ChatboxSeconds));
@@ -181,11 +264,11 @@ namespace OscStats
                 Dictionary<string, object> dc = (Dictionary<string, object>)o;
                 c.DiscordMuteKey = Str(dc, "muteKey", c.DiscordMuteKey);
                 c.DiscordDeafenKey = Str(dc, "deafenKey", c.DiscordDeafenKey);
+                c.DiscordVoiceRpcEnabled = Bool(dc, "voiceRpcEnabled", false);
                 c.DiscordAutoPtt = Bool(dc, "autoPushToTalk", c.DiscordAutoPtt);
                 c.DiscordManualPtt = Bool(dc, "pushToTalk", c.DiscordManualPtt);
                 c.DiscordPttFollowsSteamVr = Bool(dc, "pushToTalkFollowsSteamVr", c.DiscordPttFollowsSteamVr);
                 c.DiscordPopups = Bool(dc, "popups", c.DiscordPopups);
-                c.DiscordForwardXs = Bool(dc, "forwardToXsOverlay", c.DiscordForwardXs);
                 c.DiscordPopupPort = (int)Num(dc, "popupPort", c.DiscordPopupPort);
                 c.PopupEmoteLookup = Bool(dc, "customEmotes7tv", c.PopupEmoteLookup);
                 object po;
@@ -241,16 +324,18 @@ namespace OscStats
             {
                 Dictionary<string, object> ps = (Dictionary<string, object>)o;
                 c.DragEnabled = Bool(ps, "drag", c.DragEnabled);
-                c.DragSensitivity = Math.Max(0.1, Math.Min(12, Num(ps, "dragSensitivity", c.DragSensitivity)));
+                c.DragSensitivity = Math.Max(MinDragSensitivity, Math.Min(MaxDragSensitivity, Num(ps, "dragSensitivity", c.DragSensitivity)));
                 c.GravityOn = Bool(ps, "gravity", c.GravityOn);
                 c.Gravity = Math.Max(0.5, Math.Min(30, Num(ps, "gravityStrength", c.Gravity)));
                 c.HideBoundary = Bool(ps, "hideBoundary", c.HideBoundary);
                 c.MarkCenter = Bool(ps, "markCenter", c.MarkCenter);
                 c.AutoHeightCalibration = Bool(ps, "autoHeightCalibration", c.AutoHeightCalibration);
+                c.FloorUseBothControllers = Bool(ps, "floorUseBothControllers", c.FloorUseBothControllers);
                 c.SpaceHeight = Math.Max(-2, Math.Min(2, Num(ps, "height", c.SpaceHeight)));
                 c.BedOn = Bool(ps, "bed", c.BedOn);
                 c.BedHeight = Math.Max(0, Math.Min(1.5, Num(ps, "bedHeight", c.BedHeight)));
                 c.CalibratedHeightCentimeters = (int)Math.Max(-1, Math.Min(250, Num(ps, "calibratedHeightCentimeters", c.CalibratedHeightCentimeters)));
+                if (c.CalibratedHeightCentimeters < 50) c.CalibratedHeightCentimeters = -1;
                 c.BoundaryFadeBefore = Num(ps, "boundaryFadeBefore", c.BoundaryFadeBefore);
             }
 
@@ -260,34 +345,47 @@ namespace OscStats
                 c.VrcRelaunch = Bool(vc, "relaunch", c.VrcRelaunch);
                 c.VrcRelaunchDelay = Math.Max(0, Math.Min(60, (int)Num(vc, "relaunchDelaySeconds", c.VrcRelaunchDelay)));
                 c.VrcAvatarOsc = Bool(vc, "avatarHeight", c.VrcAvatarOsc);
+                c.VrcOscQuery = Bool(vc, "oscQuery", c.VrcOscQuery);
                 c.VrcAutoInvite = Bool(vc, "autoInvite", c.VrcAutoInvite);
                 c.VrcReplyOthers = Bool(vc, "replyOthers", c.VrcReplyOthers);
                 c.VrcReplySlot = Math.Max(0, Math.Min(11, (int)Num(vc, "replySlot", c.VrcReplySlot)));
                 c.VrcAcceptInvites = Bool(vc, "acceptInvites", c.VrcAcceptInvites);
                 c.VrcWhitelist = Lines(vc, "whitelist");
+                object whitelists;
+                if (vc.TryGetValue("whitelists", out whitelists) && whitelists is Dictionary<string, object>)
+                {
+                    var profiles = (Dictionary<string, object>)whitelists;
+                    foreach (string key in profiles.Keys) c.accountWhitelists[key] = Lines(profiles, key);
+                }
                 c.VrcHeightOn = Bool(vc, "heightParamOn", c.VrcHeightOn);
-                c.VrcHeightMeters = Math.Max(0.05, Math.Min(10, Num(vc, "heightValueMeters", c.VrcHeightMeters)));
+                c.VrcHeightMeters = Math.Max(MinVrcHeight, Math.Min(MaxVrcHeight, Num(vc, "heightValueMeters", c.VrcHeightMeters)));
+                c.VrcAutoAvatar = Bool(vc, "autoAvatar", false);
+                c.VrcSelectedSafetyPreset = Str(vc, "selectedSafetyPreset", "");
+                object safety;
+                if (vc.TryGetValue("safetyPresets", out safety) && safety is Dictionary<string, object>)
+                {
+                    c.VrcSafetyPresets = new List<string>(((Dictionary<string, object>)safety).Keys).ToArray();
+                    Array.Sort(c.VrcSafetyPresets, StringComparer.CurrentCultureIgnoreCase);
+                }
+                c.VrcExitAvatar = Str(vc, "exitAvatar", "");
+                object sleep;
+                if (vc.TryGetValue("sleep", out sleep) && sleep is Dictionary<string, object>)
+                {
+                    var options = (Dictionary<string, object>)sleep;
+                    c.VrcSleepEnabled = Bool(options, "enabled", false);
+                    c.VrcSleepAutoStatus = Bool(options, "autoStatus", false);
+                    c.VrcSleepMute = Bool(options, "muteMic", false);
+                    c.VrcSleepIdleMinutes = Math.Max(15, Math.Min(60, (int)Num(options, "idleMinutes", 30)));
+                    c.VrcSleepWakeSeconds = Math.Max(5, Math.Min(120, (int)Num(options, "wakeSeconds", 30)));
+                    c.VrcSleepStatus = VrcSleepMonitor.StatusKeys[VrcSleepMonitor.StatusIndex(Str(options, "status", "ask me"))];
+                    c.VrcSleepText = Str(options, "text", "");
+                }
             }
 
             if (d.TryGetValue("chat", out o) && o is Dictionary<string, object>)
             {
                 Dictionary<string, object> ch = (Dictionary<string, object>)o;
-                c.ChatListen = Bool(ch, "listen", c.ChatListen);
-                c.ChatEngine = Str(ch, "engine", c.ChatEngine);
-                c.ChatLanguage = Str(ch, "language", c.ChatLanguage);
-                c.ChatMic = Str(ch, "microphone", c.ChatMic);
-                c.ChatToChatbox = Bool(ch, "toChatbox", c.ChatToChatbox);
-                c.SpeechHoldSeconds = Math.Max(2, Math.Min(60, Num(ch, "holdSeconds", c.SpeechHoldSeconds)));
-                c.SpeechMinConfidence = Math.Max(0, Math.Min(0.9, Num(ch, "minConfidence", c.SpeechMinConfidence)));
-                c.SpeechAutoGain = Bool(ch, "autoGain", c.SpeechAutoGain);
-                c.SpeechPhrases = Lines(ch, "phrases");
-                c.ChatOutput = Str(ch, "output", c.ChatOutput);
-                c.Translate = Bool(ch, "translate", c.Translate);
-                c.TransProvider = Str(ch, "provider", c.TransProvider);
-                c.TransKey = Str(ch, "apiKey", c.TransKey);
-                c.TransServer = Str(ch, "server", c.TransServer);
-                c.TransFrom = Str(ch, "from", c.TransFrom);
-                c.TransTo = Str(ch, "to", c.TransTo);
+                c.TypedChatHoldSeconds = Math.Max(2, Math.Min(60, Num(ch, "holdSeconds", c.TypedChatHoldSeconds)));
                 object so;
                 if (ch.TryGetValue("status", out so) && so is Dictionary<string, object>)
                 {
@@ -298,12 +396,29 @@ namespace OscStats
                 }
             }
 
+            if (d.TryGetValue("input", out o) && o is Dictionary<string, object>)
+            {
+                var input = (Dictionary<string, object>)o;
+                c.KeyboardLayout = VrKeyboard.Layout((int)Num(input, "keyboardLayout", c.KeyboardLayout));
+                c.KeyboardScale = VrKeyboard.Scale((int)Num(input, "keyboardScale", c.KeyboardScale));
+                c.KeyboardColor = Str(input, "keyboardColor", c.KeyboardColor);
+                c.KeyboardRotation = VrKeyboard.FacingTilt(new VrKeyboard.Rotation(
+                    Num(input, "keyboardPitch", 0), Num(input, "keyboardYaw", 0), Num(input, "keyboardRoll", 0)));
+                c.KeyboardOffset = Vec(input, "keyboardOffset", c.KeyboardOffset);
+                c.KeyboardPinned = Bool(input, "keyboardPinned", c.KeyboardPinned);
+            }
             if (d.TryGetValue("ui", out o) && o is Dictionary<string, object>)
             {
                 Dictionary<string, object> ui = (Dictionary<string, object>)o;
                 c.AutoUpdates = ui.ContainsKey("autoUpdates") ? Bool(ui, "autoUpdates", c.AutoUpdates) : Bool(ui, "checkUpdates", c.AutoUpdates);
+                c.LightTheme = Bool(ui, "lightTheme", true);
+                if (!c.LightTheme)
+                {
+                    c.ColAccent = Theme.DarkAccent; c.ColBg = Theme.DarkBg; c.ColCard = Theme.DarkCard; c.ColText = Theme.DarkText;
+                    c.TextColor = Theme.DarkOverlayText; c.BackgroundColor = Theme.DarkOverlayBg;
+                }
                 object co2;
-                if (ui.TryGetValue("colors", out co2) && co2 is Dictionary<string, object>)
+                if (ui.TryGetValue(Theme.ColorSection(c.LightTheme), out co2) && co2 is Dictionary<string, object>)
                 {
                     Dictionary<string, object> col = (Dictionary<string, object>)co2;
                     c.ColAccent = Str(col, "accent", c.ColAccent); c.ColBg = Str(col, "background", c.ColBg);
@@ -330,9 +445,11 @@ namespace OscStats
                     c.CalCheckSeconds = Math.Max(1, Math.Min(120, (int)Num(cal, "checkEverySeconds", c.CalCheckSeconds)));
                     c.CalRecalMm = Math.Max(1, Math.Min(100, Num(cal, "recalibrateAboveMm", c.CalRecalMm)));
                     c.CalRecalDeg = Math.Max(0.1, Math.Min(10, Num(cal, "recalibrateAboveDegrees", c.CalRecalDeg)));
+                    c.CalQuickContactCm = Math.Max(0, Math.Min(20, Num(cal, "quickContactCentimeters", c.CalQuickContactCm)));
                     c.CalRefSerial = Str(cal, "referenceDevice", "");
                     c.CalTargetSerial = Str(cal, "targetDevice", "");
                     c.CalTargetSystem = Str(cal, "targetSystem", "");
+                    c.CalManualOffset = Bool(cal, "manualOffset", false);
                     c.CalT = Doubles(cal, "translation", 3);
                     c.CalQ = Doubles(cal, "rotation", 4);
                 }
@@ -389,14 +506,88 @@ namespace OscStats
                     string fmt = Str(m, "format", "");
                     string ofmt = Str(m, "overlayFormat", "");
                     if (string.IsNullOrEmpty(ofmt)) ofmt = fmt;
-                    if (Bool(m, "chatbox", true) && fmt.Length > 0) c.ChatboxTemplate.Add(fmt);
+                    if (Bool(m, "chatbox", Str(m, "id", "") == "status") && fmt.Length > 0) c.ChatboxTemplate.Add(fmt);
                     if (Bool(m, "overlay", true) && ofmt.Length > 0) c.OverlayTemplate.Add(ofmt);
                 }
             }
 
+            if (d.TryGetValue("streaming", out o) && o is Dictionary<string, object>)
+            {
+                var streaming = (Dictionary<string, object>)o;
+                c.TwitchChannel = Str(streaming, "channel", "").Trim().TrimStart('#').ToLowerInvariant();
+                c.TwitchOverlay = Bool(streaming, "chatOverlay", c.TwitchOverlay);
+                c.TwitchFontName = Str(streaming, "fontName", c.TwitchFontName);
+                c.TwitchFontSize = Math.Max(16, Math.Min(44, (int)Num(streaming, "fontSize", c.TwitchFontSize)));
+                c.TwitchHeight = Math.Max(0.10, Math.Min(1, Num(streaming, "heightMeters", c.TwitchHeight)));
+                var popups = streaming.ContainsKey("popups") ? streaming["popups"] as Dictionary<string, object> : null;
+                if (popups != null)
+                    for (int i = 0; i < TwitchStreaming.AlertKeys.Length; i++)
+                        if (Bool(popups, TwitchStreaming.AlertKeys[i], false)) c.TwitchAlertPopups |= (TwitchActivity)(1 << i);
+                c.TwitchBackgroundOpacity = (int)Math.Max(0, Math.Min(100, Num(streaming, "backgroundOpacity", c.TwitchBackgroundOpacity)));
+                string attach = Str(streaming, "attachTo", "hmd");
+                c.TwitchAttach = attach == "leftHand" || attach == "rightHand" ? attach : "hmd";
+                foreach (string key in new[] { "hmd", "leftHand", "rightHand" })
+                {
+                    object value;
+                    var p = streaming.TryGetValue(key, out value) ? value as Dictionary<string, object> : null;
+                    if (p == null) continue;
+                    Placement def = DefaultTwitchPlacement(key);
+                    float[] pos = Vec(p, "position", new[] { def.X, def.Y, def.Z });
+                    float[] rot = Vec(p, "rotation", new[] { def.Pitch, def.Yaw, def.Roll });
+                    c.TwitchPlacements[key] = new Placement(pos[0], pos[1], pos[2], rot[0], rot[1], rot[2],
+                        (float)Math.Max(0.03, Math.Min(1, Num(p, "widthMeters", def.Width))));
+                }
+            }
+
+            c.NowPlayingPlacement = c.PopupPlacement;
+            object renderSettings;
+            if (d.TryGetValue("overlayRendering", out renderSettings) && renderSettings is Dictionary<string, object>)
+            {
+                var rendering = (Dictionary<string, object>)renderSettings;
+                c.OverlayRenderScale = VrKeyboard.RenderScale((int)Num(rendering, "resolutionPercent", 200));
+                c.OverlayAntialiasing = VrKeyboard.Antialiasing((int)Num(rendering, "antialiasing", 0));
+                c.OverlayLowLatency = Bool(rendering, "lowLatency", false);
+                c.DesktopRefreshRate = Math.Max(30, Math.Min(360, (int)Num(rendering, "desktopFps", 60)));
+                for (int i = 0; i < OverlayRenderProfile.Keys.Length; i++)
+                {
+                    bool fullSize = i == OverlayRenderProfile.TwitchChat || i == OverlayRenderProfile.Desktop;
+                    int resolution = fullSize ? 100 : c.OverlayRenderScale;
+                    int samples = fullSize ? 0 : c.OverlayAntialiasing;
+                    int upscaler = 0, version = 0;
+                    object profile;
+                    if (rendering.TryGetValue(OverlayRenderProfile.Keys[i], out profile) && profile is Dictionary<string, object>)
+                    {
+                        var options = (Dictionary<string, object>)profile;
+                        resolution = (int)Num(options, "resolutionPercent", resolution);
+                        samples = (int)Num(options, "antialiasing", samples);
+                        upscaler = OverlayRenderProfile.UpscalerIndex(Str(options, "upscaler", "native"));
+                        version = OverlayRenderProfile.VersionIndex(upscaler, Str(options, OverlayRenderProfile.VersionKey(upscaler), ""));
+                    }
+                    c.OverlayProfiles[i] = new OverlayRenderProfile(resolution, samples, upscaler, version);
+                }
+                c.OverlayRenderScale = c.OverlayProfiles[OverlayRenderProfile.Keyboard].Resolution;
+                c.OverlayAntialiasing = c.OverlayProfiles[OverlayRenderProfile.Keyboard].Samples;
+            }
+            if (d.TryGetValue("ui", out o) && o is Dictionary<string, object>)
+            {
+                var uiOptions = (Dictionary<string, object>)o;
+                c.PreferredTabs = Lines(uiOptions, "tabOrder").ToArray();
+                c.DesktopAdmin = Bool(uiOptions, "desktopAdmin", false);
+                c.DesktopMonitor = Str(uiOptions, "desktopMonitor", "");
+            }
             if (d.TryGetValue("overlay", out o) && o is Dictionary<string, object>)
             {
                 Dictionary<string, object> ov = (Dictionary<string, object>)o;
+                object music;
+                if (ov.TryGetValue("nowPlaying", out music) && music is Dictionary<string, object>)
+                {
+                    var np = (Dictionary<string, object>)music;
+                    Placement def = c.PopupPlacement;
+                    float[] pos = Vec(np, "position", new[] { def.X, def.Y, def.Z });
+                    float[] rot = Vec(np, "rotation", new[] { def.Pitch, def.Yaw, def.Roll });
+                    c.NowPlayingPlacement = new Placement(pos[0], pos[1], pos[2], rot[0], rot[1], rot[2], def.Width);
+                    c.NowPlayingOverlay = Bool(np, "enabled", c.NowPlayingOverlay);
+                }
                 c.OverlayStartVisible = Bool(ov, "startVisible", c.OverlayStartVisible);
                 c.OverlaySeconds = Math.Max(0.25, Num(ov, "updateSeconds", c.OverlaySeconds));
                 c.OverlayAttach = Str(ov, "attachTo", c.OverlayAttach);
@@ -404,8 +595,8 @@ namespace OscStats
                 c.FontName = Str(ov, "fontName", c.FontName);
                 c.FontSize = (float)Num(ov, "fontSize", c.FontSize);
                 c.FontBold = Bool(ov, "fontBold", c.FontBold);
-                c.TextColor = Str(ov, "textColor", c.TextColor);
-                c.BackgroundColor = Str(ov, "backgroundColor", c.BackgroundColor);
+                c.TextColor = Str(ov, c.LightTheme ? "lightTextColor" : "textColor", c.TextColor);
+                c.BackgroundColor = Str(ov, c.LightTheme ? "lightBackgroundColor" : "backgroundColor", c.BackgroundColor);
                 c.PixelWidth = Math.Max(128, (int)Num(ov, "pixelWidth", c.PixelWidth));
                 c.OverlayFitToText = Bool(ov, "fitToText", c.OverlayFitToText);
                 c.OverlayPadding = (int)Num(ov, "padding", c.OverlayPadding);
@@ -462,11 +653,73 @@ namespace OscStats
     }
 
     // ---------------------------------------------------------------- OSC
+    internal sealed class OscTraffic
+    {
+        struct Bucket
+        {
+            internal long Second;
+            internal int Sent, Received;
+        }
+
+        const int Window = 5;
+        readonly Bucket[] buckets = new Bucket[Window];
+        readonly object gate = new object();
+        bool sendFailed;
+
+        internal void RecordSend(bool sent) { Record(true, sent); }
+        internal void RecordReceive() { Record(false, true); }
+
+        void Record(bool send, bool success)
+        {
+            lock (gate)
+            {
+                if (send) sendFailed = !success;
+                if (!success) return;
+                long now = Stopwatch.GetTimestamp() / Stopwatch.Frequency;
+                int slot = (int)(now % Window);
+                if (buckets[slot].Second != now) buckets[slot] = new Bucket { Second = now };
+                if (send) buckets[slot].Sent++;
+                else buckets[slot].Received++;
+            }
+        }
+
+        internal string Status(bool sendEnabled, bool receiveEnabled, bool listening)
+        {
+            int sent = 0, received = 0;
+            bool failed;
+            lock (gate)
+            {
+                long now = Stopwatch.GetTimestamp() / Stopwatch.Frequency;
+                foreach (Bucket bucket in buckets)
+                {
+                    if (now - bucket.Second >= Window) continue;
+                    sent += bucket.Sent;
+                    received += bucket.Received;
+                }
+                failed = sendFailed;
+            }
+            string tx = sendEnabled && failed ? "error" : !sendEnabled && sent == 0 ? "off" : sent.ToString(CultureInfo.InvariantCulture);
+            string rx = !receiveEnabled ? "off" : !listening ? "unavailable" : received.ToString(CultureInfo.InvariantCulture);
+            return "OSC Send " + tx + " · Receive " + rx + " (5 s)";
+        }
+    }
+
     public class OscSender : IDisposable
     {
         UdpClient udp = new UdpClient();
+        readonly OscTraffic traffic;
         string ip; int port;
-        public OscSender(string ip, int port) { this.ip = ip; this.port = port; }
+        public OscSender(string ip, int port) : this(ip, port, null) { }
+        internal OscSender(string ip, int port, OscTraffic traffic) { this.ip = ip; this.port = port; this.traffic = traffic; }
+        public void SetDestination(string address, int destinationPort) { ip = address; port = destinationPort; }
+
+        internal static void SendPacket(UdpClient socket, byte[] packet, string address, int port, OscTraffic traffic)
+        {
+            bool sent = false;
+            try { sent = socket.Send(packet, packet.Length, address, port) == packet.Length; }
+            catch { }
+            if (traffic != null) traffic.RecordSend(sent);
+        }
 
         static void WriteStr(MemoryStream ms, byte[] b)
         {
@@ -482,8 +735,7 @@ namespace OscStats
             WriteStr(ms, Encoding.ASCII.GetBytes("/chatbox/input"));
             WriteStr(ms, Encoding.ASCII.GetBytes(",sTF"));
             WriteStr(ms, Encoding.UTF8.GetBytes(text));
-            byte[] pkt = ms.ToArray();
-            try { udp.Send(pkt, pkt.Length, ip, port); } catch { }
+            SendPacket(udp, ms.ToArray(), ip, port, traffic);
         }
 
         // /chatbox/typing <bool>: the "..." bubble over your head
@@ -492,8 +744,7 @@ namespace OscStats
             MemoryStream ms = new MemoryStream();
             WriteStr(ms, Encoding.ASCII.GetBytes("/chatbox/typing"));
             WriteStr(ms, Encoding.ASCII.GetBytes(on ? ",T" : ",F"));
-            byte[] pkt = ms.ToArray();
-            try { udp.Send(pkt, pkt.Length, ip, port); } catch { }
+            SendPacket(udp, ms.ToArray(), ip, port, traffic);
         }
 
         public void Dispose() { udp.Close(); }

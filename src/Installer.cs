@@ -8,11 +8,14 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
+[assembly: AssemblyVersion(OscStatsSetup.Program.Version + ".0")]
+[assembly: AssemblyFileVersion(OscStatsSetup.Program.Version + ".0")]
+
 namespace OscStatsSetup
 {
     static class Program
     {
-        const string Version = "1.3.0";
+        internal const string Version = "1.3.5";
 
         [STAThread]
         static void Main()
@@ -35,7 +38,7 @@ namespace OscStatsSetup
 
         public SetupForm()
         {
-            Text = "OSC Stats 1.3 Setup";
+            Text = "OSC Stats " + Program.VersionText + " Setup";
             ClientSize = new Size(560, 300); MinimumSize = MaximumSize = Size;
             FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(14, 19, 22); ForeColor = Color.FromArgb(230, 238, 242); Font = new Font("Segoe UI", 10f);
@@ -46,7 +49,7 @@ namespace OscStatsSetup
             }
             catch { }
 
-            Label title = new Label { Text = "Install OSC Stats 1.3", Font = new Font("Segoe UI Semibold", 20f), AutoSize = true, Location = new Point(28, 25) };
+            Label title = new Label { Text = "Install OSC Stats " + Program.VersionText, Font = new Font("Segoe UI Semibold", 20f), AutoSize = true, Location = new Point(28, 25) };
             Label desc = new Label { Text = "Installs OSC Stats for your Windows account. No administrator access is required.", AutoSize = true, ForeColor = Color.FromArgb(160, 174, 182), Location = new Point(31, 72) };
             Label pathTitle = new Label { Text = "Install location", AutoSize = true, Location = new Point(31, 112) };
             TextBox path = new TextBox { Text = Program.InstallDir, ReadOnly = true, Location = new Point(34, 137), Width = 492, BackColor = Color.FromArgb(25, 36, 44), ForeColor = ForeColor, BorderStyle = BorderStyle.FixedSingle };
@@ -78,7 +81,7 @@ namespace OscStatsSetup
                 if (desktop.Checked) CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "OSC Stats.lnk"), exe, target);
 
                 status.Text = "Installed successfully"; UseWaitCursor = false;
-                if (MessageBox.Show("OSC Stats 1.3 was installed to:\n\n" + target + "\n\nLaunch it now?", "OSC Stats installed", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                if (MessageBox.Show("OSC Stats " + Program.VersionText + " was installed to:\n\n" + target + "\n\nLaunch it now?", "OSC Stats installed", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
                     Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = target });
                 Close();
             }
@@ -104,11 +107,18 @@ namespace OscStatsSetup
                         int slash = name.IndexOf('\\');
                         if (slash >= 0) name = name.Substring(slash + 1); // strip the portable zip's "OSC Stats" folder
                         if (string.IsNullOrEmpty(name)) continue;
+                        if (string.Equals(name, "config.json", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(name, "config.json.bak", StringComparison.OrdinalIgnoreCase)) continue;
                         string output = Path.GetFullPath(Path.Combine(target, name));
                         if (!output.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new IOException("Unsafe path in installer payload.");
+                        bool binding = string.Equals(name, "actions.json", StringComparison.OrdinalIgnoreCase) ||
+                            name.StartsWith(@"bindings\", StringComparison.OrdinalIgnoreCase);
+                        if (binding && File.Exists(output)) continue;
                         if (entry.FullName.EndsWith("/")) { Directory.CreateDirectory(output); continue; }
                         Directory.CreateDirectory(Path.GetDirectoryName(output));
-                        using (Stream input = entry.Open()) using (FileStream file = new FileStream(output, FileMode.Create, FileAccess.Write, FileShare.None)) input.CopyTo(file);
+                        using (Stream input = entry.Open())
+                        using (FileStream file = new FileStream(output, binding ? FileMode.CreateNew : FileMode.Create, FileAccess.Write, FileShare.None))
+                            input.CopyTo(file);
                     }
                 }
             }

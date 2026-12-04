@@ -9,6 +9,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using System.Threading;
 using Valve.VR;
 
 namespace OscStats
@@ -16,7 +17,9 @@ namespace OscStats
     public class VrOverlay : IDisposable
     {
         public const string AppKey = "oscstats.overlay";
-        public bool Connected { get; private set; }
+        volatile bool connected;
+        public bool Connected { get { return connected; } }
+        internal Action BeforeDisconnect;
         public bool Visible = true;
         public string Attach = "hmd";
 
@@ -25,11 +28,15 @@ namespace OscStats
 
         ulong handle;
         ulong splashHandle, calibrationMessageHandle;
+        ulong idleHandle;
+        readonly OverlayTexture idleTexture = new OverlayTexture();
+        readonly TrackedDevicePose_t[] headPose = new TrackedDevicePose_t[1];
+        bool idleVisible;
         DateTime splashUntil = DateTime.MinValue, splashStarted = DateTime.MinValue;
-        DateTime calibrationMessageUntil = DateTime.MinValue, calibrationMessageStarted = DateTime.MinValue;
+        DateTime calibrationMessageUntil = DateTime.MinValue;
         readonly OverlayTexture splashTex = new OverlayTexture(), calibrationMessageTex = new OverlayTexture();
         ulong actionSet, actToggleOverlay, actToggleChatbox, actCycleAttach, actPauseForChat;
-        ulong actCalibrationClick;
+        ulong actCalibrationClick, actInstancePlayers;
         readonly ulong[] actCustom = new ulong[6];
         ulong actDiscordMute, actDiscordDeafen, actDiscordPtt, actDiscordPresence;
         public volatile bool DiscordMutePressed, DiscordDeafenPressed, DiscordPttDown, DiscordPresencePressed;
@@ -37,19 +44,41 @@ namespace OscStats
         public readonly System.Collections.Generic.Queue<int> CustomPressed = new System.Collections.Generic.Queue<int>();
         string baseDir;
         DateTime nextConnectTry = DateTime.MinValue;
+        string lastConnectDiagnostic;
         Compositor_FrameTiming[] timings = new Compositor_FrameTiming[128];
         string lastText = null;
         Config cfg;
 
-        public VrOverlay(string baseDir) { this.baseDir = baseDir; }
+        public VrOverlay(string baseDir)
+        {
+            this.baseDir = baseDir;
+            keyboard = new VrKeyboardWindow(Dash);
+            desktop.MonitorChanged = name => { lock (Dash.Actions) Dash.Actions.Enqueue("dash:desktop:monitor:" + Uri.EscapeDataString(name)); };
+        }
+
+        internal static EVROverlayError CreateFrontFacingOverlay(string key, string name, ref ulong overlay)
+        {
+            EVROverlayError error = OpenVR.Overlay.CreateOverlay(key, name, ref overlay);
+            if (error == EVROverlayError.None) OpenVR.Overlay.SetOverlayFlag(overlay, VROverlayFlags.NoBackside, true);
+            return error;
+        }
+
+        static int BackgroundAlpha(int opacity)
+        {
+            return (int)Math.Round(Math.Max(0, Math.Min(100, opacity)) * 255 / 100.0);
+        }
 
         public void ApplyConfig(Config c)
         {
             string oldAccent = cfg == null ? null : cfg.ColAccent, oldBg = cfg == null ? null : cfg.ColBg;
+            if (cfg != null && (!cfg.OverlayProfiles[OverlayRenderProfile.Notifications].Equals(c.OverlayProfiles[OverlayRenderProfile.Notifications]) ||
+                !cfg.OverlayProfiles[OverlayRenderProfile.NowPlaying].Equals(c.OverlayProfiles[OverlayRenderProfile.NowPlaying])))
+                popupTextureDirty = true;
             cfg = c;
             if (Connected)
             {
-                ApplyPlacement(); ApplyPopupPlacement(); ApplyBatteryPlacement(); lastText = null; lastBattery = null;
+                ApplyPlacement(); ApplyPopupPlacement(); ApplyBatteryPlacement(); ApplyTwitchPlacement();
+                lastText = null; lastBattery = null; lastTwitchChat = null;
                 if (oldAccent != c.ColAccent || oldBg != c.ColBg) UpdateDashboardIcon();
             }
         }
@@ -59,25 +88,25 @@ namespace OscStats
         {
             if (Connected || DateTime.Now < nextConnectTry) return;
             nextConnectTry = DateTime.Now.AddSeconds(5);
-            if (!ProcessUtil.IsRunning("vrserver")) return;
+            if (!ProcessUtil.IsRunning("vrserver")) { LogConnect("SteamVR: waiting for vrserver."); return; }
 
             EVRInitError err = EVRInitError.None;
             OpenVR.Init(ref err, EVRApplicationType.VRApplication_Overlay);
-            if (err != EVRInitError.None) { Log("SteamVR init failed: " + err); return; }
+            if (err != EVRInitError.None) { LogConnect("SteamVR init failed (overlay application): " + err); return; }
 
-            // Register so the app shows up in SteamVR's Controller Bindings screen.
-            string manifest = Path.Combine(baseDir, "oscstats.vrmanifest");
-            EVRApplicationError aerr = OpenVR.Applications.AddApplicationManifest(manifest, false);
-            if (aerr != EVRApplicationError.None) Log("Could not register app manifest: " + aerr);
-            OpenVR.Applications.IdentifyApplication((uint)Process.GetCurrentProcess().Id, AppKey);
+            string actions = RegisteredActions();
+            EVRInputError ierr = OpenVR.Input.SetActionManifestPath(actions);
+            if (ierr != EVRInputError.None) Log("Keybinds unavailable (action manifest): " + ierr);
+            EVRApplicationError aerr = OpenVR.Applications.IdentifyApplication((uint)Process.GetCurrentProcess().Id, AppKey);
+            if (aerr != EVRApplicationError.None) Log("SteamVR could not identify the OSC Stats application: " + aerr);
             // "Start with SteamVR" is SteamVR's own setting (Settings > Startup > Choose startup overlay apps);
             // it's only read here, and changed only when the user flips it in OSC Stats.
             autoLaunch = OpenVR.Applications.GetApplicationAutoLaunch(AppKey);
             AutoLaunchKnown = true;
 
-            EVRInputError ierr = OpenVR.Input.SetActionManifestPath(Path.Combine(baseDir, "actions.json"));
-            if (ierr != EVRInputError.None) Log("Keybinds unavailable (action manifest): " + ierr);
-            OpenVR.Input.GetActionSetHandle("/actions/oscstats", ref actionSet);
+            actionSet = 0;
+            if (ierr == EVRInputError.None) ierr = OpenVR.Input.GetActionSetHandle("/actions/oscstats", ref actionSet);
+            if (ierr != EVRInputError.None) Log("SteamVR could not load the OSC Stats action set: " + ierr);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/ToggleOverlay", ref actToggleOverlay);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/ToggleChatbox", ref actToggleChatbox);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/CycleOverlayPosition", ref actCycleAttach);
@@ -91,31 +120,83 @@ namespace OscStats
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/ToggleBattery", ref actToggleBattery);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceDragLeft", ref actDragLeft);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceDragRight", ref actDragRight);
+            OpenVR.Input.GetActionHandle("/actions/oscstats/in/KeyboardGripLeft", ref actKeyboardGripLeft);
+            OpenVR.Input.GetActionHandle("/actions/oscstats/in/KeyboardGripRight", ref actKeyboardGripRight);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/SpaceReset", ref actSpaceReset);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/CalibrationClick", ref actCalibrationClick);
+            OpenVR.Input.GetActionHandle("/actions/oscstats/in/InstancePlayers", ref actInstancePlayers);
 
-            EVROverlayError oerr = OpenVR.Overlay.CreateOverlay(AppKey + ".stats", "OSC Stats", ref handle);
+            EVROverlayError oerr = CreateFrontFacingOverlay(AppKey + ".stats", "OSC Stats", ref handle);
             if (oerr != EVROverlayError.None)
             {
-                Log("Could not create overlay: " + oerr);
+                LogConnect("Could not create SteamVR overlay: " + oerr);
                 OpenVR.Shutdown();
                 return;
             }
-            Connected = true;
+            connected = true;
             ShowStartupSplash();
             lastText = null;
             ApplyPlacement();
             if (Visible) OpenVR.Overlay.ShowOverlay(handle);
             // battery overlay: its own panel with its own position (Devices tab)
-            if (OpenVR.Overlay.CreateOverlay(AppKey + ".battery", "OSC Stats battery", ref batteryHandle) != EVROverlayError.None) batteryHandle = 0;
+            oerr = CreateFrontFacingOverlay(AppKey + ".battery", "OSC Stats battery", ref batteryHandle);
+            if (oerr != EVROverlayError.None) { batteryHandle = 0; Log("SteamVR battery overlay unavailable: " + oerr); }
             lastBattery = null;
             CreateDashboard();
-            Log("Connected to SteamVR.");
+            lastConnectDiagnostic = null;
+            Log("Connected to SteamVR. Dashboard " + (dashMain != 0 ? "ready" : "unavailable") + ", action set " +
+                (actionSet != 0 ? "ready" : "unavailable") + ", overlay attached to " + Attach + ".");
+        }
+
+        string RegisteredActions()
+        {
+            string localActions = Path.Combine(baseDir, "actions.json");
+            var apps = OpenVR.Applications;
+            if (apps.IsApplicationInstalled(AppKey))
+            {
+                EVRApplicationError error = EVRApplicationError.None;
+                var path = new System.Text.StringBuilder(4096);
+                apps.GetApplicationPropertyString(AppKey, EVRApplicationProperty.ActionManifestURL_String, path, (uint)path.Capacity, ref error);
+                string registered = path.ToString();
+                Uri uri;
+                if (Uri.TryCreate(registered, UriKind.Absolute, out uri) && uri.IsFile) registered = uri.LocalPath;
+                if (error == EVRApplicationError.None && Path.IsPathRooted(registered) && File.Exists(registered))
+                {
+                    if (string.Equals(Path.GetFileName(registered), "actions.json", StringComparison.OrdinalIgnoreCase) &&
+                        File.Exists(Path.Combine(Path.GetDirectoryName(registered), "oscstats.vrmanifest")))
+                        try { Program.EnsureSteamVrManifestAdditions(registered); }
+                        catch (Exception e) { Log("Could not update registered SteamVR actions: " + e.Message); }
+                    return registered;
+                }
+                if (error == EVRApplicationError.None && Path.IsPathRooted(registered) &&
+                    string.Equals(Path.GetFileName(registered), "actions.json", StringComparison.OrdinalIgnoreCase) &&
+                    !File.Exists(Path.Combine(Path.GetDirectoryName(registered), "oscstats.vrmanifest")))
+                    apps.RemoveApplicationManifest(Path.Combine(Path.GetDirectoryName(registered), "oscstats.vrmanifest"));
+                if (apps.IsApplicationInstalled(AppKey)) return localActions;
+            }
+            string manifest = Path.Combine(baseDir, "oscstats.vrmanifest");
+            EVRApplicationError result = apps.AddApplicationManifest(manifest, false);
+            if (result != EVRApplicationError.None) Log("Could not register app manifest at " + manifest + ": " + result);
+            return localActions;
+        }
+
+        void LogConnect(string message)
+        {
+            if (lastConnectDiagnostic == message) return;
+            lastConnectDiagnostic = message;
+            Log(message);
         }
 
         // ---- SteamVR dashboard panel (OSC Stats icon in the dashboard's apps bar)
         ulong dashMain, dashThumb;
         public readonly VrDashboard Dash = new VrDashboard();
+        readonly VrKeyboardWindow keyboard;
+        readonly VrDesktop desktop = new VrDesktop();
+        ulong desktopTarget;
+        bool desktopInDashboard;
+        internal bool DesktopActive { get { return Connected && desktopTarget != 0; } }
+        bool keyboardContextWasOpen;
+        internal bool KeyboardDragging { get { return keyboard.Grabbed; } }
         bool autoLaunch;
         public bool AutoLaunchKnown;
         DateTime nextAutoCheck = DateTime.MinValue;
@@ -126,6 +207,7 @@ namespace OscStats
             if (e != EVROverlayError.None) { Log("Dashboard panel unavailable: " + e); dashMain = dashThumb = 0; return; }
             OpenVR.Overlay.SetOverlayWidthInMeters(dashMain, 2.2f);
             OpenVR.Overlay.SetOverlayInputMethod(dashMain, VROverlayInputMethod.Mouse);
+            OpenVR.Overlay.SetOverlayFlag(dashMain, VROverlayFlags.NoBackside, true);
             OpenVR.Overlay.SetOverlayFlag(dashMain, VROverlayFlags.SendVRDiscreteScrollEvents, true);
             OpenVR.Overlay.SetOverlayFlag(dashMain, VROverlayFlags.ShowTouchPadScrollWheel, true);
             HmdVector2_t scale = new HmdVector2_t(); scale.v0 = VrDashboard.W; scale.v1 = VrDashboard.H;
@@ -150,45 +232,216 @@ namespace OscStats
         public void DrawDashboard(DashState s)
         {
             if (!Connected || dashMain == 0) return;
-            using (Bitmap bmp = Dash.Render(s)) dashTex.Upload(dashMain, bmp);
+            Dash.SpatialKeyboard = Dash.KeyboardFocused && keyboard.Prepare(AppKey + ".keyboard");
+            if (DashboardOpen && desktop.SettingsView)
+            {
+                using (Bitmap bmp = Dash.Render(s)) dashTex.Upload(dashMain, bmp);
+            }
+            keyboard.Draw(s, DashboardOpen ? dashMain : desktop.GameHandle);
+        }
+
+        internal void ShowDesktop()
+        {
+            Dash.BlurText();
+            desktop.SettingsView = false;
+            Dash.Dirty = true;
+        }
+
+        void ShowInstancePlayers()
+        {
+            if (dashMain == 0) return;
+            desktop.SettingsView = true;
+            desktop.CloseKeyboard(Dash);
+            desktop.ReleaseMouse();
+            Dash.OpenRoster();
+            OpenVR.Overlay.ShowDashboard(AppKey + ".dashboard");
+        }
+
+        internal void UpdateDesktop(int maxFps)
+        {
+            if (!Connected || cfg == null) return;
+            bool dashboardOpen = DashboardOpen;
+            bool game = desktop.Pinned && !OpenVR.Overlay.IsDashboardVisible();
+            if (game && !desktop.GameVisible)
+            {
+                if (desktop.GameHandle == 0)
+                {
+                    if (CreateFrontFacingOverlay(AppKey + ".desktop", "OSC Stats Desktop", ref desktop.GameHandle) != EVROverlayError.None) return;
+                    var overlay = OpenVR.Overlay;
+                    overlay.SetOverlayWidthInMeters(desktop.GameHandle, 1.65f);
+                    overlay.SetOverlayInputMethod(desktop.GameHandle, VROverlayInputMethod.Mouse);
+                    overlay.SetOverlayFlag(desktop.GameHandle, VROverlayFlags.MakeOverlaysInteractiveIfVisible, true);
+                    overlay.SetOverlayFlag(desktop.GameHandle, VROverlayFlags.SendVRDiscreteScrollEvents, true);
+                    overlay.SetOverlayFlag(desktop.GameHandle, VROverlayFlags.EnableClickStabilization, true);
+                    var scale = new HmdVector2_t { v0 = VrDashboard.W, v1 = VrDashboard.H };
+                    overlay.SetOverlayMouseScale(desktop.GameHandle, ref scale);
+                }
+                var standing = new TrackedDevicePose_t[1];
+                var origin = ETrackingUniverseOrigin.TrackingUniverseStanding;
+                OpenVR.System.GetDeviceToAbsoluteTrackingPose(origin, 0, standing);
+                if (!standing[0].bPoseIsValid) return;
+                HmdMatrix34_t pose = standing[0].mDeviceToAbsoluteTracking;
+                double yaw = Math.Atan2(pose.m2, pose.m10);
+                var placement = new HmdMatrix34_t { m0 = (float)Math.Cos(yaw), m2 = (float)Math.Sin(yaw), m5 = 1,
+                    m8 = -(float)Math.Sin(yaw), m10 = (float)Math.Cos(yaw), m7 = pose.m7 - .20f };
+                placement.m3 = pose.m3 - 1.65f * placement.m2; placement.m11 = pose.m11 - 1.65f * placement.m10;
+                OpenVR.Overlay.SetOverlayTransformAbsolute(desktop.GameHandle, origin, ref placement);
+                OpenVR.Overlay.ShowOverlay(desktop.GameHandle);
+                desktop.GameVisible = true;
+                Dash.Dirty = true;
+            }
+            else if (!game && desktop.GameVisible)
+            {
+                OpenVR.Overlay.HideOverlay(desktop.GameHandle);
+                desktop.GameVisible = false;
+                desktop.ReleaseMouse();
+            }
+            bool active = desktop.WantsFrame(dashboardOpen);
+            if (!active)
+            {
+                desktopTarget = 0;
+                desktop.CloseKeyboard(Dash);
+                desktop.StopCapture();
+                return;
+            }
+            if (desktop.GameVisible)
+            {
+                var ev = new VREvent_t();
+                uint size = (uint)Marshal.SizeOf(typeof(VREvent_t));
+                while (OpenVR.Overlay.PollNextOverlayEvent(desktop.GameHandle, ref ev, size))
+                    DesktopEvent(ev, false);
+            }
+            desktop.SyncKeyboard(Dash);
+            desktopTarget = dashboardOpen ? dashMain : desktop.GameHandle;
+            desktopInDashboard = dashboardOpen;
+            desktop.Draw(desktopTarget, desktopInDashboard, cfg, Math.Min(maxFps, cfg.DesktopRefreshRate));
+        }
+
+        internal void PaceDesktop(int maxFps)
+        {
+            int limit = Math.Min(maxFps, cfg.DesktopRefreshRate);
+            var clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < 12)
+            {
+                int wait = Math.Max(1, Math.Min(desktop.WaitForFrame(), 12 - (int)clock.ElapsedMilliseconds));
+                Thread.Sleep(wait);
+                if (clock.ElapsedMilliseconds >= 12) break;
+                desktop.Draw(desktopTarget, desktopInDashboard, cfg, limit);
+            }
+        }
+
+        void DesktopEvent(VREvent_t ev, bool dashboard)
+        {
+            bool wasSettings = desktop.SettingsView;
+            bool hadKeyboard = Dash.KeyboardFocused;
+            desktop.Event(ev, dashboard, Dash);
+            if (wasSettings != desktop.SettingsView || hadKeyboard != Dash.KeyboardFocused) Dash.Dirty = true;
         }
 
         public bool AutoLaunch { get { return autoLaunch; } }
+
+        internal bool TryHeadPose(out HmdMatrix34_t pose)
+        {
+            OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseRawAndUncalibrated, 0, headPose);
+            pose = headPose[0].mDeviceToAbsoluteTracking;
+            return headPose[0].bPoseIsValid && headPose[0].eTrackingResult == ETrackingResult.Running_OK;
+        }
+
+        internal bool? UpdateIdlePrompt(bool show)
+        {
+            if (!Connected) return null;
+            var overlay = OpenVR.Overlay;
+            if (!show)
+            {
+                if (idleVisible) overlay.HideOverlay(idleHandle);
+                idleVisible = false;
+                return null;
+            }
+            if (idleHandle == 0)
+            {
+                if (CreateFrontFacingOverlay(AppKey + ".idle", "OSC Stats idle prompt", ref idleHandle) != EVROverlayError.None) return null;
+                overlay.SetOverlayInputMethod(idleHandle, VROverlayInputMethod.Mouse);
+                overlay.SetOverlayFlag(idleHandle, VROverlayFlags.VisibleInDashboard, true);
+                overlay.SetOverlayFlag(idleHandle, VROverlayFlags.MakeOverlaysInteractiveIfVisible, true);
+                var scale = new HmdVector2_t { v0 = 640, v1 = 180 };
+                overlay.SetOverlayMouseScale(idleHandle, ref scale);
+                var transform = new HmdMatrix34_t { m0 = 1, m5 = 1, m10 = 1, m7 = .23f, m11 = -1.05f };
+                overlay.SetOverlayTransformTrackedDeviceRelative(idleHandle, OpenVR.k_unTrackedDeviceIndex_Hmd, ref transform);
+                overlay.SetOverlayWidthInMeters(idleHandle, .62f);
+                using (var bitmap = new Bitmap(640, 180))
+                using (var g = Graphics.FromImage(bitmap))
+                using (var title = new Font("Segoe UI", 27, FontStyle.Bold))
+                using (var label = new Font("Segoe UI", 19, FontStyle.Bold))
+                {
+                    g.Clear(Color.FromArgb(22, 27, 40));
+                    g.DrawString("Are you idle?", title, Brushes.White, 30, 20);
+                    g.FillRectangle(Brushes.SteelBlue, 30, 95, 275, 60);
+                    g.FillRectangle(Brushes.DarkSlateGray, 335, 95, 275, 60);
+                    g.DrawString("Yes", label, Brushes.White, 145, 108);
+                    g.DrawString("No", label, Brushes.White, 455, 108);
+                    idleTexture.Upload(idleHandle, bitmap);
+                }
+            }
+            if (!idleVisible)
+            {
+                overlay.ShowOverlay(idleHandle);
+                idleVisible = true;
+            }
+            var ev = new VREvent_t();
+            uint size = (uint)Marshal.SizeOf(typeof(VREvent_t));
+            while (overlay.PollNextOverlayEvent(idleHandle, ref ev, size))
+            {
+                if (ev.eventType != (uint)EVREventType.VREvent_MouseButtonUp || ev.data.mouse.button != (uint)EVRMouseButton.Left ||
+                    ev.data.mouse.y < 25 || ev.data.mouse.y > 85) continue;
+                if (ev.data.mouse.x >= 30 && ev.data.mouse.x <= 305) return true;
+                if (ev.data.mouse.x >= 335 && ev.data.mouse.x <= 610) return false;
+            }
+            return null;
+        }
 
         public void ShowCalibrationMessage(string message)
         {
             if (!Connected || string.IsNullOrEmpty(message)) return;
             if (calibrationMessageHandle == 0)
             {
-                if (OpenVR.Overlay.CreateOverlay(AppKey + ".calibration", "OSC Stats calibration", ref calibrationMessageHandle) != EVROverlayError.None)
+                if (CreateFrontFacingOverlay(AppKey + ".calibration", "OSC Stats calibration", ref calibrationMessageHandle) != EVROverlayError.None)
                 { calibrationMessageHandle = 0; return; }
             }
 
-            Color text = Theme.FromHex(cfg == null ? Theme.DefText : cfg.ColText, Color.White);
-            using (Bitmap bmp = new Bitmap(640, 96, PixelFormat.Format32bppArgb))
-            using (Graphics g = Graphics.FromImage(bmp))
-            using (Font font = new Font(cfg == null ? "Segoe UI" : cfg.FontName, 28, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (SolidBrush brush = new SolidBrush(text))
-            using (StringFormat format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-            {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                g.Clear(Color.Transparent);
-                g.DrawString(message, font, brush, new RectangleF(0, 0, bmp.Width, bmp.Height), format);
+            OverlayRenderProfile rendering = cfg == null ? new OverlayRenderProfile(100, 0) : cfg.OverlayProfiles[OverlayRenderProfile.Calibration];
+            using (Bitmap bmp = RenderCalibrationMessage(message, rendering.Resolution, rendering.Samples))
                 calibrationMessageTex.Upload(calibrationMessageHandle, bmp);
-            }
 
             HmdMatrix34_t transform = new HmdMatrix34_t
             {
                 m0 = 1, m5 = 1, m10 = 1,
-                m3 = 0, m7 = 0, m11 = -1.25f
+                m3 = 0, m7 = -0.10f, m11 = -1.25f
             };
             OpenVR.Overlay.SetOverlayTransformTrackedDeviceRelative(calibrationMessageHandle, OpenVR.k_unTrackedDeviceIndex_Hmd, ref transform);
-            OpenVR.Overlay.SetOverlayWidthInMeters(calibrationMessageHandle, 0.55f);
-            OpenVR.Overlay.SetOverlayAlpha(calibrationMessageHandle, 0f);
+            OpenVR.Overlay.SetOverlayWidthInMeters(calibrationMessageHandle, 0.86f);
+            OpenVR.Overlay.SetOverlayAlpha(calibrationMessageHandle, 1f);
             OpenVR.Overlay.ShowOverlay(calibrationMessageHandle);
-            calibrationMessageStarted = DateTime.Now;
-            calibrationMessageUntil = calibrationMessageStarted.AddSeconds(3);
+            calibrationMessageUntil = DateTime.Now.AddSeconds(4);
+        }
+
+        internal static Bitmap RenderCalibrationMessage(string message, int resolution, int samples)
+        {
+            return OverlayTexture.RenderRaster(784, 144, resolution, samples, g =>
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                using (var panel = Theme.Round(new RectangleF(3, 3, 778, 138), 18))
+                using (var fill = new SolidBrush(Color.FromArgb(224, 16, 21, 32)))
+                using (var border = new Pen(Color.FromArgb(111, 220, 250), 3))
+                using (var font = new Font("Segoe UI", 36, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center,
+                    Trimming = StringTrimming.EllipsisWord })
+                {
+                    g.FillPath(fill, panel);
+                    g.DrawPath(border, panel);
+                    g.DrawString(message, font, Brushes.White, new RectangleF(22, 8, 740, 128), format);
+                }
+            });
         }
 
         void ShowStartupSplash()
@@ -198,7 +451,7 @@ namespace OscStats
                 try { OpenVR.Overlay.DestroyOverlay(splashHandle); } catch { }
                 splashHandle = 0;
             }
-            if (OpenVR.Overlay.CreateOverlay(AppKey + ".startup", "OSC Stats", ref splashHandle) != EVROverlayError.None)
+            if (CreateFrontFacingOverlay(AppKey + ".startup", "OSC Stats", ref splashHandle) != EVROverlayError.None)
             { splashHandle = 0; return; }
 
             Color accent = Theme.FromHex(cfg == null ? Theme.DefAccent : cfg.ColAccent, Theme.Accent);
@@ -251,6 +504,11 @@ namespace OscStats
             while (OpenVR.Overlay.PollNextOverlayEvent(dashMain, ref ev, size))
             {
                 // SteamVR's mouse origin is bottom-left; the panel's is top-left
+                if (!desktop.SettingsView)
+                {
+                    DesktopEvent(ev, true);
+                    continue;
+                }
                 float x = ev.data.mouse.x, y = VrDashboard.H - ev.data.mouse.y;
                 switch ((EVREventType)ev.eventType)
                 {
@@ -261,28 +519,45 @@ namespace OscStats
                     case EVREventType.VREvent_ScrollSmooth: Dash.MouseScroll(ev.data.scroll.ydelta, true); break;
                     case EVREventType.VREvent_FocusLeave: Dash.MouseLeave(); break;
                     case EVREventType.VREvent_OverlayShown: Dash.Dirty = true; break;
+                    case EVREventType.VREvent_OverlayHidden: Dash.BlurText(); break;
                 }
             }
         }
 
-        void Disconnect()
+        void Disconnect(bool quitting = false)
         {
             if (!Connected) return;
+            Dash.BlurText();
+            desktop.CloseKeyboard(Dash);
+            desktop.ReleaseMouse();
+            desktop.StopCapture();
+            try { keyboard.Dispose(); } catch { }
+            if (BeforeDisconnect != null) BeforeDisconnect();
+            if (quitting) OpenVR.System.AcknowledgeQuit_Exiting();
             try { OpenVR.Overlay.DestroyOverlay(handle); } catch { }
             try { if (dashMain != 0) OpenVR.Overlay.DestroyOverlay(dashMain); } catch { }
             try { if (dashThumb != 0) OpenVR.Overlay.DestroyOverlay(dashThumb); } catch { }
             try { if (batteryHandle != 0) OpenVR.Overlay.DestroyOverlay(batteryHandle); } catch { }
+            try { if (twitchHandle != 0) OpenVR.Overlay.DestroyOverlay(twitchHandle); } catch { }
             try { if (popupHandle != 0) OpenVR.Overlay.DestroyOverlay(popupHandle); } catch { }
             try { if (splashHandle != 0) OpenVR.Overlay.DestroyOverlay(splashHandle); } catch { }
             try { if (calibrationMessageHandle != 0) OpenVR.Overlay.DestroyOverlay(calibrationMessageHandle); } catch { }
+            try { if (idleHandle != 0) OpenVR.Overlay.DestroyOverlay(idleHandle); } catch { }
+            try { if (desktop.GameHandle != 0) OpenVR.Overlay.DestroyOverlay(desktop.GameHandle); } catch { }
             try { OpenVR.Shutdown(); } catch { }
-            Connected = false;
+            connected = false;
+            desktop.GameHandle = 0; desktop.GameVisible = keyboardContextWasOpen = false;
+            desktopTarget = 0;
+            idleHandle = 0; idleVisible = false;
             handle = dashMain = dashThumb = popupHandle = batteryHandle = splashHandle = calibrationMessageHandle = 0;
+            twitchHandle = 0; twitchVisible = false; lastTwitchChat = null;
             popupUntil = DateTime.MinValue;
             current = null;
             FreePopup(shown); shown = null;
             AutoLaunchKnown = false;
-            Log("SteamVR closed; waiting for it to come back.");
+            ClearSpaceDrag();
+            Interlocked.Exchange(ref resetSpaceRequested, 0);
+            Log(quitting ? "SteamVR requested shutdown; waiting for it to come back." : "Disconnected from SteamVR.");
         }
 
         // Call often (~20x/sec): handles SteamVR events and keybinds.
@@ -295,14 +570,13 @@ namespace OscStats
                 if (now >= calibrationMessageUntil)
                 {
                     try { OpenVR.Overlay.HideOverlay(calibrationMessageHandle); } catch { }
-                    calibrationMessageUntil = calibrationMessageStarted = DateTime.MinValue;
+                    calibrationMessageUntil = DateTime.MinValue;
                     try { OpenVR.Overlay.DestroyOverlay(calibrationMessageHandle); } catch { }
                     calibrationMessageHandle = 0;
                 }
                 else
                 {
-                    double elapsed = (now - calibrationMessageStarted).TotalSeconds;
-                    double alpha = elapsed < 0.35 ? elapsed / 0.35 : elapsed > 2.55 ? (3.0 - elapsed) / 0.45 : 1.0;
+                    double alpha = (calibrationMessageUntil - now).TotalSeconds / 0.45;
                     try { OpenVR.Overlay.SetOverlayAlpha(calibrationMessageHandle, (float)Math.Max(0.0, Math.Min(1.0, alpha))); } catch { }
                 }
             }
@@ -329,18 +603,46 @@ namespace OscStats
             {
                 if (ev.eventType == (uint)EVREventType.VREvent_Quit)
                 {
-                    OpenVR.System.AcknowledgeQuit_Exiting();
-                    Disconnect();
+                    Disconnect(true);
                     return;
                 }
                 if (ev.eventType == (uint)EVREventType.VREvent_TrackedDeviceActivated) { ApplyPlacement(); ApplyBatteryPlacement(); lastBattery = null; }
+                if (ev.eventType == (uint)EVREventType.VREvent_TrackedDeviceActivated ||
+                    ev.eventType == (uint)EVREventType.VREvent_TrackedDeviceDeactivated ||
+                    ev.eventType == (uint)EVREventType.VREvent_TrackedDeviceRoleChanged)
+                {
+                    ApplyTwitchPlacement();
+                    lastTwitchChat = null;
+                }
+                switch ((EVREventType)ev.eventType)
+                {
+                    case EVREventType.VREvent_DashboardDeactivated: Dash.BlurText(); break;
+                    case EVREventType.VREvent_ChaperoneUniverseHasChanged:
+                    case EVREventType.VREvent_ChaperoneRoomSetupStarting:
+                    case EVREventType.VREvent_ChaperoneRoomSetupCommitted:
+                    case EVREventType.VREvent_SeatedZeroPoseReset:
+                    case EVREventType.VREvent_StandingZeroPoseReset:
+                        PlayspaceRevision++;
+                        ClearSpaceDrag();
+                        break;
+                }
             }
             PollDashboard();
+            bool keyboardContext = DashboardOpen || desktop.GameVisible;
+            if (!keyboardContext && keyboardContextWasOpen) desktop.CloseKeyboard(Dash);
+            keyboardContextWasOpen = keyboardContext;
 
-            if (actionSet == 0) return;
+            CalibrationTriggerDevice = OpenVR.k_unTrackedDeviceIndexInvalid;
+            if (actionSet == 0) { keyboard.Poll(keyboardContext); ClearSpaceDrag(); return; }
             VRActiveActionSet_t[] sets = new VRActiveActionSet_t[1];
             sets[0].ulActionSet = actionSet;
-            if (OpenVR.Input.UpdateActionState(sets, (uint)Marshal.SizeOf(typeof(VRActiveActionSet_t))) != EVRInputError.None) return;
+            if (OpenVR.Input.UpdateActionState(sets, (uint)Marshal.SizeOf(typeof(VRActiveActionSet_t))) != EVRInputError.None)
+            {
+                keyboard.Poll(keyboardContext);
+                ClearSpaceDrag();
+                return;
+            }
+            keyboard.Poll(keyboardContext, IsDown(actKeyboardGripLeft), IsDown(actKeyboardGripRight));
             if (Pressed(actToggleOverlay)) ToggleOverlayPressed = true;
             if (Pressed(actToggleChatbox)) ToggleChatboxPressed = true;
             if (Pressed(actCycleAttach)) CycleAttachPressed = true;
@@ -352,15 +654,52 @@ namespace OscStats
             DiscordPttDown = IsDown(actDiscordPtt);
             if (Pressed(actDiscordPresence)) DiscordPresencePressed = true;
             if (Pressed(actToggleBattery)) ToggleBatteryPressed = true;
-            // playspace: held while dragging
-            DragLeftHeld = IsDown(actDragLeft);
-            DragRightHeld = IsDown(actDragRight);
-            if (Pressed(actSpaceReset)) ResetSpacePressed = true;
-            if (Pressed(actCalibrationClick)) CalibrationClickPressed = true;
+            if (Pressed(actInstancePlayers)) ShowInstancePlayers();
+            // Drag stays active while the bound button is held.
+            bool resetSpace = Pressed(actSpaceReset);
+            bool releaseDrag = Interlocked.Exchange(ref releaseSpaceDrag, 0) != 0;
+            if (resetSpace || releaseDrag || keyboard.Grabbed || cfg == null || !cfg.DragEnabled)
+                ClearSpaceDrag();
+            else
+            {
+                DragLeftHeld = ReadSpaceDragButton(actDragLeft, leftDrag);
+                DragRightHeld = ReadSpaceDragButton(actDragRight, rightDrag);
+            }
+            if (resetSpace) Interlocked.Exchange(ref resetSpaceRequested, 1);
+            ReadCalibrationTrigger();
+        }
+
+        internal uint CalibrationTriggerDevice = OpenVR.k_unTrackedDeviceIndexInvalid;
+
+        void ReadCalibrationTrigger()
+        {
+            InputDigitalActionData_t trigger = new InputDigitalActionData_t();
+            if (actCalibrationClick == 0 || OpenVR.Input.GetDigitalActionData(actCalibrationClick, ref trigger,
+                (uint)Marshal.SizeOf(typeof(InputDigitalActionData_t)), OpenVR.k_ulInvalidInputValueHandle) != EVRInputError.None ||
+                !trigger.bActive || !trigger.bState) return;
+            if (trigger.bChanged) CalibrationClickPressed = true;
+            InputOriginInfo_t origin = new InputOriginInfo_t();
+            if (OpenVR.Input.GetOriginTrackedDeviceInfo(trigger.activeOrigin, ref origin,
+                (uint)Marshal.SizeOf(typeof(InputOriginInfo_t))) == EVRInputError.None)
+                CalibrationTriggerDevice = origin.trackedDeviceIndex;
         }
 
         ulong actDragLeft, actDragRight, actSpaceReset;
-        public volatile bool DragLeftHeld, DragRightHeld, ResetSpacePressed, CalibrationClickPressed;
+        ulong actKeyboardGripLeft, actKeyboardGripRight;
+        public volatile bool DragLeftHeld, DragRightHeld, CalibrationClickPressed;
+        public volatile int PlayspaceRevision;
+        int releaseSpaceDrag, resetSpaceRequested;
+        readonly SpaceDragButton leftDrag = new SpaceDragButton(), rightDrag = new SpaceDragButton();
+
+        public void ReleaseSpaceDrag() { Interlocked.Exchange(ref releaseSpaceDrag, 1); }
+        public bool ConsumeSpaceReset() { return Interlocked.Exchange(ref resetSpaceRequested, 0) != 0; }
+
+        void ClearSpaceDrag()
+        {
+            DragLeftHeld = DragRightHeld = false;
+            leftDrag.Reset();
+            rightDrag.Reset();
+        }
 
         // ---- battery overlay (SteamVR devices' battery %)
         ulong batteryHandle, actToggleBattery;
@@ -408,6 +747,104 @@ namespace OscStats
             OpenVR.Overlay.SetOverlayTransformTrackedDeviceRelative(h, device, ref m);
         }
 
+        ulong twitchHandle;
+        bool twitchVisible;
+        TwitchChatState lastTwitchChat;
+        DateTime nextTwitchDraw;
+        readonly OverlayTexture twitchTexture = new OverlayTexture();
+
+        public void UpdateTwitchChat(TwitchChatState chat)
+        {
+            if (!Connected || cfg == null) return;
+            if (!cfg.TwitchOverlay || chat.Login.Length == 0 || chat.Channel.Length == 0)
+            {
+                if (twitchVisible) { OpenVR.Overlay.HideOverlay(twitchHandle); twitchVisible = false; }
+                return;
+            }
+            if (twitchHandle == 0)
+            {
+                if (CreateFrontFacingOverlay(AppKey + ".twitchchat", "OSC Stats Twitch Chat", ref twitchHandle) != EVROverlayError.None)
+                { twitchHandle = 0; return; }
+                ApplyTwitchPlacement();
+            }
+            DateTime now = DateTime.UtcNow;
+            if (twitchVisible && (ReferenceEquals(chat, lastTwitchChat) || now < nextTwitchDraw)) return;
+            string attach = TwitchAttachment();
+            using (Bitmap bmp = RenderTwitchPanel(cfg, chat, TwitchPlacement(attach).Width)) twitchTexture.Upload(twitchHandle, bmp);
+            lastTwitchChat = chat;
+            nextTwitchDraw = now.AddMilliseconds(125);
+            if (!twitchVisible)
+            {
+                ApplyTwitchPlacement();
+                OpenVR.Overlay.ShowOverlay(twitchHandle);
+                twitchVisible = true;
+            }
+        }
+
+        void ApplyTwitchPlacement()
+        {
+            if (!Connected || twitchHandle == 0 || cfg == null) return;
+            string attach = TwitchAttachment();
+            PlaceOverlay(twitchHandle, attach, TwitchPlacement(attach));
+        }
+
+        string TwitchAttachment()
+        {
+            string attach = cfg.TwitchAttach;
+            if (attach != "hmd" && OpenVR.System.GetTrackedDeviceIndexForControllerRole(
+                attach == "leftHand" ? ETrackedControllerRole.LeftHand : ETrackedControllerRole.RightHand) == OpenVR.k_unTrackedDeviceIndexInvalid)
+                return "hmd";
+            return attach;
+        }
+
+        Config.Placement TwitchPlacement(string attach)
+        {
+            Config.Placement placement;
+            return cfg.TwitchPlacements.TryGetValue(attach, out placement) ? placement : Config.DefaultTwitchPlacement(attach);
+        }
+
+        internal static Bitmap RenderTwitchChat(Config config, TwitchChatState chat)
+        {
+            return RenderTwitchPanel(config, chat, config.TwitchPlacement.Width);
+        }
+
+        static Bitmap RenderTwitchPanel(Config config, TwitchChatState chat, float widthMeters)
+        {
+            const int pad = 16, titleHeight = 52;
+            double aspect = config.TwitchHeight / Math.Max(0.03, widthMeters);
+            int width = Math.Min(880, (int)Math.Round(2400 / aspect));
+            int height = Math.Max(1, (int)Math.Round(width * aspect));
+            int size = Math.Max(16, Math.Min(44, config.TwitchFontSize));
+            int rowHeight = Math.Min(size * 3, Math.Max(1, height - titleHeight - 6));
+            int count = Math.Min(Math.Max(1, (height - titleHeight - 6) / rowHeight), chat.Lines.Length), first = chat.Lines.Length - count;
+            int alpha = BackgroundAlpha(config.TwitchBackgroundOpacity);
+            Color background = Color.FromArgb(alpha, TwitchChatPaint.Panel);
+            Color foreground = Color.White;
+            Color accent = Theme.FromHex(config.ColAccent, foreground);
+            string fontName = string.IsNullOrWhiteSpace(config.TwitchFontName) ? "Segoe UI" : config.TwitchFontName;
+            OverlayRenderProfile rendering = config.OverlayProfiles[OverlayRenderProfile.TwitchChat];
+            return OverlayTexture.RenderRaster(width, height, rendering.Resolution, rendering.Samples, graphics =>
+            {
+                using (var textFont = new Font(fontName, size, FontStyle.Regular, GraphicsUnit.Pixel))
+                using (var titleFont = new Font(fontName, 29, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (var panel = Theme.Round(new RectangleF(0, 0, width, height), 18))
+                using (var fill = new SolidBrush(background))
+                using (var text = new SolidBrush(foreground))
+                using (var title = new SolidBrush(accent))
+                using (var wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+                {
+                    graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    graphics.FillPath(fill, panel);
+                    graphics.DrawString("Chat", titleFont, title, pad, 12);
+                    if (count == 0) graphics.DrawString(chat.Status, textFont, text, new RectangleF(pad, titleHeight, width - 2 * pad, rowHeight), wrap);
+                    for (int i = 0; i < count; i++)
+                        TwitchChatPaint.DrawRow(graphics, new RectangleF(pad, titleHeight + i * rowHeight, width - 2 * pad, rowHeight),
+                            chat.Entries[first + i], textFont, alpha / 2);
+                }
+            });
+        }
+
         // a held button (push-to-talk): true while it's down
         bool IsDown(ulong action)
         {
@@ -421,6 +858,32 @@ namespace OscStats
             if (OpenVR.Input.GetDigitalActionData(action, ref d, (uint)Marshal.SizeOf(typeof(InputDigitalActionData_t)),
                                                   source) != EVRInputError.None) return false;
             return d.bActive && d.bState;
+        }
+
+        bool ReadSpaceDragButton(ulong action, SpaceDragButton button)
+        {
+            InputDigitalActionData_t data = new InputDigitalActionData_t();
+            bool active = action != 0 && OpenVR.Input.GetDigitalActionData(action, ref data,
+                (uint)Marshal.SizeOf(typeof(InputDigitalActionData_t)), OpenVR.k_ulInvalidInputValueHandle) == EVRInputError.None && data.bActive;
+            return button.Update(active, data.bState);
+        }
+
+        sealed class SpaceDragButton
+        {
+            bool waitForRelease;
+
+            public bool Update(bool active, bool pressed)
+            {
+                if (!active)
+                {
+                    Reset();
+                    return false;
+                }
+                if (!pressed) waitForRelease = false;
+                return pressed && !waitForRelease;
+            }
+
+            public void Reset() { waitForRelease = true; }
         }
 
         bool Pressed(ulong action)
@@ -550,7 +1013,7 @@ namespace OscStats
         }
 
         // rotation in degrees: pitch (X), yaw (Y), roll (Z); R = Ry * Rx * Rz
-        static HmdMatrix34_t Transform(Config.Placement p)
+        internal static HmdMatrix34_t Transform(Config.Placement p)
         {
             double x = p.Pitch * Math.PI / 180, y = p.Yaw * Math.PI / 180, z = p.Roll * Math.PI / 180;
             double cx = Math.Cos(x), sx = Math.Sin(x), cy = Math.Cos(y), sy = Math.Sin(y), cz = Math.Cos(z), sz = Math.Sin(z);
@@ -692,11 +1155,11 @@ namespace OscStats
             if (!Connected) return;
             if (popupHandle == 0)
             {
-                if (OpenVR.Overlay.CreateOverlay(AppKey + ".popup", "OSC Stats popup", ref popupHandle) != EVROverlayError.None) { popupHandle = 0; return; }
+                if (CreateFrontFacingOverlay(AppKey + ".popup", "OSC Stats popup", ref popupHandle) != EVROverlayError.None) { popupHandle = 0; return; }
                 OpenVR.Overlay.SetOverlaySortOrder(popupHandle, 10);
             }
-            ApplyPopupPlacement();   // every time: controllers may have connected since, or the setting changed
-            using (Bitmap bmp = RenderPopup(p, 0)) popupTex.Upload(popupHandle, bmp);
+            ApplyPopupPlacement(p);   // every time: controllers may have connected since, or the setting changed
+            UploadPopup(p, 0);
             OpenVR.Overlay.ShowOverlay(popupHandle);
             popupUntil = DateTime.Now.AddSeconds(Math.Max(2, p.Seconds));
             popupShown = DateTime.Now; lastFrame = popupShown;
@@ -724,11 +1187,12 @@ namespace OscStats
         Popup current;               // the same, while it has something animated
         DateTime popupShown, lastFrame;
 
-        // where the popup sits (Discord tab → Popup position); applied live while it's showing
-        void ApplyPopupPlacement()
+        void ApplyPopupPlacement(Popup popup = null)
         {
             if (!Connected || popupHandle == 0) return;
-            Config.Placement pl = cfg != null ? cfg.PopupPlacement : Config.DefaultPopupPlacement();
+            Popup active = popup ?? shown;
+            Config.Placement pl = cfg == null ? Config.DefaultPopupPlacement() :
+                active != null && active.Music ? cfg.NowPlayingPlacement : cfg.PopupPlacement;
             string attach = cfg != null ? cfg.PopupAttach : "hmd";
             uint device = OpenVR.k_unTrackedDeviceIndex_Hmd;
             if (attach == "leftHand") device = OpenVR.System.GetTrackedDeviceIndexForControllerRole(ETrackedControllerRole.LeftHand);
@@ -742,7 +1206,8 @@ namespace OscStats
         // call every tick: hides the popup when its time is up
         public void UpdatePopup()
         {
-            if (popupHandle != 0 && popupUntil != DateTime.MinValue && DateTime.Now >= popupUntil)
+            if (popupHandle != 0 && popupUntil != DateTime.MinValue &&
+                (DateTime.Now >= popupUntil || (shown != null && shown.Music && cfg != null && !cfg.NowPlayingOverlay)))
             {
                 OpenVR.Overlay.HideOverlay(popupHandle);
                 popupUntil = DateTime.MinValue;
@@ -751,12 +1216,24 @@ namespace OscStats
                 return;
             }
             // animated GIF / emote: next frame (about 15 per second)
-            if (current != null && popupHandle != 0 && (DateTime.Now - lastFrame).TotalMilliseconds >= 60)
+            if (shown != null && popupHandle != 0 && (popupTextureDirty ||
+                (current != null && (DateTime.Now - lastFrame).TotalMilliseconds >= 60)))
             {
                 lastFrame = DateTime.Now;
-                try { using (Bitmap bmp = RenderPopup(current, (int)(lastFrame - popupShown).TotalMilliseconds)) popupTex.Upload(popupHandle, bmp); }
-                catch { current = null; }
+                try { UploadPopup(shown, (int)(lastFrame - popupShown).TotalMilliseconds); }
+                catch { current = null; popupTextureDirty = false; }
             }
+        }
+
+        bool popupTextureDirty;
+
+        void UploadPopup(Popup popup, int ms)
+        {
+            OverlayRenderProfile rendering = cfg == null ? new OverlayRenderProfile(100, 0) :
+                cfg.OverlayProfiles[popup.Music ? OverlayRenderProfile.NowPlaying : OverlayRenderProfile.Notifications];
+            using (Bitmap bmp = RenderPopupRaster(popup, ms, rendering.Resolution, rendering.Samples))
+                popupTex.Upload(popupHandle, bmp);
+            popupTextureDirty = false;
         }
 
         public static Bitmap RenderPopup(Popup p) { return RenderPopup(p, 0); }
@@ -766,13 +1243,18 @@ namespace OscStats
         // ms = time since the popup appeared, for the frame of anything animated
         public static Bitmap RenderPopup(Popup p, int ms)
         {
+            return RenderPopupRaster(p, ms, 100, 0);
+        }
+
+        static Bitmap RenderPopupRaster(Popup p, int ms, int resolution, int samples)
+        {
             sawAnimation = false;
-            Bitmap result = RenderPopupFrame(p, ms);
+            Bitmap result = RenderPopupFrame(p, ms, resolution, samples);
             if (sawAnimation) p.Animated = true;
             return result;
         }
 
-        static Bitmap RenderPopupFrame(Popup p, int ms)
+        static Bitmap RenderPopupFrame(Popup p, int ms, int resolution, int samples)
         {
             frameMs = ms;
             const int W = 820, pad = 26, icon = 104;
@@ -800,8 +1282,7 @@ namespace OscStats
                 float titleH = Math.Min(ts.Height, 84), subH = sub.Length > 0 ? small.Height + 4 : 0;
                 float prevH = preview != null ? prevSize.Height + 12 : 0;
                 int H = Math.Max(icon + pad * 2, (int)(pad * 2 + titleH + subH + 8 + bodyH + prevH));
-                Bitmap bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb);
-                using (Graphics g = Graphics.FromImage(bmp))
+                return OverlayTexture.RenderRaster(W, H, resolution, samples, g =>
                 {
                     g.Clear(Color.Transparent);
                     g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -809,7 +1290,8 @@ namespace OscStats
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     using (GraphicsPath path = RoundedRect(new Rectangle(0, 0, W - 1, H - 1), 22))
                     {
-                        using (SolidBrush bg = new SolidBrush(Color.FromArgb(235, 22, 26, 34))) g.FillPath(bg, path);
+                        using (SolidBrush bg = new SolidBrush(Color.FromArgb(BackgroundAlpha(Config.DefaultFloatingBackgroundOpacity), 22, 26, 34)))
+                            g.FillPath(bg, path);
                         using (Pen edge = new Pen(p.Music ? Color.FromArgb(45, 212, 191) : Color.FromArgb(88, 101, 242), 3)) g.DrawPath(edge, path);
                     }
                     Rectangle ir = new Rectangle(pad, preview != null ? pad : (H - icon) / 2, icon, icon);
@@ -845,8 +1327,7 @@ namespace OscStats
                             using (GraphicsPath rp = RoundedRect(Rectangle.Round(pr), 12)) { g.SetClip(rp); g.DrawImage(preview, pr); g.ResetClip(); }
                         }
                     }
-                }
-                return bmp;
+                });
             }
         }
 
@@ -999,7 +1480,8 @@ namespace OscStats
         public void Dispose()
         {
             Disconnect();
-            statsTex.Dispose(); dashTex.Dispose(); popupTex.Dispose(); batteryTex.Dispose();
+            statsTex.Dispose(); dashTex.Dispose(); popupTex.Dispose(); batteryTex.Dispose(); twitchTexture.Dispose(); idleTexture.Dispose();
+            desktop.Dispose();
             ClearMediaCaches();
         }
     }

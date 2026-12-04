@@ -72,15 +72,12 @@ namespace OscStats
     public class DiscordPopups
     {
         public readonly Queue<Popup> Incoming = new Queue<Popup>();
-        public volatile bool ForwardToXsOverlay = false;
         public bool Running { get { return running; } }
         public int Port { get { return port; } }
-        public volatile int XsOverlayPort = 42070;
         public volatile string Status = "off";
         int port;
         TcpListener tcp; UdpClient udp;
         volatile bool running;
-        ClientWebSocket xs; readonly object xsLock = new object();
 
         public void Start(int listenPort)
         {
@@ -127,7 +124,7 @@ namespace OscStats
                 object o;
                 if (d.TryGetValue("command", out o))
                 {
-                    if (!string.Equals(Convert.ToString(o), "SendNotification", StringComparison.OrdinalIgnoreCase)) { if (forward) Forward(message); return; }
+                    if (!string.Equals(Convert.ToString(o), "SendNotification", StringComparison.OrdinalIgnoreCase)) return;
                     if (d.TryGetValue("jsonData", out o) && o is string) n = js.Deserialize<Dictionary<string, object>>((string)o);
                 }
                 Popup p = new Popup();
@@ -154,7 +151,6 @@ namespace OscStats
                 if (p.Title.Length > 0 || p.Content.Length > 0) Add(p);
             }
             catch (Exception e) { Engine.Log("Discord popups: couldn't read a notification (" + e.Message + ")."); }
-            if (forward) Forward(message);
         }
 
         // Stickers, uploaded files and GIF links that couldn't be shown: "sent a sticker", "sent an image",
@@ -265,34 +261,6 @@ namespace OscStats
             s = WebUtility.HtmlDecode(s);
             s = Regex.Replace(s, @"(\*\*|__|~~|\|\||`{1,3})", "");
             return s.Trim();
-        }
-
-        // ---- pass the original message on to XSOverlay
-        void Forward(string message)
-        {
-            if (!ForwardToXsOverlay || XsOverlayPort == port) return;
-            ThreadPool.QueueUserWorkItem(delegate
-            {
-                lock (xsLock)
-                {
-                    for (int attempt = 0; attempt < 2; attempt++)
-                    {
-                        try
-                        {
-                            if (xs == null || xs.State != WebSocketState.Open)
-                            {
-                                if (xs != null) xs.Dispose();
-                                xs = new ClientWebSocket();
-                                if (!xs.ConnectAsync(new Uri("ws://127.0.0.1:" + XsOverlayPort + "/?client=OSCStats"), CancellationToken.None).Wait(3000)) { xs = null; return; }
-                            }
-                            byte[] b = Encoding.UTF8.GetBytes(message);
-                            xs.SendAsync(new ArraySegment<byte>(b), WebSocketMessageType.Text, true, CancellationToken.None).Wait(3000);
-                            return;
-                        }
-                        catch { try { if (xs != null) xs.Dispose(); } catch { } xs = null; }
-                    }
-                }
-            });
         }
 
         // ---- UDP (the add-on's "prefer UDP" option)

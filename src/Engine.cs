@@ -17,6 +17,8 @@ namespace OscStats
         public volatile string ChatboxPreview = "";
         public volatile string OverlayPreview = "";
         public volatile bool VrConnected, LhmConnected, DesktopFpsOn, OverlayVisible;
+        int steamVrSession;
+        internal readonly VrGames Games;
         public volatile string VrchatStatus = "Not running";
         public volatile string CpuName = "", GpuName = "";
         public volatile string ConfigError = null;
@@ -26,6 +28,7 @@ namespace OscStats
         public volatile int SteamVrAutoLaunch = -1;
         // Discord (keybind-based): the window sends "discord:mute", "discord:deafen", "discord:reset", "discord:ptt:1" / ":0"
         public readonly DiscordControl Discord = new DiscordControl();
+        public readonly TwitchStreaming Twitch = new TwitchStreaming();
         public readonly DiscordPopups Popups = new DiscordPopups();
         public readonly RichPresence Presence = new RichPresence();
 
@@ -35,26 +38,110 @@ namespace OscStats
         public volatile string UpdateStatus = "Checks GitHub for a newer OSC Stats version";
         public volatile bool UpdatePromptVisible;
         public volatile string UpdatePromptTag = "", UpdatePromptNotes = "";
+        public volatile string DriverInstallStatus = "";
+        internal enum DriverInstall { None, SpaceDrag, Calibration }
+        int driverInstalling;
+        internal DriverInstall InstallingDriver { get { return (DriverInstall)Volatile.Read(ref driverInstalling); } }
+
+        public void InstallSpaceDragDriver(Action<string, string> completed = null)
+        {
+            InstallDriver(DriverInstall.SpaceDrag, "Space Drag", SpaceDragDriver.Install, completed);
+        }
+
+        public void InstallCalibrationDriver(Action<string, string> completed = null)
+        {
+            bool useExisting = false;
+            InstallDriver(DriverInstall.Calibration, "Calibration", () => SpaceCalibrator.Install(out useExisting), completed,
+                () => useExisting ? ExistingCalibrationDriverStatus() : null);
+        }
+
+        string ExistingCalibrationDriverStatus()
+        {
+            if (Calibration.DriverFound) return "The existing Space Calibrator driver is connected and ready.";
+            if (!VrConnected) return "Existing Space Calibrator driver found. Start SteamVR to check compatibility.";
+            return Calibration.DriverConnectionError ?? "Existing driver found. Enable it in SteamVR's Manage Add-ons and restart if needed.";
+        }
+
+        void InstallDriver(DriverInstall driver, string name, Func<string> install, Action<string, string> completed,
+            Func<string> existingStatus = null)
+        {
+            if (Interlocked.CompareExchange(ref driverInstalling, (int)driver, 0) != 0) return;
+            DriverInstallStatus = "";
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                Stopwatch timer = Stopwatch.StartNew();
+                Log(name + " driver: checking the SteamVR installation.");
+                string error = install();
+                string status = error ?? (existingStatus != null ? existingStatus() : null) ?? name + " driver installed. Start or restart SteamVR.";
+                DriverInstallStatus = status;
+                Interlocked.Exchange(ref driverInstalling, 0);
+                Log(name + " driver: " + status + " (" + timer.ElapsedMilliseconds + " ms)");
+                if (completed != null) completed(error, status);
+            });
+        }
+
         volatile bool batteryToggleRequest;
         public void ToggleBatteryOverlay() { batteryToggleRequest = true; }
         DateTime nextBattery = DateTime.MinValue;
+        string lastDeviceSummary, lastDeviceError;
         readonly HashSet<string> lowWarned = new HashSet<string>();
+        internal const string TrackerPowerOffAction = "tracker:poweroff:";
+        public volatile string TrackerPowerStatus = "";
+
+        public void RequestTrackerPowerOff(string serial)
+        {
+            if (!string.IsNullOrEmpty(serial)) EngineRequests.Enqueue(TrackerPowerOffAction + serial);
+        }
+
+        void PowerOffTracker(VrOverlay vr, string serial)
+        {
+            VrDevice tracker = vr.Connected ? DeviceList.Find(d => d.CanPowerOff && d.Serial == serial) : null;
+            try
+            {
+                if (tracker == null) TrackerPowerStatus = "This device cannot be turned off from OSC Stats.";
+                else TrackerPowerStatus = Devices.TryPowerOff(tracker) ? "Turn off requested for " + tracker.Name + "." :
+                    "SteamVR could not turn off " + tracker.Name + ".";
+            }
+            catch (Exception e) { TrackerPowerStatus = "Couldn't turn off the device. " + e.Message; }
+            Log(TrackerPowerStatus);
+            nextBattery = DateTime.MinValue;
+        }
 
         void UpdateDevices(VrOverlay vr, Config c)
         {
-            if (!vr.Connected) { if (DeviceList.Count > 0) DeviceList = new List<VrDevice>(); BatteryOverlayShown = false; return; }
+            if (!vr.Connected)
+            {
+                if (DeviceList.Count > 0) DeviceList = new List<VrDevice>();
+                lastDeviceSummary = lastDeviceError = null;
+                BatteryOverlayShown = false;
+                return;
+            }
             if (DateTime.Now < nextBattery) return;
             nextBattery = DateTime.Now.AddSeconds(c.BatterySeconds);   // the overlay only redraws when something changed
             List<VrDevice> all;
-            try { all = Devices.Read(); } catch { return; }
+            try { all = Devices.Read(); }
+            catch (Exception e)
+            {
+                if (e.Message != lastDeviceError) Log("SteamVR could not enumerate devices (" + e.GetType().Name + "): " + e.Message);
+                lastDeviceError = e.Message;
+                return;
+            }
+            if (lastDeviceError != null) { Log("SteamVR device enumeration recovered."); lastDeviceError = null; }
+            int headsets = 0, controllers = 0, trackers = 0, powerOffDevices = 0;
             // your own names and per-device on/off (Devices tab); the headset's default follows "Include the headset"
             foreach (VrDevice d in all)
             {
+                if (d.Kind == "headset") headsets++;
+                else if (d.Kind == "tracker") trackers++;
+                if (d.CanPowerOff) powerOffDevices++;
+                else if (d.Kind == "controller" || d.Kind == "left" || d.Kind == "right") controllers++;
                 d.DefaultName = d.Name;
                 string nm; bool on;
                 if (c.BatteryDeviceName.TryGetValue(d.Key, out nm)) d.Name = nm;
                 d.Show = c.BatteryDeviceShow.TryGetValue(d.Key, out on) ? on : (c.BatteryShowHeadset || d.Kind != "headset");
             }
+            string summary = headsets + " headset(s), " + controllers + " controller(s), " + trackers + " tracker(s), " + powerOffDevices + " can power off.";
+            if (summary != lastDeviceSummary) { lastDeviceSummary = summary; Log("SteamVR devices: " + summary); }
             DeviceList = all;
             List<VrDevice> shown = all.FindAll(delegate (VrDevice d) { return d.Show && d.HasBattery; });
             try { vr.UpdateBattery(shown); } catch (Exception e) { Log("Battery overlay: " + e.Message); }
@@ -79,7 +166,72 @@ namespace OscStats
         public readonly ChatFeatures Chat = new ChatFeatures();
         public readonly Playspace Space = new Playspace();
         public readonly VrcFeatures Vrc = new VrcFeatures();
-        DateTime nextMicScan; List<string> micNames = new List<string>();
+        readonly VrcSleepMonitor sleepMonitor = new VrcSleepMonitor();
+        DateTime nextSleepSample;
+        internal InstanceInfo CurrentInstance { get { return vrcVideo.Instance; } }
+        internal volatile InstanceProfile RosterProfile;
+        internal volatile string RosterStatus = "";
+        internal volatile string RosterPlayerId;
+        volatile InstanceInfo rosterRoom;
+        volatile string rosterAccount;
+        int rosterRevision, rosterActionBusy;
+        static readonly InstancePlayer[] emptyRoster = new InstancePlayer[0];
+
+        internal InstancePlayer[] InstanceRoster()
+        {
+            InstanceInfo room = CurrentInstance;
+            return room == null ? emptyRoster : room.Roster();
+        }
+
+        internal void SelectRosterPlayer(string id)
+        {
+            InstanceInfo room = CurrentInstance;
+            InstancePlayer player = room == null ? null : Array.Find(room.Roster(), p => p.Id == id);
+            int revision = Interlocked.Increment(ref rosterRevision);
+            RosterProfile = null; RosterPlayerId = player == null ? null : id;
+            rosterRoom = room; rosterAccount = Vrc.Api.UserId;
+            string account = rosterAccount;
+            if (player == null || account == null) { RosterStatus = account == null ? "Sign in to view profiles and use player actions." : ""; return; }
+            RosterStatus = "Loading player profile…";
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    var profile = Vrc.Api.PlayerProfile(account, player);
+                    if (revision == Volatile.Read(ref rosterRevision) && room == CurrentInstance && account == Vrc.Api.UserId)
+                    { RosterProfile = profile; RosterStatus = ""; }
+                }
+                catch (Exception e) { if (revision == Volatile.Read(ref rosterRevision)) RosterStatus = e.Message; }
+            });
+        }
+
+        internal void ApplyRosterAction(string id, string action)
+        {
+            InstanceInfo room = CurrentInstance;
+            string account = Vrc.Api.UserId;
+            if (room == null || account == null || id != RosterPlayerId || rosterRoom != room || rosterAccount != account ||
+                !Array.Exists(room.Roster(), p => p.Id == id) || Interlocked.CompareExchange(ref rosterActionBusy, 1, 0) != 0) return;
+            int revision = Volatile.Read(ref rosterRevision);
+            RosterStatus = "Sending action…";
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    if (room != CurrentInstance || !Array.Exists(room.Roster(), p => p.Id == id))
+                        throw new InvalidOperationException("This player left the instance.");
+                    Vrc.Api.PlayerAction(account, id, action);
+                    if (revision == Volatile.Read(ref rosterRevision))
+                    {
+                        InstanceProfile profile = RosterProfile;
+                        if (action == "unfriend" && profile != null && profile.Id == id)
+                            RosterProfile = new InstanceProfile(id, profile.About, profile.AvatarId, false);
+                        RosterStatus = "Action sent.";
+                    }
+                }
+                catch (Exception e) { if (revision == Volatile.Read(ref rosterRevision)) RosterStatus = e.Message; }
+                finally { Interlocked.Exchange(ref rosterActionBusy, 0); }
+            });
+        }
         DateTime nextFriendScan;
         int friendScanBusy;
         volatile List<KeyValuePair<string, string>> dashFriends = new List<KeyValuePair<string, string>>();
@@ -119,7 +271,7 @@ namespace OscStats
             }
             catch (Exception e) { Log("Couldn't change the boundary: " + e.Message); boundaryApplied = -1; }
         }
-        string pendingSay; bool typingSent;
+        string pendingSay;
         bool calWasConnected;
 
         // ---- OpenVR-SmoothTracking: send the 3 smoothing values to its driver whenever they (or the controllers) change
@@ -161,14 +313,12 @@ namespace OscStats
         DateTime nextPopupRetry = DateTime.MinValue;
         void ApplyPopups(Config c)
         {
-            Popups.ForwardToXsOverlay = c.DiscordForwardXs;
             PopupMedia.LookupCustom = c.PopupEmoteLookup;
             if (c.DiscordPopups) Popups.Start(c.DiscordPopupPort); else Popups.Stop();
             nextPopupRetry = DateTime.Now.AddSeconds(10);
         }
         public readonly System.Collections.Concurrent.ConcurrentQueue<string> EngineRequests = new System.Collections.Concurrent.ConcurrentQueue<string>();
         bool uiPtt;      // SteamVR's "start with SteamVR" for OSC Stats: -1 unknown, 0 off, 1 on
-        int lastSavedCalibratedHeight = int.MinValue;
         // settings changes clicked in the SteamVR dashboard panel, applied by the window (it owns config.json)
         public readonly System.Collections.Concurrent.ConcurrentQueue<string> UiRequests = new System.Collections.Concurrent.ConcurrentQueue<string>();
         VdSampler vd = new VdSampler();
@@ -179,8 +329,6 @@ namespace OscStats
 
         // ---- commands from the UI
         public volatile bool ChatboxOn = true;
-        volatile int overlayRequest = -1;  // -1 none, 0 hide, 1 show
-        volatile bool cycleRequest;
 
         volatile bool quit;
         Thread thread;
@@ -190,10 +338,34 @@ namespace OscStats
             BaseDir = baseDir;
             CfgPath = Path.Combine(baseDir, "config.json");
             Vrc.Notify = (title, text) => { try { PopupNote(title, text); } catch { } };
+            Twitch.Notify = (title, text) =>
+            {
+                lock (Popups.Incoming)
+                {
+                    Popups.Incoming.Enqueue(new Popup { Title = title, Content = text, Seconds = 5 });
+                    while (Popups.Incoming.Count > 10) Popups.Incoming.Dequeue();
+                }
+            };
+            Games = new VrGames(Vrc, () => vrcVideo.Instance, () => VrchatStatus, () => VrConnected ? Volatile.Read(ref steamVrSession) : -1);
         }
 
-        public void SetOverlayVisible(bool v) { overlayRequest = v ? 1 : 0; }
-        public void CycleOverlayPosition() { cycleRequest = true; }
+        void ToggleChatboxPreference()
+        {
+            ChatboxOn = !ChatboxOn;
+            UiRequests.Enqueue("preference:chatboxEnabled:" + (ChatboxOn ? "1" : "0"));
+        }
+
+        void SetOverlayPreference(VrOverlay overlay, Config config, bool visible)
+        {
+            overlay.SetVisible(visible && config.OverlayEnabled);
+            UiRequests.Enqueue("preference:overlay.startVisible:" + (visible ? "1" : "0"));
+        }
+
+        void SaveOverlayAttachment(VrOverlay overlay)
+        {
+            UiRequests.Enqueue("preference:overlay.attachTo:" + overlay.Attach);
+            Log("Overlay attached to " + overlay.Attach);
+        }
 
         public void Start()
         {
@@ -219,30 +391,41 @@ namespace OscStats
         void Run()
         {
             Config cfg;
-            try { cfg = Config.Load(CfgPath); }
+            try { cfg = Config.Load(CfgPath); Log("Configuration loaded from " + CfgPath + "."); }
             catch (Exception e) { ConfigError = e.Message; Log("Could not read config.json: " + e.Message); cfg = Config.Defaults(); }
+            ChatboxOn = cfg.ChatboxOn;
             DateTime cfgTime = File.Exists(CfgPath) ? File.GetLastWriteTimeUtc(CfgPath) : DateTime.MinValue;
 
             CpuRamSampler cpuRam = new CpuRamSampler();
             GpuSampler gpu = new GpuSampler(cfg.GpuIndex);
-            OscSender osc = new OscSender(cfg.OscIp, cfg.OscPort);
+            OscSender osc = new OscSender(cfg.OscIp, cfg.OscPort, Vrc.Traffic);
+            Space.CalibratedHeightCentimeters = cfg.CalibratedHeightCentimeters;
             LhmSampler lhm = new LhmSampler(cfg.LhmUrl);
             VrOverlay vr = new VrOverlay(BaseDir);
+            vr.BeforeDisconnect = Space.Stop;
             vr.Visible = cfg.OverlayStartVisible && cfg.OverlayEnabled;
             vr.Attach = cfg.OverlayAttach;
             vr.BatteryVisible = cfg.BatteryOverlay;
             vr.ApplyConfig(cfg);
             Calibration.LoadProfile(cfg);
+            Calibration.ArmStartupCalibration(cfg);
             Calibration.SaveProfile = delegate (string json) { UiRequests.Enqueue("calibration:" + json); };
-            Chat.Apply(cfg);
             vd.Enabled = cfg.VdEnabled;
             vd.Start();
             if (!nowPlayingStarted) { nowPlayingStarted = true; nowPlaying.Start(); vrcVideo.Start(); Presence.Start(); }
             ChatGuard guard = new ChatGuard();
             guard.Apply(cfg);
             Discord.Apply(cfg);
+            Twitch.Apply(cfg);
+            if (cfg.LhmEnabled)
+            {
+                string sensorUrl = cfg.LhmUrl;
+                ThreadPool.QueueUserWorkItem(delegate { LhmSetup.StartAtLaunch(BaseDir, sensorUrl); });
+            }
             ApplyPopups(cfg);
             CpuName = cpuRam.CpuName; GpuName = gpu.GpuName;
+            Log("Startup settings: calibration " + (cfg.CalEnabled ? "on" : "off") + ", continuous calibration " + (cfg.CalContinuous ? "on" : "off") +
+                ", LibreHardwareMonitor " + (cfg.LhmEnabled ? "on" : "off") + ", OSC destination port " + cfg.OscPort + ".");
 
             if (IsAdmin() && EtwFps.Start()) Log("Desktop FPS tracking on.");
             else Log("Desktop FPS tracking off (" + (IsAdmin() ? EtwFps.Error : "restart as administrator to enable it") + "). VR FPS still works.");
@@ -266,58 +449,88 @@ namespace OscStats
                             cfgTime = t;
                             Thread.Sleep(100);
                             Config n = Config.Load(CfgPath);
-                            if (n.OscIp != cfg.OscIp || n.OscPort != cfg.OscPort) { osc.Dispose(); osc = new OscSender(n.OscIp, n.OscPort); }
                             if (n.OverlayAttach != cfg.OverlayAttach) vr.Attach = n.OverlayAttach;
                             if (n.BatteryOverlay != cfg.BatteryOverlay) vr.BatteryVisible = n.BatteryOverlay;
                             nextBattery = DateTime.MinValue;
                             if (n.LhmUrl != cfg.LhmUrl) lhm = new LhmSampler(n.LhmUrl);
-                            bool overlayWasOn = cfg.OverlayEnabled;
+                            if (n.ChatboxOn != cfg.ChatboxOn) ChatboxOn = n.ChatboxOn;
+                            if (n.OverlayEnabled != cfg.OverlayEnabled || n.OverlayStartVisible != cfg.OverlayStartVisible)
+                                vr.SetVisible(n.OverlayEnabled && n.OverlayStartVisible);
+                            if (n.CalibratedHeightCentimeters != cfg.CalibratedHeightCentimeters)
+                                Space.ApplySavedStandingHeight(cfg.CalibratedHeightCentimeters, n.CalibratedHeightCentimeters);
+                            if (cfg.NowPlayingOverlay && !n.NowPlayingOverlay)
+                                lock (Popups.Incoming)
+                                {
+                                    int pending = Popups.Incoming.Count;
+                                    for (int i = 0; i < pending; i++)
+                                    {
+                                        Popup popup = Popups.Incoming.Dequeue();
+                                        if (!popup.Music) Popups.Incoming.Enqueue(popup);
+                                    }
+                                }
                             if (n.SteamVRAutoLaunch != cfg.SteamVRAutoLaunch && vr.Connected && n.SteamVRAutoLaunch != vr.AutoLaunch)
                                 vr.SetAutoLaunch(n.SteamVRAutoLaunch);
                             vr.Dash.Dirty = true;
                             cfg = n;
                             vr.ApplyConfig(cfg);
                             Calibration.LoadProfile(cfg);
-                            Chat.Apply(cfg);
                             guard.Apply(cfg);
                             Discord.Apply(cfg);
+                            Twitch.Apply(cfg);
                             ApplyPopups(cfg);
                             vd.Enabled = cfg.VdEnabled;
-                            if (!cfg.OverlayEnabled) vr.SetVisible(false);
-                            else if (!overlayWasOn) vr.SetVisible(true);
                             nextSample = nextOverlay = DateTime.MinValue;
+                            if (ConfigError != null) Log("Configuration reload recovered.");
                             ConfigError = null;
                         }
                     }
-                    catch (Exception e) { ConfigError = e.Message; }
+                    catch (Exception e)
+                    {
+                        if (ConfigError != e.Message) Log("Configuration reload failed (" + e.GetType().Name + ").");
+                        ConfigError = e.Message;
+                    }
 
+                    bool wasConnected = vr.Connected;
                     vr.TryConnect(); vr.Poll(); // always: SteamVR FPS works even when the overlay is off
+                    vr.UpdateDesktop(Config.DesktopFpsLimit(Vrc.Api.UserId));
+                    if (RosterPlayerId != null && (rosterRoom != CurrentInstance || rosterAccount != Vrc.Api.UserId))
+                        SelectRosterPlayer(rosterRoom != CurrentInstance ? null : RosterPlayerId);
+                    UpdateSleep(cfg, vr);
+                    if (!wasConnected && vr.Connected) Interlocked.Increment(ref steamVrSession);
                     try { vr.UpdateBackface(); } catch { }
                     VrConnected = vr.Connected;
+                    Games.Poll();
 
                     // commands: keybinds + UI
-                    int req = overlayRequest;
-                    if (req >= 0) { overlayRequest = -1; vr.SetVisible(req == 1); }
-                    if (vr.ToggleOverlayPressed) { vr.ToggleOverlayPressed = false; vr.SetVisible(!vr.Visible); Log("Overlay " + (vr.Visible ? "shown" : "hidden")); }
-                    if (cycleRequest || vr.CycleAttachPressed) { cycleRequest = false; vr.CycleAttachPressed = false; vr.CycleAttach(); Log("Overlay attached to " + vr.Attach); }
-                    if (vr.ToggleChatboxPressed) { vr.ToggleChatboxPressed = false; ChatboxOn = !ChatboxOn; }
+                    if (vr.ToggleOverlayPressed)
+                    {
+                        vr.ToggleOverlayPressed = false;
+                        SetOverlayPreference(vr, cfg, !(cfg.OverlayEnabled ? vr.Visible : cfg.OverlayStartVisible));
+                    }
+                    if (vr.CycleAttachPressed)
+                    {
+                        vr.CycleAttachPressed = false;
+                        vr.CycleAttach();
+                        SaveOverlayAttachment(vr);
+                    }
+                    if (vr.ToggleChatboxPressed) { vr.ToggleChatboxPressed = false; ToggleChatboxPreference(); }
                     if (vr.ToggleBatteryPressed || batteryToggleRequest)
                     {
                         vr.ToggleBatteryPressed = false; batteryToggleRequest = false;
                         vr.BatteryVisible = !vr.BatteryVisible; nextBattery = DateTime.MinValue;
+                        UiRequests.Enqueue("preference:battery.overlay:" + (vr.BatteryVisible ? "1" : "0"));
                         Log("Battery overlay " + (vr.BatteryVisible ? "shown" : "hidden"));
                     }
                     UpdateDevices(vr, cfg);
+                    if (vr.Connected) { try { vr.UpdateTwitchChat(Twitch.State); } catch { } }
                     UpdateSmoothing(vr, cfg);
                     if (vr.Connected) { Space.Start(vr, () => cfg); ApplyBoundary(cfg); }
-                    int calibratedHeight = Space.CalibratedHeightCentimeters;
-                    if (calibratedHeight >= 50 && calibratedHeight != lastSavedCalibratedHeight)
-                    {
-                        lastSavedCalibratedHeight = calibratedHeight;
-                        UiRequests.Enqueue("playspace:calibratedHeight:" + calibratedHeight);
-                    }
+                    int calibratedHeight = Space.TakeMeasuredHeight();
+                    if (calibratedHeight >= 50) UiRequests.Enqueue("playspace:calibratedHeight:" + calibratedHeight);
                     Vrc.Start(() => cfg, () => vrcVideo.Instance, () => VrchatStatus);
-                    if (vr.Connected) { calWasConnected = true; try { Calibration.Tick(cfg); } catch (Exception e) { Calibration.Status = "Calibration error: " + e.Message; } }
+                    osc.SetDestination(cfg.OscIp, Vrc.OscPort(cfg));
+                    if (vr.Connected) { calWasConnected = true; try { Calibration.Tick(cfg, DeviceList, vr.CalibrationTriggerDevice,
+                        Space.FloorCalibrationActive, vr.ShowCalibrationMessage); } catch (Exception e) { Calibration.Status = "Calibration error: " + e.Message; } }
                     else if (calWasConnected) { calWasConnected = false; Calibration.Reset(); Calibration.Status = "SteamVR isn't running"; }
                     // Discord: window buttons, SteamVR buttons, push-to-talk, auto push-to-talk in VR
                     string er;
@@ -330,11 +543,12 @@ namespace OscStats
                         else if (er == "discord:ptt:set:0") Discord.SetPushToTalk(false);
                         else if (er == "discord:ptt:1") uiPtt = true;
                         else if (er == "discord:ptt:0") uiPtt = false;
+                        else if (er.StartsWith(TrackerPowerOffAction, StringComparison.Ordinal)) PowerOffTracker(vr, er.Substring(TrackerPowerOffAction.Length));
                     }
                     if (vr.DiscordMutePressed) { vr.DiscordMutePressed = false; Discord.ToggleMute(); }
                     if (vr.DiscordDeafenPressed) { vr.DiscordDeafenPressed = false; Discord.ToggleDeafen(); }
                     if (vr.DiscordPresencePressed) { vr.DiscordPresencePressed = false; UiRequests.Enqueue("presence"); }
-                    // port taken (e.g. by XSOverlay)? try again every 10 s, so OSC Stats takes over once it's free
+                    // port taken by another app? try again every 10 s, so OSC Stats can take over once it is free
                     if (cfg.DiscordPopups && !Popups.Running && DateTime.Now >= nextPopupRetry)
                     {
                         nextPopupRetry = DateTime.Now.AddSeconds(10);
@@ -348,12 +562,18 @@ namespace OscStats
                         if (!vr.PopupShowing)
                         {
                             Popup next = null;
-                            lock (Popups.Incoming) if (Popups.Incoming.Count > 0) next = Popups.Incoming.Dequeue();
+                            lock (Popups.Incoming)
+                                while (Popups.Incoming.Count > 0)
+                                {
+                                    Popup candidate = Popups.Incoming.Dequeue();
+                                    if (!candidate.Music || cfg.NowPlayingOverlay) { next = candidate; break; }
+                                }
                             if (next != null) try { vr.ShowPopup(next); } catch (Exception e) { Log("Popup failed: " + e.Message); }
                         }
                     }
                     else lock (Popups.Incoming) Popups.Incoming.Clear();
 
+                    if (!Discord.Enabled) uiPtt = false;
                     Discord.Update(VrchatStatus == "Running · VR", vr.Connected);
                     Discord.Ptt(uiPtt || vr.DiscordPttDown);
 
@@ -381,14 +601,16 @@ namespace OscStats
                         string act;
                         while ((act = NextDashAction(vr)) != null)
                         {
-                            if (act == "chatbox") ChatboxOn = !ChatboxOn;
-                            else if (act == "overlay") vr.SetVisible(!vr.Visible);
+                            if (act == "chatbox") ToggleChatboxPreference();
+                            else if (act == "overlay") SetOverlayPreference(vr, cfg, !(cfg.OverlayEnabled ? vr.Visible : cfg.OverlayStartVisible));
                             else if (act == "pause") vr.PauseForChatPressed = true;
-                            else if (act == "move") vr.CycleAttach();
+                            else if (act == "move") { vr.CycleAttach(); SaveOverlayAttachment(vr); }
+                            else if (act.StartsWith(TrackerPowerOffAction, StringComparison.Ordinal)) PowerOffTracker(vr, act.Substring(TrackerPowerOffAction.Length));
                             else if (act == "autolaunch") vr.SetAutoLaunch(!vr.AutoLaunch);
                             else if (act == "quit") QuitRequested = true;
                             else if (act == "bindings") vr.OpenBindingUI(false);
-                            else if (act.StartsWith("attach:")) { vr.SetAttach(act.Substring(7)); Log("Overlay attached to " + vr.Attach); }
+                            else if (act == "desktop:view") vr.ShowDesktop();
+                            else if (act.StartsWith("attach:")) { vr.SetAttach(act.Substring(7)); SaveOverlayAttachment(vr); }
                             else if (act == "discord:mute") Discord.ToggleMute();
                             else if (act == "discord:deafen") Discord.ToggleDeafen();
                             else if (act == "discord:reset") Discord.ResetState();
@@ -396,28 +618,20 @@ namespace OscStats
                             else if (act == "discord:ptt:set:0") Discord.SetPushToTalk(false);
                             else if (act == "chat:status:next") Chat.NextStatus();
                             else if (act == "space:reset") Space.RequestReset();
-                            else if (act == "space:fixfloor") Space.RequestFixFloor();
-                            else if (act == "space:heightcal") Space.RequestHeightCal();
-                            else if (act.StartsWith("dash:cal:height:"))
-                            {
-                                int centimeters;
-                                if (int.TryParse(act.Substring(16), out centimeters))
-                                {
-                                    centimeters += 50;
-                                    Space.SetCalibratedHeightCentimeters(centimeters);
-                                    UiRequests.Enqueue("playspace:calibratedHeight:" + centimeters);
-                                }
-                            }
+                            else if (act == "space:fixfloor" || act == "space:heightcal") UiRequests.Enqueue("dash:" + act);
                             else if (act == "space:bedmeasure") Space.RequestBedMeasure();
                             else if (act == "vrc:rejoin") Vrc.RequestRejoin();
+                            else if (act.StartsWith("games:", StringComparison.Ordinal)) Games.Request(act);
                             else if (act == "test-popup") Popups.Handle("{\"command\":\"SendNotification\",\"jsonData\":\"{\\\"title\\\":\\\"OSC Stats\\\",\\\"content\\\":\\\"This is how Discord messages will pop up in VR.\\\",\\\"timeout\\\":5}\"}", false);
-                            else if (act == "cal:calibrate") { if (Calibration.Busy) Calibration.RequestCancel(); else Calibration.RequestCalibrate(); }
+                            else if (act == "cal:calibrate") UiRequests.Enqueue("dash:cal:calibrate");
                             else if (act == "cal:clear") Calibration.RequestClear();
+                            else if (act == "tracking:drag:install") InstallSpaceDragDriver();
+                            else if (act == "tracking:space:install") InstallCalibrationDriver();
                             else UiRequests.Enqueue(act); // mode:..., module:N, dash:... (settings: saved by the window)
                             vr.Dash.Dirty = true;
                         }
                         vr.Dash.Tick();
-                        if (vr.DashboardOpen && (vr.Dash.Dirty || DateTime.Now >= nextDash))
+                        if ((vr.DashboardOpen || vr.DesktopActive) && (vr.Dash.Dirty || DateTime.Now >= nextDash))
                         {
                             nextDash = DateTime.Now.AddSeconds(1);
                             DashState ds = BuildDash(cfg, vr, guard, values);
@@ -478,14 +692,15 @@ namespace OscStats
                         Track om = nowPlaying.Other;
                         PutTrack(values, "music", "Artist", om);
                         values["musicApp"] = om == null ? null : om.App;
-                        QueueMusicPopup(nowPlaying.Spotify, nowPlaying.YouTube, nowPlaying.SoundCloud, om);
+                        QueueMusicPopup(cfg.NowPlayingOverlay, nowPlaying.Spotify, nowPlaying.YouTube, nowPlaying.SoundCloud, om);
+                        Track replay = nowPlaying.ScoreSaberReplay;
+                        if (replay == null) lastReplayPopup = null;
+                        else QueueMusicPopup(cfg.NowPlayingOverlay, replay, replay.App, ref lastReplayPopup);
 
                         // video loaded in an in-game video player (from VRChat's log)
                         vrcVideo.Enabled = cfg.ModuleIds.Contains("vrcvideo") && cfg.ModuleEnabled[cfg.ModuleIds.IndexOf("vrcvideo")];
                         // the instance you're in (from VRChat's log + VRChat's world API for the player limit)
-                        // also tracked whenever the VRChat tab needs it (crash relaunch, invites), even with the card off
-                        vrcVideo.InstanceEnabled = cfg.ModuleIds.Contains("instance") && cfg.ModuleEnabled[cfg.ModuleIds.IndexOf("instance")] ||
-                                                   cfg.VrcRelaunch || cfg.VrcAutoInvite || cfg.VrcAcceptInvites;
+                        // The Games tab needs the current instance even when the stats card is disabled.
                         InstanceInfo inst = vrcVideo.Instance;
                         values["worldName"] = inst == null ? null : NowPlaying.Clip(inst.WorldName ?? "", 40);
                         values["instanceType"] = inst == null ? null : inst.Type;
@@ -564,18 +779,15 @@ namespace OscStats
                         vr.Draw(OverlayPreview);
                     }
 
-                    // Chat tab: what you said (or typed), maybe translated; stats wait while it's shown
-                    string say = Chat.TakePending();
-                    if (say != null) pendingSay = say;
-                    if (Chat.Typing != typingSent && chatOn) { typingSent = Chat.Typing; osc.Typing(typingSent); }
+                    // Chat tab: typed messages are held before stats resume.
+                    if (chatOn && pendingSay == null) pendingSay = Chat.TakePending();
                     if (pendingSay != null && chatOn && (now - lastChatSend).TotalMilliseconds >= 1600)
                     {
                         osc.Chatbox(Clip(pendingSay));
-                        if (typingSent) { osc.Typing(false); typingSent = false; }
                         pendingSay = null;
                         chatboxShowing = true;
                         lastChatSend = DateTime.Now;
-                        nextChat = now.AddSeconds(cfg.SpeechHoldSeconds);   // stats come back after this
+                        nextChat = now.AddSeconds(cfg.TypedChatHoldSeconds);   // stats come back after this
                     }
 
                     if (cfg.ChatboxEnabled && chatOn && !guard.Paused && now >= nextChat)
@@ -587,11 +799,13 @@ namespace OscStats
                     }
                     // switching to overlay-only (or pausing) leaves the chatbox as it is: no empty message, VRChat hides it on its own
 
-                    Thread.Sleep(50);
+                    if (vr.DesktopActive) vr.PaceDesktop(Config.DesktopFpsLimit(Vrc.Api.UserId));
+                    else Thread.Sleep(vr.KeyboardDragging || (cfg.OverlayLowLatency && vr.Dash.KeyboardFocused && vr.DashboardOpen) ? 16 : 50);
                 }
             }
             finally
             {
+                try { Space.Stop(); } catch { }
                 // Clear the chatbox on the way out. VRChat drops chatbox messages sent too quickly after the
                 // previous one, so wait until ~1.6 s after the last stats message first.
                 if (cfg.ClearChatboxOnExit && (chatboxShowing || lastChatSend != DateTime.MinValue))
@@ -602,13 +816,15 @@ namespace OscStats
                     Thread.Sleep(100);
                     Log("Chatbox cleared.");
                 }
-                try { Space.Stop(); } catch { }   // puts your real playspace back
                 EtwFps.Stop();
                 vd.Shutdown();
                 vrcUsage.Dispose();
+                appUsage.Dispose();
                 try { Discord.Shutdown(); } catch { }
+                try { Twitch.Dispose(); } catch { }
                 try { Popups.Stop(); } catch { }
                 try { Presence.Shutdown(); } catch { }   // remove the activity from your profile
+                Vrc.Stop();
                 vr.Dispose();
                 gpu.Dispose();
                 cpuRam.Dispose();
@@ -620,6 +836,9 @@ namespace OscStats
         DateTime nextDash = DateTime.MinValue;
         DateTime lastChatSend = DateTime.MinValue;
         readonly ProcessUsage vrcUsage = new ProcessUsage();
+        readonly ProcessUsage appUsage = new ProcessUsage();
+        DateTime nextAppUsage = DateTime.MinValue;
+        int appPid;
         readonly NowPlaying nowPlaying = new NowPlaying();
         readonly VrcVideo vrcVideo = new VrcVideo();
         int avgPid; double fpsSum; long fpsCount;
@@ -641,26 +860,42 @@ namespace OscStats
             }
         }
         bool nowPlayingStarted;
-        string lastPopupTrack;
+        string lastPopupTrack, lastReplayPopup;
 
-        // Show the active media session briefly when its song changes. This uses the same popup queue and
-        // SteamVR overlay as Discord notifications, so it automatically follows the Discord popup position.
-        void QueueMusicPopup(Track spotify, Track youtube, Track soundcloud, Track other)
+        // Show the active media session briefly when its song changes.
+        void QueueMusicPopup(bool enabled, Track spotify, Track youtube, Track soundcloud, Track other)
         {
             Track t = spotify ?? youtube ?? soundcloud ?? other;
-            if (t == null || string.IsNullOrWhiteSpace(t.Title)) return;
+            if (t == null) return;
             string app = spotify != null ? "Spotify" : youtube != null ? "YouTube" :
-                         soundcloud != null ? "SoundCloud" : (string.IsNullOrWhiteSpace(t.App) ? "Music" : t.App);
+                         soundcloud != null ? "SoundCloud" : t.App;
+            QueueMusicPopup(enabled, t, app, ref lastPopupTrack);
+        }
+
+        void QueueMusicPopup(bool enabled, Track t, string app, ref string lastTrack)
+        {
+            if (string.IsNullOrWhiteSpace(t.Title)) return;
             string key = app + "\n" + t.Title.Trim() + "\n" + (t.Artist ?? "").Trim();
-            if (string.Equals(key, lastPopupTrack, StringComparison.Ordinal)) return;
-            lastPopupTrack = key;
+            if (string.Equals(key, lastTrack, StringComparison.Ordinal)) return;
+            lastTrack = key;
+            if (!enabled) return;
 
             string content = t.Title.Trim();
             if (!string.IsNullOrWhiteSpace(t.Artist)) content += " — " + t.Artist.Trim();
-            Popup p = new Popup { Title = "Now playing · " + app, Content = content, Icon = t.Art, Music = true, Seconds = 4 };
+            string heading = string.IsNullOrWhiteSpace(app) ? "Now playing" : "Now playing · " + app;
+            EnqueueMusicPopup(new Popup { Title = heading, Content = content, Icon = t.Art, Music = true, Seconds = 4 });
+        }
+
+        internal void PreviewNowPlaying()
+        {
+            EnqueueMusicPopup(new Popup { Title = "Now playing", Content = "Sample track · Sample artist", Music = true, Seconds = 12 });
+        }
+
+        void EnqueueMusicPopup(Popup popup)
+        {
             lock (Popups.Incoming)
             {
-                Popups.Incoming.Enqueue(p);
+                Popups.Incoming.Enqueue(popup);
                 while (Popups.Incoming.Count > 10) Popups.Incoming.Dequeue();
             }
         }
@@ -681,9 +916,46 @@ namespace OscStats
             lock (vr.Dash.Actions) return vr.Dash.Actions.Count > 0 ? vr.Dash.Actions.Dequeue() : null;
         }
 
+        void UpdateSleep(Config cfg, VrOverlay vr)
+        {
+            DateTime now = DateTime.UtcNow;
+            if (now >= nextSleepSample)
+            {
+                nextSleepSample = now.AddSeconds(1);
+                bool enabled = cfg.VrcSleepEnabled && Vrc.Running;
+                var pose = new Valve.VR.HmdMatrix34_t();
+                bool tracked = enabled && vr.Connected && vr.TryHeadPose(out pose);
+                sleepMonitor.Tick(now, enabled, tracked, pose, cfg.VrcSleepIdleMinutes, cfg.VrcSleepWakeSeconds);
+            }
+            bool? answer = vr.UpdateIdlePrompt(sleepMonitor.Prompt);
+            if (answer.HasValue) sleepMonitor.Answer(answer.Value, now);
+            Vrc.Sleeping = sleepMonitor.Sleeping;
+        }
+
         DashState BuildDash(Config cfg, VrOverlay vr, ChatGuard guard, Dictionary<string, string> values)
         {
             DashState s = new DashState();
+            s.PreferredTabs = cfg.PreferredTabs;
+            s.DesktopMaxFps = Config.DesktopFpsLimit(Vrc.Api.UserId);
+            s.DesktopFps = Math.Min(s.DesktopMaxFps, cfg.DesktopRefreshRate);
+            s.DesktopAdmin = cfg.DesktopAdmin;
+            s.SleepEnabled = cfg.VrcSleepEnabled; s.SleepStatusEnabled = cfg.VrcSleepAutoStatus; s.SleepMute = cfg.VrcSleepMute;
+            s.IdleMinutes = cfg.VrcSleepIdleMinutes; s.WakeSeconds = cfg.VrcSleepWakeSeconds;
+            s.SleepColor = VrcSleepMonitor.StatusIndex(cfg.VrcSleepStatus);
+            s.AutoAvatar = cfg.VrcAutoAvatar; s.ExitAvatar = cfg.VrcExitAvatar; s.VrcAutomationStatus = Vrc.AutomationStatus;
+            s.SafetyPresets = cfg.VrcSafetyPresets; s.SelectedSafetyPreset = cfg.VrcSelectedSafetyPreset; s.SafetyStatus = Vrc.SafetyStatus;
+            DateTime now = DateTime.UtcNow;
+            if (now >= nextAppUsage)
+            {
+                nextAppUsage = now.AddSeconds(1);
+                if (appPid == 0)
+                    using (Process current = Process.GetCurrentProcess()) appPid = current.Id;
+                appUsage.Sample(appPid);
+            }
+            s.AppCpu = appUsage.Cpu; s.AppGpu = appUsage.Gpu;
+            s.AppVram = appUsage.VramGb; s.AppRam = appUsage.RamGb;
+            s.OscStatus = Vrc.Traffic.Status(ChatboxOn || cfg.VrcHeightOn,
+                cfg.VrcAvatarOsc || cfg.VrcOscQuery || cfg.VrcHeightOn, Vrc.Avatar.Listening);
             s.ChatboxOn = ChatboxOn; s.OverlayVisible = vr.Visible; s.Paused = guard.Paused;
             s.AutoLaunch = vr.AutoLaunch; s.AutoLaunchKnown = vr.AutoLaunchKnown;
             s.OutputMode = cfg.OutputMode; s.Attach = vr.Attach;
@@ -703,58 +975,80 @@ namespace OscStats
             s.SmoothOn = cfg.SmoothingOn; s.SmoothHmd = cfg.SmoothHmd; s.SmoothCtrl = cfg.SmoothControllers; s.SmoothTrk = cfg.SmoothTrackers;
             s.SmoothStatus = SmoothingStatus ?? "";
             s.CalStatus = Calibration.Status ?? ""; s.CalBusy = Calibration.Busy;
+            s.CalQuick = Calibration.QuickActive;
+            s.CalOffsetSystem = Calibration.EditOffsetSystem(cfg.CalTargetSystem, cfg.CalTargetSerial);
+            s.CalOffset = M.CalibrationOffset(cfg.CalT, cfg.CalQ);
             s.CalEnabled = cfg.CalEnabled; s.CalContinuous = cfg.CalContinuous; s.CalHide = cfg.CalHideTarget;
             s.CalCheck = cfg.CalCheckSeconds; s.CalMm = cfg.CalRecalMm;
+            s.CalQuickContactCm = cfg.CalQuickContactCm;
             // colors
-            s.ColAccent = cfg.ColAccent; s.ColBg = cfg.ColBg; s.ColCard = cfg.ColCard; s.ColText = cfg.ColText;
+            s.ColAccent = cfg.ColAccent; s.ColBg = cfg.ColBg; s.ColCard = cfg.ColCard; s.ColText = cfg.ColText; s.LightTheme = cfg.LightTheme;
+            s.KeyboardLayout = cfg.KeyboardLayout; s.KeyboardScale = cfg.KeyboardScale; s.KeyboardColor = cfg.KeyboardColor;
+            s.OverlayRenderScale = cfg.OverlayRenderScale; s.OverlayAntialiasing = cfg.OverlayAntialiasing; s.OverlayLowLatency = cfg.OverlayLowLatency;
+            s.OverlayProfiles = cfg.OverlayProfiles;
+            s.KeyboardRotation = cfg.KeyboardRotation;
+            s.KeyboardOffset = cfg.KeyboardOffset; s.KeyboardSavedPin = cfg.KeyboardPinned;
             // Overlay
             s.OvFit = cfg.OverlayFitToText;
             s.OvOpacity = (int)Math.Round(cfg.OverlayOpacity * 100);
             Config.Placement pl;
             s.OvWidth = cfg.Placements.TryGetValue(vr.Attach, out pl) ? pl.Width : 0.17;
             s.OverlayPreview = OverlayPreview ?? "";
+            s.NowPlayingOverlay = cfg.NowPlayingOverlay;
+            s.NowPlayingPlacement = cfg.NowPlayingPlacement;
             // Devices
             s.Devices = DeviceList;
+            s.TrackerPowerStatus = TrackerPowerStatus;
             s.BatShow = cfg.BatteryOverlay; s.BatRight = cfg.BatteryAttach == "rightHand";
             s.BatLow = cfg.BatteryLowWarning > 0; s.BatWarn = cfg.BatteryWarnPercent;
             // Discord
             s.DcMuted = Discord.Muted; s.DcDeafened = Discord.Deafened; s.DcPttActive = Discord.PttActive; s.DcTalking = Discord.Talking;
             s.DcPtt = cfg.DiscordManualPtt; s.DcAutoPtt = cfg.DiscordAutoPtt; s.DcPttFollowsSteamVr = cfg.DiscordPttFollowsSteamVr;
             s.DcPopups = cfg.DiscordPopups; s.DcEmotes = cfg.PopupEmoteLookup; s.DcRpc = cfg.RpcEnabled;
+            s.DcVoiceEnabled = Discord.Enabled;
             s.DcVoiceStatus = Discord.Status ?? "";
             s.DcPopupStatus = "Popups: " + (Popups.Status ?? "");
             // Chat
-            s.ChatListen = cfg.ChatListen; s.ChatToChatbox = cfg.ChatToChatbox; s.ChatTranslate = cfg.Translate;
-            // microphones for the VR panel's dropdown (re-scanned every 5 s while the panel is open)
-            if (DateTime.Now >= nextMicScan) { nextMicScan = DateTime.Now.AddSeconds(5); try { micNames = Mics.List().ConvertAll(m => m.Name); } catch { } }
-            s.ChatMics = new List<string> { "Windows default" }; s.ChatMics.AddRange(micNames);
-            s.ChatTo = Langs.Name(cfg.TransTo); s.ChatMic = string.IsNullOrEmpty(cfg.ChatMic) ? "Windows default" : cfg.ChatMic; s.ChatSpeechStatus = Chat.Speech.Status ?? ""; s.ChatPartial = Chat.Partial ?? "";
-            foreach (string[] p in Translator.Providers) if (p[0] == cfg.TransProvider) s.ChatProvider = p[1].Split(' ')[0];
             List<ChatLine> hist = Chat.History();
-            for (int i = Math.Max(0, hist.Count - 6); i < hist.Count; i++)
-                s.ChatLines.Add(hist[i].Text + (string.IsNullOrEmpty(hist[i].Translation) ? "" : "  →  " + hist[i].Translation));
-            s.StatusOn = cfg.StatusOn; s.StatusNow = Chat.CurrentStatus(cfg) ?? ""; s.StatusSeconds = cfg.StatusSeconds; s.SpeechConf = (int)Math.Round(cfg.SpeechMinConfidence * 100);
-            s.StatusCount = cfg.StatusMessages.FindAll(m => m.Trim().Length > 0).Count;
+            for (int i = Math.Max(0, hist.Count - 6); i < hist.Count; i++) s.ChatLines.Add(hist[i].Text);
+            s.StatusOn = cfg.StatusOn; s.StatusNow = Chat.CurrentStatus(cfg) ?? ""; s.StatusSeconds = cfg.StatusSeconds;
             // Playspace
             s.SpDrag = cfg.DragEnabled; s.SpGravity = cfg.GravityOn; s.SpHideBoundary = cfg.HideBoundary; s.SpCenter = cfg.MarkCenter;
             s.SpSens = cfg.DragSensitivity; s.SpGrav = cfg.Gravity; s.SpBed = cfg.BedOn; s.SpBedH = cfg.BedHeight; s.SpStatus = Space.Status ?? ""; s.SpFloor = Space.FixFloorStatus ?? "";
             s.SpMeasuredHeight = Space.CalibratedHeightCentimeters < 0 ? double.NaN : Space.CalibratedHeightCentimeters / 100.0;
             s.SpCalActive = Space.FloorCalibrationActive; s.SpTriggerDetected = Space.FloorTriggerDetected; s.SpStandPhase = Space.FloorStandPhase; s.SpCalProgress = Space.FloorCalibrationProgress;
             s.SpAutoHeight = cfg.AutoHeightCalibration;
+            s.SpHeightOffset = Playspace.ManualFloorOffset(cfg);
+            s.SpBothFloor = cfg.FloorUseBothControllers; s.SpCapturingBoth = Space.FloorUsesBothControllers;
             // VRChat
             s.VcRelaunch = cfg.VrcRelaunch; s.VcRelaunchStatus = Vrc.RelaunchStatus ?? ""; s.VcLastWorld = Vrc.LastWorld ?? "";
+            s.GamesBusy = Games.Busy; s.GamesStatus = Games.Status;
+            s.GameSteamVrRunning = Games.SteamVrRunning; s.GameVrChatRunning = Games.VrChatRunning; s.GameBeatSaberRunning = Games.BeatSaberRunning;
             s.VcHeightOn = cfg.VrcHeightOn; s.VcHeightMeters = cfg.VrcHeightMeters;
             s.VcAvatar = cfg.VrcAvatarOsc; s.VcEye = Vrc.Avatar.EyeHeight; s.VcAvatarStatus = Vrc.Avatar.Status ?? "";
+            s.VrcFaceStatus = Vrc.FaceTrackingStatus;
             s.VcAccount = Vrc.Api.Status ?? ""; s.VcLoggedIn = Vrc.Api.LoggedIn;
             s.VcAutoInvite = cfg.VrcAutoInvite; s.VcReply = cfg.VrcReplyOthers; s.VcAccept = cfg.VrcAcceptInvites; s.VcInviteStatus = Vrc.Api.InviteStatus ?? "";
-            s.VcWhitelistCount = cfg.VrcWhitelist.FindAll(w => w.Trim().Length > 0).Count;
             string friendUser = Vrc.Api.UserId ?? "";
+            s.VcUserId = friendUser;
+            s.VcSavedAccounts = Vrc.Api.SavedAccounts;
+            if (vr.Dash.RosterOpen)
+            {
+                InstanceInfo room = CurrentInstance;
+                s.RosterPlayers = InstanceRoster();
+                s.RosterWorld = room == null ? "" : room.WorldName ?? "";
+                s.RosterPlayerId = RosterPlayerId;
+                s.RosterPlayer = RosterProfile;
+                s.RosterStatus = RosterStatus;
+            }
+            List<string> activeWhitelist = cfg.VrcWhitelistFor(Vrc.Api.UserId, Vrc.Api.LegacyWhitelistOwner);
+            s.VcWhitelistCount = activeWhitelist.FindAll(w => w.Trim().Length > 0).Count;
             if (friendUser != dashFriendUser)
             {
                 dashFriendUser = friendUser; dashFriends = new List<KeyValuePair<string, string>>(); nextFriendScan = DateTime.MinValue;
                 dashFriendsStatus = friendUser.Length == 0 ? "Log in on the desktop VRChat tab to load friends" : "Open the list to load your VRChat friends";
             }
-            if (vr.Dash.FriendsMenuOpen) s.VcWhitelist = new List<string>(cfg.VrcWhitelist);
+            if (vr.Dash.FriendsMenuOpen || vr.Dash.RosterOpen) s.VcWhitelist = new List<string>(activeWhitelist);
             if (vr.Dash.FriendsMenuOpen && s.VcLoggedIn && DateTime.Now >= nextFriendScan && Interlocked.CompareExchange(ref friendScanBusy, 1, 0) == 0)
             {
                 nextFriendScan = DateTime.Now.AddMinutes(5);
@@ -779,19 +1073,50 @@ namespace OscStats
             {
                 if (s.VcLoggedIn) foreach (KeyValuePair<string, string> f in dashFriends) s.VcFriends.Add(f.Key + "|" + f.Value);
                 // Keep older or no-longer-friended whitelist entries visible so they can be removed in VR.
-                foreach (string entry in cfg.VrcWhitelist)
+                foreach (string entry in activeWhitelist)
                     if (!s.VcFriends.Exists(x => WhitelistEntryMatches(x, entry))) s.VcFriends.Add(entry);
             }
             s.VcFriendsStatus = s.VcLoggedIn ? dashFriendsStatus : "Log in on the desktop VRChat tab to load friends";
             // Options
             s.CheckUpdates = cfg.AutoUpdates; s.Version = Updater.CurrentText; s.UpdateStatus = UpdateStatus ?? "";
+            s.SpaceDragDriverInstalled = SpaceDragDriver.Installed;
+            s.CalibrationDriverInstalled = SpaceCalibrator.ManagedInstalled;
+            s.ExternalCalibrationDriver = SpaceCalibrator.ExternalInstalled;
+            s.InstallingDriver = InstallingDriver;
+            s.DriverInstallStatus = DriverInstallStatus;
             s.UpdatePrompt = UpdatePromptVisible; s.UpdateTag = UpdatePromptTag ?? ""; s.UpdateNotes = UpdatePromptNotes ?? "";
             s.LossOn = cfg.LossPrediction; s.LossStrength = cfg.LossStrength; s.LossStatus = Calibration.DriverFound ? (Calibration.LossStatus ?? "") : "Needs Space Calibrator's driver";
+            s.CalRefSerial = cfg.CalRefSerial; s.CalTargetSerial = cfg.CalTargetSerial;
+            s.CalRef = CalDevice.OfflineName(s.CalRefSerial, cfg.DeviceAlias(s.CalRefSerial));
+            s.CalTarget = CalDevice.OfflineName(s.CalTargetSerial, cfg.DeviceAlias(s.CalTargetSerial));
+            string headsetSystem = Calibration.HmdSystem;
             foreach (CalDevice d in Calibration.Devices)
             {
-                if (d.Serial == cfg.CalRefSerial) s.CalRef = d.Name;
-                if (d.Serial == cfg.CalTargetSerial) s.CalTarget = d.Name;
+                if (d.IsTracker && !string.IsNullOrEmpty(d.Serial)) s.CalTrackers.Add(d);
+                if (d.CanCalibrate(headsetSystem, true))
+                {
+                    s.CalReferences.Add(d);
+                    if (d.Serial == s.CalRefSerial) s.CalRef = d.DisplayName;
+                }
+                else if (d.CanCalibrate(headsetSystem, false))
+                {
+                    s.CalTargets.Add(d);
+                    if (d.Serial == s.CalTargetSerial) s.CalTarget = d.DisplayName;
+                }
             }
+            s.Twitch = Twitch.State;
+            s.StreamOverlay = cfg.TwitchOverlay;
+            s.StreamAttach = cfg.TwitchAttach;
+            s.StreamPlacement = cfg.TwitchPlacement;
+            s.StreamHeight = cfg.TwitchHeight;
+            s.StreamAlertPopups = cfg.TwitchAlertPopups;
+            s.StreamFont = cfg.TwitchFontName;
+            s.StreamFontSize = cfg.TwitchFontSize;
+            s.StreamBackgroundOpacity = cfg.TwitchBackgroundOpacity;
+            s.StreamChannel = cfg.TwitchChannel;
+            s.StreamModerationStatus = Twitch.ModerationStatus;
+            s.StreamRoleAccess = Twitch.RoleAccess;
+            s.StreamRedeemAuthorization = Twitch.NeedsRedeemPermission;
             return s;
         }
 

@@ -1,7 +1,7 @@
 OSC Stats includes or uses the following third-party work.
 
 ------------------------------------------------------------------------------
-OpenVR SDK (src/openvr_api.cs, src/openvr_api.dll - built into OscStats.exe)
+OpenVR SDK (C# bindings, client DLL and native Space Drag driver)
 https://github.com/ValveSoftware/openvr
 ------------------------------------------------------------------------------
 Copyright (c) 2015, Valve Corporation
@@ -57,7 +57,8 @@ Online services used at runtime (no code included)
 ------------------------------------------------------------------------------
 SteamVR drivers used through their public interfaces (installed separately; no code included)
 ------------------------------------------------------------------------------
-- Space Calibrator 1.5 driver (hyblocker/OpenVR-SpaceCalibrator): OSC Stats reads
-  poses from and sends device offsets to its driver; the calibration code is
-  OSC Stats' own.
+- Space Calibrator protocol 4 driver: OSC Stats reads poses and sends device
+  offsets. The separate distribution is based on hyblocker's 1.5.1 release of
+  pushrax's OpenVR Space Calibrator.
+  https://github.com/darkwolfie37/OpenVR-SpaceCalibrator
 - OpenVR-SmoothTracking driver: OSC Stats sends it the smoothing values.

@@ -1,6 +1,8 @@
 # OSC Stats
 
-A VRChat companion for Windows. It shows your **fps**, hardware stats and what you're doing in the VRChat chatbox, in a SteamVR overlay, or both. It also brings Discord controls and popups, your SteamVR devices' battery, tracking smoothing and calibration, playspace tools, and speech-to-text with translation into VR. Everything is set up in one settings window.
+A VRChat companion for Windows. It shows FPS, hardware stats and activity in the VRChat chatbox and SteamVR overlay. It also includes desktop interaction in VR, Discord controls, battery monitoring, tracking calibration and playspace tools.
+
+[What's new in OSC Stats 1.3.5](RELEASE_NOTES_1.3.5.md)
 
 ## Features
 
@@ -19,8 +21,8 @@ A VRChat companion for Windows. It shows your **fps**, hardware stats and what y
   - an option to start with SteamVR
 - **Discord:**
   - mute, deafen and push-to-talk from your controllers (auto push-to-talk in VR)
-  - Discord **message and call popups in VR** through Vesktop's XSOverlay add-on, without needing XSOverlay. Popups show profile pictures, emoji and custom emotes, and their position is adjustable.
-  - When media changes, an OVR Toolkit-style **now-playing popup** briefly shows its album art, title, artist and player in the same adjustable popup position.
+  - Discord **message and call popups in VR** through native SteamVR overlays, without XSOverlay or another popup app. Popups show profile pictures, emoji and custom emotes, and their position is adjustable.
+- **Now Playing overlay:** shows media changes and ScoreSaber browser replays. Turn it on or off and adjust its position and rotation under **Overlay → Now Playing**. Existing installs start with their previous popup position and rotation.
   - **Rich Presence** with your world, instance and fps
 - **Devices and battery:** the battery of your headset and every controller and tracker (no limit), on a **wrist-watch overlay** (left or right hand) with **low-battery popups** at a % you choose (5–25%). Rename or hide each device from desktop or VR; the overlay stays hidden when no enabled device has battery data.
 - **Tracking:**
@@ -28,22 +30,21 @@ A VRChat companion for Windows. It shows your **fps**, hardware stats and what y
   - **Space calibration** built in, for mixing tracking systems (like Lighthouse trackers with a Quest). It can run **continuously**, check every few seconds, and **recalibrate on its own** when it drifts too far.
   - **Hides the calibration tracker** from VRChat and other games, so it can't be picked in full-body calibration
   - **Tracking Estimation** estimates where trackers move while tracking is lost, instead of letting them freeze or fly off, with a **strength** slider
-- **Playspace** (like OVR Advanced Settings, made from scratch):
-  - **space drag** with a sensitivity slider (up to 12×), and **reset**
+- **Playspace**:
+  - **space drag** with a sensitivity slider (up to 20×), and **reset**
   - **gravity** with a strength slider, a **height adjustment** in meters (up or down), and a **bed height** for lying in bed
   - **fix floor**, **height calibration** (controller on the floor, stand up straight), **hide the boundary**, and **mark the center** of your playspace
 - **Chat:**
-  - **speech to text** into the chatbox using Microsoft online speech recognition (with a Windows offline fallback), with a mic dropdown in the window and in VR and a typing bubble
-  - **offline accuracy** tools: mic auto gain, an accuracy filter, your own words and phrases, and Windows voice training
-  - a **translator** (MyMemory for free, DeepL or LibreTranslate) with 32 languages
-  - a **transcript** of the session
+  - **typed messages** and a session transcript on desktop and in SteamVR
   - **rotating chatbox status messages**
 - **VRChat:**
   - **crash relaunch** straight back into the instance you were in (VR or desktop, like before)
-  - **avatar height** (eye height) from VRChat's OSC, as a stat card too, and a native scaling slider from 0.05–10.00 metres in 0.01 m steps
+  - **avatar height** from VRChat's OSC, with an enforced 0.03–10.00 m target in 0.01 m steps
+  - **sleep detection**, optional status and microphone changes, an exit avatar and saved player safety presets
   - **auto invite**: pick friends from a searchable desktop list or the scrollable VR dropdown with check marks; they're invited as soon as they request one. Optional reply message for everyone else, and accepting invites from the list (VRChat login with 2FA)
 - **Your colors:** pick the accent, background, panel and text colors for the window and the VR panel.
-- **Every tab in VR:** the SteamVR dashboard panel has the same 9 tabs as the window.
+- **Every tab in VR:** the SteamVR dashboard includes **Games** for SteamVR, VRChat, and Beat Saber, **Stream** for Twitch chat and moderation, and **Input** for the OSC Stats keyboard.
+- **Desktop environment:** open **Desktop** in the SteamVR dashboard. Use **Settings** to return or **Pin in game** to keep the primary display available when the dashboard closes. Click a text field or use **Keyboard** to type. **Overlay Rendering → Desktop environment** controls resolution, antialiasing and the 30–144 FPS refresh target, which defaults to 60 FPS. The **Options** gear includes an optional administrator launch for interacting with elevated Windows apps.
 - **Updates:** automatically checks this repo's Releases and opens the same Accept / Decline prompt on desktop and in the SteamVR dashboard. Your settings are always kept.
 
 ## Screenshots
@@ -94,9 +95,9 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
    On quitting, the chatbox is cleared. The app waits about 1.5 s after the last stats message so VRChat doesn't drop the clear. That's the only time OSC Stats empties it, besides turning **Send to VRChat** off. Pausing for chatting or switching to overlay-only leaves whatever is in the chatbox alone, and VRChat hides it on its own.
 3. For desktop-mode FPS, click **Restart as administrator** in the window.
 
-**Building from source:** close the app and run `build.bat`. Nothing needs installing; it uses the C# compiler built into Windows. Each build also makes **`OSC Stats.zip`**, a fresh install package without a personal `config.json`, for a GitHub release. Bump the version in `src\Program.cs` first.
+**Building from source:** close the app and run `build.bat` with Visual Studio or Build Tools for Visual Studio (Desktop development with C++ and CMake). The build downloads a pinned OpenVR driver header on first use. Set `OPENVR_SDK` to an existing SDK to build offline. The app embeds the Space Drag driver, and the build also makes **`OSC Stats.zip`** and **`OSC Stats Setup.exe`** without a personal `config.json`. Bump the version in `src\Program.cs` before a release.
 
-`OscStats.exe` is all you need to copy. On startup it creates any missing files next to itself: `openvr_api.dll`, `actions.json` and `oscstats.vrmanifest` are built into the exe, and `config.json` gets default settings. It also offers to install LibreHardwareMonitor if it isn't there.
+`OscStats.exe` is all you need to copy. On startup it creates any missing files next to itself: `openvr_api.dll`, `actions.json` and `oscstats.vrmanifest` are built into the exe, and `config.json` gets default settings. If local hardware monitoring is enabled, OSC Stats starts an existing LibreHardwareMonitor installation in the tray.
 
 ## In VR
 
@@ -104,12 +105,14 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **STATS:** send to the chatbox, Chatbox / Overlay / Both, pause stats, the chatbox preview, and each stat on or off
   - **OVERLAY:** show the stats overlay, Head / L hand / R hand, fit to text, opacity and size − / +, and what the overlay shows. It is always invisible from behind.
   - **DEVICES:** every device's battery with a per-device switch, plus the battery overlay switch, wrist (left / right), low-battery popup and its % − / +
-  - **CHAT:** speech to text (listen, the **MIC** dropdown, send to chatbox, translate, target language), what you're saying and the last lines, the chatbox status messages, and the speech accuracy filter
-  - **TRACKING:** the smoothing sliders with **Reset 10 / 10 / 30**, **Tracking Estimation** and its explanation/strength slider, and the space calibration controls: **CHANGE** devices, **CALIBRATE (15 S)**, switches, **CHECK** / **LIMIT**, and **CLEAR CALIBRATION** (click twice)
-  - **PLAYSPACE:** space drag and sensitivity, gravity and strength, **RESET SPACE**, **FIX FLOOR**, **CALIBRATE HEIGHT**, calibrated-height 0.01 m slider (manual when automatic height calibration is off), **Bed Height** and **MEASURE**, hide the boundary and mark the center
+  - **CHAT:** type and send a message, view the session transcript, and change rotating status messages
+  - **TRACKING:** smoothing sliders, Tracking Estimation, and space calibration. The **Reference** and **Target** dropdowns use names from **Devices** and remember the selected pair across restarts and reconnects. OSC Stats starts one calibration at launch when both saved devices are tracking. Hold them together and slowly move and turn them during the 15-second capture.
+  - **PLAYSPACE:** space drag and sensitivity, gravity and strength, **RESET SPACE**, **FIX FLOOR**, **CALIBRATE HEIGHT**, **Use both controllers for the floor**, a **Calibrated standing height** slider from 0.50 to 2.50 m in 0.01 m steps, **Bed Height** and **MEASURE**, hide the boundary and mark the center
   - **VRCHAT:** crash relaunch and **REJOIN LAST INSTANCE**, avatar height with the **height slider**, and auto invite / reply / accept invites
   - **DISCORD:** **MUTE** / **DEAFEN**, the Push-to-talk switch controlling Discord RPC mode, auto push-to-talk in VR, Discord popups, custom emotes, Rich Presence, and a test popup
-  - **OPTIONS:** start with SteamVR, **Automatic updates** with an explanation and **Check for updates now**, SteamVR keybinds, version, and the accent color wheel
+  - **OPTIONS:** start with SteamVR, automatic updates, SteamVR keybinds, tracking drivers, and **Light mode**. Light mode is the default on desktop and in the SteamVR dashboard. Floating stats and battery overlays default to white text on black in light mode.
+  - **GAMES:** launch or restart VRChat and Beat Saber. **Restart SteamVR** waits for SteamVR to reconnect, then reopens VRChat if it was running and requests a rejoin when the instance address is available.
+  - **STREAM:** Twitch sign-in, recent chat, and the chat overlay. Attach it to your headset or either hand and adjust position, rotation, window scale, and font size. Pick the font family on the desktop.
 
   Changes made in VR are saved and show in the desktop window too.
 - **Start with SteamVR:** this switch (on the Overlay tab, or in the panel) is the same setting as SteamVR Settings → Startup / Shutdown → **Choose startup overlay apps** → OSC Stats. Changing it in either place updates the other.
@@ -124,6 +127,9 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **▲ ▼** change the order.
   - **CUSTOMIZE** lets you set a custom name, the chatbox line and a separate overlay line. Click a `{placeholder}` chip to insert it.
   - The top card picks the output: Chatbox, Overlay or Both.
+- **Options** opens from the accent-colored gear in the upper-right corner of the desktop window and the SteamVR dashboard.
+- The SteamVR dashboard header shows OSC Stats' CPU and GPU usage, dedicated VRAM, and RAM. These readings stay in the dashboard.
+- **OSC Send** and **Receive** in the SteamVR header show recent traffic over five seconds. Send counts packets accepted by the local UDP socket.
 - **Overlay**: visibility, default position (head, left hand, right hand), live position and size editing with sliders (negative and positive, 0 in the middle; double-click a slider for 0), font, colors, opacity, and keybind help.
 - **Devices**: the battery of every SteamVR device (headset, controllers, trackers), plus a separate **battery overlay** in your headset.
   - The overlay shows each device's name, a colored bar (green, yellow under 50%, red under 20%, blue while charging) and its %.
@@ -136,25 +142,30 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - There's no limit on how many devices are listed: the headset, every controller and every tracker always show, and the overlay grows to fit. A device SteamVR gives no battery for (for example Quest controllers through Virtual Desktop at times) shows "—" until it does; switch it off in the list to hide it.
   - Wireless headsets (Quest via Virtual Desktop, Pico) report their battery, and wired ones don't. Switch the headset off in the list to leave it out.
 - **Tracking**:
-  - **Smooth tracking**: three sliders (0–100) for the headset, controllers and trackers. They're sent live to the OpenVR-SmoothTracking SteamVR driver, which must be installed. Higher = smoother, with a little more lag. Defaults are 10 / 10 / 30, and **Reset** goes back to them. OSC Stats keeps the SmoothTracking app's own settings in step. Turn **Smoothing from OSC Stats** off to manage it with that app instead.
+  - **Smooth tracking**: three sliders (0–100) for the headset, controllers and trackers. OSC Stats sends those values to the OpenVR-SmoothTracking driver and updates its settings. Higher values smooth more with a little more lag. **Reset** restores 10 / 10 / 30.
   - **Tracking Estimation** (off by default, with an **Estimation strength** slider 0–100%): when a tracker loses tracking, OSC Stats estimates where it moves instead of letting it freeze or fly off. Hover the **?** in VR for a reminder. Games see the estimate until tracking returns. Needs Space Calibrator's SteamVR driver.
-  - **Space calibration**: lines up devices from a second tracking system, such as Lighthouse / Tundra trackers, with your headset's system, such as a Quest through Virtual Desktop. OSC Stats does the calibration itself and needs only the SteamVR driver that comes with [Space Calibrator](https://store.steampowered.com/app/3368750/) 1.5 (free on Steam). Close Space Calibrator's own app while using this.
+  - **Space calibration**: lines up devices from a second tracking system, such as Lighthouse / Tundra trackers, with your headset's system, such as a Quest through Virtual Desktop. OSC Stats can use an existing Space Calibrator protocol 4 driver. On desktop or in VR, open **Options → Tracking drivers** and choose **Check existing driver** to see its status. If you don't have a driver, choose **Install driver** to download and register the OSC Stats fork, then start or restart SteamVR. Close the Space Calibrator app while OSC Stats applies offsets. [Calibration driver source](https://github.com/darkwolfie37/OpenVR-SpaceCalibrator/tree/codex/calibration-driver)
     1. Pick a **reference device** (the headset or a controller) and a **target device** (a tracker from the other system). OSC Stats suggests the headset and the first tracker.
     2. Click **Calibrate (15 s)**. Hold the two devices tightly together and slowly move and turn them in every direction until it finishes. It shows the result's average error and turns on **Use calibration**. The offset is applied to every device of the target system and saved in `config.json`.
+       Use **Edit offset** to enter translation in meters and rotation in degrees for the target tracking system. Pause Continuous calibration before editing.
     3. **Continuous calibration**: for a tracker fixed to your headset or a controller. It keeps checking the alignment from the last ~20 s of movement while you play.
+    4. **Align tracker set (3 s)**: select one body tracker with valid tracking. Place the top of a headset-system controller directly under it and hold the trigger for 3 seconds while both devices stay steady. The position correction applies to all body trackers in the selected tracker’s tracking system for the SteamVR session. Their rotations are preserved. **Contact offset** defaults to 6 cm and can be adjusted for different controller and tracker shapes.
        - **Check every** (1–60 s, default 5 s): how often it checks.
        - **Recalibrate when off by** (1–50 mm, default 5 mm) **or turned by** (0.1–5°, default 1°): when the calibration in use has drifted further than that, it recalibrates automatically and blends the correction in smoothly. Smaller drift is left alone, so it doesn't keep nudging things.
        - The status shows how far off it currently is and when the next check is. The VR panel has **CHECK** and **LIMIT** steppers for the first two.
        - **Hide that tracker from games** (on by default): while continuous calibration is on, the target tracker is moved far out of reach for games. VRChat and other games can't see it or pick it in full-body calibration (T-pose). OSC Stats still reads its real position for the calibration.
     4. **Clear calibration** removes the offset again.
-- **Playspace** (made from scratch, like OVR Advanced Settings' playspace tools):
-  - **Space drag**: hold the button you bind in SteamVR ("Playspace: drag the space (hold, left / right hand)", for example the grip) and pull the world, to move up, down or anywhere without walking. **Drag sensitivity** slider (0.1× to 12×): 1 = the world moves exactly with your hand. Your real boundary stays where it really is.
-  - **Reset space**: back to your real space. Also a SteamVR keybind, "Playspace: reset the space".
+- **Playspace**:
+  - **Space Drag** uses the bundled OSC Stats SteamVR driver. Open **Options → Tracking drivers** on the desktop or in the VR dashboard to install or repair it, then restart SteamVR. Bind **Playspace: drag the space (left hand)** or **(right hand)** to a button under **SteamVR keybinds**. Press and hold the button to drag, and release it to stop. Press the other hand's button to switch hands. **Drag sensitivity** ranges from 0.1× to 20×.
+  - **Reset space** clears the drag offset and keeps your configured height and bed settings. You can also bind **Playspace: reset the space** in SteamVR. Drag uses a temporary SteamVR chaperone preview, with the boundary anchored to the room. The saved room setup stays intact.
+  - Space Drag behavior follows [OpenVR Advanced Settings](https://github.com/openvr-advanced-settings/openvr-advancedsettings). OSC Stats uses its own implementation and driver.
   - **Gravity** (off by default; strength slider in m/s², Earth = 9.8): after you drag yourself up, you fall back to the floor, never below it.
-  - **Height adjustment** (−2 to +2 m, 0.01 m steps): raise or lower yourself on desktop; VR shows the latest calibrated height as a meter.
-  - **Fix floor**: click, wait for the 2-second arming countdown, put either controller on the floor, then click its trigger once. The trigger used to press the UI button is ignored. **Playspace calibration: trigger click** is bound to either trigger by default and can be remapped in SteamVR Controller Bindings.
-  - **Calibrate height**: click, wait 2 seconds, click the floor controller's trigger once, then stand upright during the 3-second countdown. The floor and measured height are updated together. A small SteamVR popup says **Stand up straight**, then confirms successful floor or height calibration with a fading text popup.
-  - **Automatic height calibration** (off by default): it only controls whether Fix Floor continues automatically into the stand-up height phase. The separate VR calibrated-height control becomes a 0.50–2.50 m slider in 0.01 m steps when automatic height is off, so it can be adjusted manually.
+  - **Floor height offset** (−2 to +2 m): use **−** and **+** to lower or raise the floor by 0.01 m per click on desktop or in VR.
+  - **Fix floor**: click, wait for the 2-second arming countdown, put the controller with the calibration binding on the floor, then click its trigger once. **Playspace calibration: trigger click** defaults to the right trigger and can be remapped in SteamVR Controller Bindings.
+  - **Use both controllers for the floor** (off by default): start **Fix floor** or **Calibrate height**, then place both controllers flat on the real floor. OSC Stats waits for both to track steadily at similar heights for one second and uses their average height. Two-controller tracking may be slightly inaccurate.
+  - **Calibrate height**: capture the floor using the selected method, then stand upright during the 3-second countdown. The floor and measured height are updated together. A small SteamVR popup says **Stand up straight**, then confirms successful floor or height calibration with a fading text popup.
+  - **Floor height mode** defaults to **Manual**, which applies the floor offset slider in 0.01 m steps. **Auto** uses the captured floor without the manual offset. **Fix Floor** measures the floor in both modes. Use **Calibrate Height** to measure standing height.
+  - Select an adjustment’s displayed number to type an exact value. The calibrated standing height slider is editable in either mode after a capture finishes.
   - Saved height adjustment, bed height and measured calibrated height values are restored after app boot and each SteamVR reconnect.
   - **Bed Height** (off by default): sets the game floor to your bed height by lowering the playspace by the mattress height. **Measure bed** uses a controller placed flat on the bed.
   - **Hide the boundary** (off by default): turns SteamVR's boundary walls off. Turning it back off restores your previous setting.
@@ -162,40 +173,32 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **Safety**: the moved space is undone when OSC Stats or SteamVR closes. If SteamVR closes while you're moved, a backup puts your real space back next time.
   - The VR panel has a **PLAYSPACE** tab with all of these.
 - **Chat**:
-  - **Speech to text**: **Listen** turns what you say into text in the VRChat chatbox, with the typing bubble while you talk. Your stats pause for **Keep it in the chatbox for** seconds (default 8).
-    - **Speech engine**: **Microsoft online** is the default and uses Windows' online dictation for the best quality and broad language support (turn on Settings → Privacy & security → Speech → Online speech recognition). **Windows offline** needs no internet. The fallback option tries Microsoft online first and explains why if it has to use offline.
-    - Pick the **language you speak** and the **Microphone**: Windows' default, or any mic by its full name, such as your headset's or Virtual Desktop's. The list re-scans whenever you open it. A specific mic uses the offline engine, because Windows' online dictation always listens to the default mic. The VR panel's CHAT tab has a **MIC** dropdown too: click it and pick any microphone from the list.
-  - **Offline accuracy** (for Windows' offline engine, used with a chosen mic):
-    - **Accuracy filter** (0–90%, default 50): how sure the engine must be before it sends; higher = fewer wrong words, but unclear speech is skipped. The last skipped guess is shown under it. Also on the VR panel's CHAT tab.
-    - **Boost a quiet microphone** (on by default): automatic gain that raises a quiet mic (like Virtual Desktop's) to a steady speech level.
-    - **Your words and phrases**: names, greetings and things you say a lot, one per line; they're recognised exactly.
-    - **Train to my voice**: opens Windows' speech training; reading a few sentences teaches the offline engine your voice.
-  - **Translator**: translates what you say (or type) before it goes to the chatbox.
-    - **Services**: **MyMemory** (free, no key, about 5000 characters a day), **DeepL** (your API key; free keys end in `:fx`) or **LibreTranslate** (your own server, or a key).
-    - **From** (or Detect) and **To**, from 32 languages.
-    - **In the chatbox**: original + translation (shown with 🌐), translation only, or original only.
-    - **Type a message** sends typed text the same way (Enter).
-    - Your API key is saved only in your `config.json`, which is never uploaded.
-  - **Transcript**: everything said or typed this session, with translations.
+  - **Type a message** to send it to VRChat. In the SteamVR dashboard, select the field to open the OSC Stats keyboard, then choose **Send to VRChat**.
+  - **Transcript** shows typed messages from this session.
   - **Chatbox status**: your own status messages, one per line, taking turns every N seconds (default 10). Fresh installs start with **Welcome to OSC Stats!**. They show as the **Status message** card on the Stats tab. **Next message** skips ahead.
-  - The VR panel has a **CHAT** tab: Listen, Send to chatbox, Translate, the target language (**CHANGE**), live speech and the last lines with translations, plus the status messages (on/off, now showing, **NEXT MESSAGE**, change every − / +).
+  - Fresh configurations enable **Status message** as the only chatbox card. Choose more cards from **Stats**.
 - **VRChat**:
   - **Crash relaunch** (on by default): when VRChat closes without its normal quit (its log has no "HandleApplicationQuit"), OSC Stats starts it again through VRChat's own launcher, straight into the instance you were in, in VR or desktop (`--no-vr`) like before. **Wait before relaunching** (0–60 s, default 5). Closing VRChat yourself never relaunches it, and it stops after 3 relaunches in 10 minutes. **Rejoin last instance** starts VRChat into your last instance by hand. If VRChat is already open, it sends you an **invite** back to the instance you were in before the current one instead (for example after being sent home); accept it in VRChat's notifications. That needs your VRChat login.
-  - **Avatar height**: your avatar's eye height in meters, read from VRChat's OSC output on port 9001 (only if no other OSC app is using that port). The **Avatar height** card on the Stats tab (`{avatarHeight}`) shows it in the chatbox or overlay. 
-    - **Set avatar height** writes VRChat's native `/avatar/eyeheight` OSC endpoint in metres. The desktop and VR sliders run from 0.05 to 10.00 m in 0.01 m steps. Worlds can still disable or enforce avatar scaling.
-  - **VRChat account**: log in with your username, password and 2FA code (authenticator app or email). The password is only sent to VRChat and never saved; the login session is kept encrypted for your Windows user in `%LOCALAPPDATA%\OSC Stats\vrchat_session.bin`. **Log out** removes it.
+  - **Avatar height**: your avatar's eye height in meters, received over VRChat OSCQuery. The **Avatar height** card on the Stats tab (`{avatarHeight}`) shows it in the chatbox or overlay.
+  - **VRCFaceTracking**: open VRCFaceTracking from the VRChat tab and configure the module for your hardware there. Enable OSC in VRChat and use a compatible avatar. OSC Stats and VRCFaceTracking use separate receive ports through OSCQuery. VRChat's native eye and face tracking status is shown when the game reports it. Turn **Use OSCQuery** off only to use the legacy port 9001 receiver.
+    - Changing the target eye height enables enforcement through VRChat's native `/avatar/eyeheight` OSC endpoint. Both sliders run from 0.03 to 10.00 m in 0.01 m steps. VRChat and the current world still control the allowed range.
+  - **Sleep and exit avatar** offers a silent idle prompt after 15–60 minutes and a configurable motion period to wake. It can change your VRChat status and mute the default Windows communications microphone during sleep. Sign in to use automatic presence and exit avatar changes.
+  - **Player safety presets** save the current VRChat safety settings under a name. Close VRChat, select a preset and click **Apply preset** twice.
+  - **VRChat accounts**: save up to three sessions and switch from the VRChat tab. Each account has its own auto-invite and auto-accept list. Windows encrypts the sessions for the current Windows user. Login uses the password and 2FA only to authenticate with VRChat.
+  - **Instance players**: scroll through the current lobby, then select a player to view their bio and available avatar information. The profile has auto-accept, friend, mute, block, and avatar visibility controls. The SteamVR action is **VRChat: open the instance player list**.
   - **Auto invite**:
     - **Auto invite the whitelist**: when someone on your whitelist sends you an invite request, they get an invite to your instance right away. **Choose people ▾** opens a dropdown of your VRChat friends with a search box; tick everyone who should be on the list. Their names are listed under the button.
     - **Reply to everyone else** (optional): other people's invite requests get your own **reply message**. Click **Save message to VRChat** after changing it; it's stored in one of your 12 VRChat "request invite" reply slots, and VRChat allows a change once an hour.
     - **Accept invites from the whitelist**: if VRChat is closed, OSC Stats starts it straight into their instance; while VRChat is running you get a popup instead (a running game can't be moved from outside).
     - Notifications arrive instantly through VRChat's pipeline, or are checked every 20 s if that can't connect.
-  - The VR panel has a **VRCHAT** tab: relaunch on/off with its status and **REJOIN LAST INSTANCE**, native avatar scaling from 0.05–10.00 m, your account, the three invite switches, and a scrollable **Edit invite list** dropdown with check marks and page buttons.
+  - The VR panel has a **VRCHAT** tab with crash relaunch, **REJOIN LAST INSTANCE**, a target eye height slider, your account, the invite switches, and a scrollable **Edit invite list**.
 - **Discord**: real mute / deafen / push-to-talk control through Discord Client Local RPC, VR popups (Vesktop add-on, popup position and test popup), custom emotes and Rich Presence.
-- **Options**: OSC address and port, chatbox update rate, FPS settings, LibreHardwareMonitor sensors, tray behavior, **Updates** (version, Automatic updates, Check now), and a log.
+- **Input**: choose the **100% Full size**, **80% Tenkeyless**, or **65% Compact** OSC Stats keyboard layout and set its display scale. Choose a key color from the spectrum. The keyboard automatically picks a contrasting label color.
+- **Options**: OSC address and port, chatbox update rate, FPS settings, LibreHardwareMonitor sensors, tray behavior, **Updates**, logs, and separate **Reinstall**, **Repair**, and **Uninstall** buttons under **App maintenance**.
   - **Colors**: your own **accent**, **background**, **panel** and **text** colors, set with the full color picker and VR accent wheel, plus **Reset colors**. All other shades are mixed from these four. The SteamVR panel changes right away; this window after **Restart OSC Stats**.
 - **Right panel**: a live chatbox preview with the x/144 character count, an overlay preview, the overlay on/off switch, and status for VRChat, SteamVR, LibreHardwareMonitor and desktop FPS.
 
-Changes save to `config.json` right away and apply live. You can still edit `config.json` by hand.
+Desktop and SteamVR settings save to `config.json` next to the executable. This includes overlay visibility and attachment, the chatbox send switch, and the keyboard's position and pin. OSC Stats keeps the previous settings in `config.json.bak` and uses it if the main file is missing or unreadable. Close OSC Stats before editing the file by hand.
 
 ## Placeholders
 
@@ -270,9 +273,9 @@ On the Overlay tab → Look:
 
 ## Discord
 
-The **Discord** tab can mute, deafen and push-to-talk you through Discord Client Local RPC. It reads Discord's real state, so controls used directly in Discord stay synchronized.
+The **Discord** tab can mute, deafen and push-to-talk through Discord Client Local RPC. **Connect to Discord voice** is off by default and can be changed from the desktop or SteamVR Discord tab.
 
-1. **One-time authorization:** keep the Discord desktop app open and approve OSC Stats when Discord asks. While the application is unapproved, add the signed-in Discord account under **Developer Portal → OSC Stats → App Testers** (being the app/team owner alone is not enough), then click **Reconnect / authorize**.
+1. **One-time authorization:** have the application owner invite the Discord account to the OSC Stats Discord application as an **App Tester**, and accept the invite. Open Discord desktop, turn on **Connect to Discord voice**, and approve OSC Stats when Discord asks.
 2. **Controls:** use the **Mute / unmute**, **Deafen / undeafen** and **Hold to talk** buttons on the tab, or the SteamVR buttons and dashboard switch. The **Push-to-talk** switch directly changes Discord RPC between Push-to-Talk and Voice Activity mode.
 3. **Auto push-to-talk in VR** (on by default):
    - Once VRChat is running in VR (steady for 4 seconds), the push-to-talk action becomes active without changing your current Discord mute state. Holding it temporarily unmutes you, then restores that state.
@@ -280,9 +283,9 @@ The **Discord** tab can mute, deafen and push-to-talk you through Discord Client
    - Discord stays on Voice Activity; the hold action temporarily unmutes a muted mic.
 - **Discord PTT follows SteamVR** is optional and off by default. When enabled, SteamVR connecting changes Discord's own input mode to Push to Talk; SteamVR disconnecting changes it back to Voice Activity through Local RPC.
 - **Staying in sync:** OSC Stats polls Discord's actual `mute` and `deaf` settings through RPC. **Reconnect / authorize** restarts the local authorization if the connection is lost.
-- **Cancelling authorization:** if the Discord prompt is declined or cancelled, OSC Stats stays disconnected and does not ask again until you press **Reconnect / authorize**.
+- **Cancelling authorization:** if the Discord prompt is declined or cancelled, use **Reconnect / authorize** or turn the connection off and back on to try again.
 - **OAuth redirect:** In the Discord Developer Portal, add `http://127.0.0.1/callback` under **OAuth2 → Redirects**. OSC Stats sends that exact desktop redirect URI when exchanging the RPC authorization code.
-- **Logs:** The current and previous run are stored as `%APPDATA%\OSCStats\logs\log.txt` and `log_old.txt`. Older runs are removed automatically.
+- **Logs:** Choose **Open logs folder** in desktop or SteamVR **Options** to open File Explorer at `%APPDATA%\OSCStats\logs`. The first lines in `log.txt` identify the build and executable. Look for entries beginning with `SteamVR`, `Calibration driver`, `Calibration`, `Discord RPC`, or `LibreHardwareMonitor` when troubleshooting. OSC Stats keeps the current and previous run.
 
 ### Discord popups in VR (Vesktop add-on, no XSOverlay needed)
 
@@ -352,12 +355,32 @@ The status panel shows `VD: 68 ms latency` when it's reading VD's number. Otherw
 
 When VD isn't installed or isn't streaming, its line hides itself. To turn it off completely, use Options → Hardware → **Use Virtual Desktop**.
 
+## Stream
+
+In the **Stream** tab, select **Sign in to Twitch** and complete the device-code authorization in your browser. Leave the channel field blank to read your own chat, or enter another channel's Twitch username.
+
+Turn on the chat overlay and attach it to your headset, left hand, or right hand. The desktop app and SteamVR dashboard both have sliders for position, rotation, window scale, and font size. Choose the font family in the desktop tab. Each attachment keeps its own position, rotation, and window scale.
+
+Search recent messages in **Twitch chat**. In SteamVR, select a message to open actions for its author or delete that message. **Moderation** also lists recent chatters and supports timeout, ban, and untimeout/unban. The timeout starts at **600 seconds** and can be edited. Deleted messages disappear from the chat views. Twitch requires you to own or moderate the channel.
+
+Select **Mod users** beside **Moderation** to add a Twitch moderator by username in your own channel. Use **Authorize Twitch** if prompted to grant access to manage moderators.
+
+Twitch chat shows badge icons, viewer name colors, white message text, and inline emotes. It highlights broadcaster mentions, Channel Points redemptions, follows, subscriptions and gifts, Bits, and Hype Train updates. Use **Authorize Twitch** to grant the additional permissions. In **Alert Popups**, choose which Twitch activity generates headset notifications.
+
+Under **Stream → Tests**, try each chat highlight locally and preview each supported headset alert. Test popups appear in SteamVR even if the corresponding automatic alert is off.
+
+Under **Stream → Chat Overlay**, adjust the width, height, and background opacity of the **Chat** panel. The default opacity is 55%.
+
+Under **Overlay Rendering**, set resolution and antialiasing separately for the keyboard, notification popups, Now Playing, calibration prompts, and Twitch chat. Each overlay can also save a DLSS or FSR version preference. SteamVR overlays render natively because DLSS, FSR, and Frame Gen require game frame data. Keyboard latency reduction increases input polling while the keyboard is open.
+
+In the SteamVR dashboard, select a text field to open the floating OSC Stats keyboard. It faces you when it opens and holds that angle as you move your head. It follows the dashboard’s lower edge until you select **Pin**. The keyboard catches pointer clicks across its front, including blank areas between keys. Grip it and push or pull to change its depth, lift or lower to change its height, move left or right to resize, or turn the controller to tilt and roll it. **Input → Keyboard rotation** adjusts pitch and yaw up to 60° and roll up to 180° in either direction. Grip rotation updates those sliders when you release. While dragging the panel, vertical scrolling adjusts depth and horizontal scrolling adjusts width. You can also use the trigger to drag the top handle or the **↔** resize handle. Either controller can type, and holding a letter or Backspace repeats it. Select another control, switch tabs, or press **Done** to dismiss the keyboard. Change the layout, display scale, or key color under **Input**.
+
 ## LibreHardwareMonitor (CPU temp and any other sensor)
 
-OSC Stats reads LibreHardwareMonitor's sensors through its **Remote Web Server** (port 8085, at `http://127.0.0.1:8085/data.json`). The first time you run OSC Stats, it offers to install LibreHardwareMonitor with winget and turn that web server on for you.
+OSC Stats reads LibreHardwareMonitor's sensors through its **Remote Web Server** (port 8085, at `http://127.0.0.1:8085/data.json`).
 
-- If LibreHardwareMonitor isn't found when OSC Stats starts, it offers to install it with winget, turn on its web server and start it. If it's installed but not running, it offers to start it. Click **Don't ask again** to stop the prompt. You can still run it any time from Options → Hardware → **Install / start**.
-- LibreHardwareMonitor has to be running. To start it with Windows without a UAC prompt, open it from the tray, then turn on Options → **Run On Windows Startup**.
+- OSC Stats starts an installed LibreHardwareMonitor in the tray when local sensors are enabled and the monitor is stopped. Closing its window returns it to the tray. Enable **Run On Windows Startup** in LibreHardwareMonitor to let OSC Stats reuse its Windows startup task for silent elevated launches.
+- To install or start LibreHardwareMonitor manually, use Options → Hardware → **Install / start**.
 - To add a sensor, go to Options → Hardware → Sensors and add one line per sensor: `placeholder = auto` or `placeholder = SensorId`. **Open sensor list** shows every sensor. For example:
   ```
   ramStickTemp = /memory/dimm/1/temperature/0
@@ -370,7 +393,7 @@ OSC Stats reads LibreHardwareMonitor's sensors through its **Remote Web Server**
 Keybinds are **SteamVR controller buttons**, set in SteamVR's keybinds.
 
 - **Open the keybinds:** use the **⌨ Keybinds** button in the window's right-hand panel (it jumps to Options → Keybinds), or **KEYBINDS** on the SteamVR dashboard panel (it opens SteamVR's bindings screen in VR).
-- Existing SteamVR keybind overrides are preserved on launch and updates; OSC Stats only restores missing default action/binding files.
+- Launching, updating, reinstalling, and repairing OSC Stats preserve existing SteamVR action and binding files. Fresh installs write embedded defaults on first launch.
 - **Stat cards:** in a card's Customize panel, pick **SteamVR button → Custom toggle 1–6**, then bind that toggle in SteamVR. Several cards can share one toggle.
 - **Actions you can bind:**
   - show / hide overlay
@@ -380,15 +403,15 @@ Keybinds are **SteamVR controller buttons**, set in SteamVR's keybinds.
   - Custom toggle 1–6
   - Discord mute, deafen, push to talk (hold) and Rich Presence on / off
   - show / hide the battery overlay
-  - Playspace: drag the space (hold, left or right hand) and reset the space
+  - Playspace: drag the space (left or right hand) and reset the space
   - Playspace calibration: trigger click
 
 **Default controller bindings:**
 - **Left thumbstick click:** turns chatbox stats on/off.
 - **Right thumbstick click:** shows or hides the stats overlay.
-- **Either trigger (click):** floor and height calibration after starting it with the relevant calibration button.
+- **Right trigger click:** capture the floor for a single-controller floor or height calibration after starting it with the relevant button.
 - This works on Quest, Index, Windows Mixed Reality and HP Reverb. The Vive wand uses its trackpad click instead.
-- With Virtual Desktop hand tracking, double-pinch either hand to show or hide the overlay.
+- With Virtual Desktop hand tracking, double-pinch the left hand to show or hide the overlay and pinch the right hand for calibration.
 - These defaults apply until you save your own bindings in SteamVR's keybinds.
 
 ## SteamVR keybinds
@@ -404,7 +427,7 @@ Keybinds are **SteamVR controller buttons**, set in SteamVR's keybinds.
    - **Discord: mute / unmute**, **deafen / undeafen**, **push to talk (hold)** and **Rich Presence on / off**
    - **Show / hide battery overlay**
    - **Playspace calibration: trigger click**: after the 2-second arming delay, click once on the controller used for floor or height calibration; trigger is the default
-   - **Playspace: drag the space (hold, left / right hand)** and **Playspace: reset the space**
+   - **Playspace: drag the space (left / right hand)** and **Playspace: reset the space**
 
 ## Updates
 

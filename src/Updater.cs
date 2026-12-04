@@ -124,7 +124,7 @@ namespace OscStats
                     "ping -n 2 127.0.0.1 >nul\r\n" +
                     "goto wait\r\n" +
                     ":go\r\n" +
-                    "robocopy \"" + src + "\" \"" + dst + "\" /E /XF config.json /R:5 /W:1 /NFL /NDL /NJH /NJS /NP >nul\r\n" +
+                    "robocopy \"" + src + "\" \"" + dst + "\" /E /XF config.json config.json.bak actions.json /XD bindings /R:5 /W:1 /NFL /NDL /NJH /NJS /NP >nul\r\n" +
                     "start \"\" /D \"" + dst + "\" \"" + Path.Combine(dst, "OscStats.exe") + "\" --updated\r\n", Encoding.Default);
                 ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/c \"" + cmd + "\"");
                 psi.CreateNoWindow = true; psi.UseShellExecute = false; psi.WindowStyle = ProcessWindowStyle.Hidden;

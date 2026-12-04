@@ -307,7 +307,7 @@ namespace OscStats
         }
     }
 
-    // ---------------------------------------------------------------- One process's own usage (VRChat)
+    // ---------------------------------------------------------------- One process's own usage
     // CPU from process times (% of the whole CPU, like Task Manager), RAM = private working set,
     // GPU % and VRAM from Windows' per-process GPU counters ("GPU Engine", "GPU Process Memory").
     public class ProcessUsage : IDisposable
@@ -315,6 +315,7 @@ namespace OscStats
         int pid;
         TimeSpan lastCpu; DateTime lastTime;
         PerformanceCounter ramCounter;
+        bool useWorkingSet;
         List<KeyValuePair<string, PerformanceCounter>> engines = new List<KeyValuePair<string, PerformanceCounter>>();
         List<PerformanceCounter> vram = new List<PerformanceCounter>();
         DateTime nextRefresh = DateTime.MinValue;
@@ -341,9 +342,18 @@ namespace OscStats
                         if (secs > 0) Cpu = Math.Min(100, (cpu - lastCpu).TotalSeconds / secs / Environment.ProcessorCount * 100);
                     }
                     lastCpu = cpu; lastTime = now;
-                    if (ramCounter == null) ramCounter = new PerformanceCounter("Process", "Working Set - Private", p.ProcessName + InstanceSuffix(p), true);
-                    try { RamGb = ramCounter.NextValue() / (1024.0 * 1024 * 1024); }
-                    catch { RamGb = p.WorkingSet64 / (1024.0 * 1024 * 1024); }
+                    if (!useWorkingSet)
+                    {
+                        try
+                        {
+                            if (ramCounter == null) ramCounter = new PerformanceCounter("Process", "Working Set - Private", p.ProcessName + InstanceSuffix(p), true);
+                            RamGb = ramCounter.NextValue() / (1024.0 * 1024 * 1024);
+                        }
+                        catch (InvalidOperationException) { useWorkingSet = true; }
+                        catch (System.ComponentModel.Win32Exception) { useWorkingSet = true; }
+                        catch (UnauthorizedAccessException) { useWorkingSet = true; }
+                    }
+                    if (useWorkingSet) RamGb = p.WorkingSet64 / (1024.0 * 1024 * 1024);
                 }
             }
             catch { Reset(0); return; }
@@ -400,6 +410,10 @@ namespace OscStats
                     c.NextValue();
                     engines.Add(new KeyValuePair<string, PerformanceCounter>(t >= 0 ? inst.Substring(t) : "other", c));
                 }
+            }
+            catch { }
+            try
+            {
                 foreach (string inst in new PerformanceCounterCategory("GPU Process Memory").GetInstanceNames())
                     if (inst.StartsWith(prefix)) vram.Add(new PerformanceCounter("GPU Process Memory", "Dedicated Usage", inst, true));
             }
@@ -416,6 +430,7 @@ namespace OscStats
         void Reset(int newPid)
         {
             pid = newPid; lastTime = DateTime.MinValue; nextRefresh = DateTime.MinValue; startTime = DateTime.MinValue;
+            useWorkingSet = false;
             if (ramCounter != null) { ramCounter.Dispose(); ramCounter = null; }
             DisposeGpu();
         }
@@ -437,6 +452,7 @@ namespace OscStats
         double[] pings = new double[5]; int pingCount, pingPos;
         readonly object pingLock = new object();
         Thread thread;
+        volatile bool stopping;
         DateTime settingsTime = DateTime.MinValue;
         const string SettingsPath = @"C:\ProgramData\Virtual Desktop\StreamerSettings.json";
 
@@ -460,25 +476,32 @@ namespace OscStats
 
         void Loop()
         {
-            System.Net.NetworkInformation.Ping ping = new System.Net.NetworkInformation.Ping();
-            DateTime nextFind = DateTime.MinValue;
-            while (true)
+            try
             {
-                try
+                using (var ping = new System.Net.NetworkInformation.Ping())
                 {
-                    if (!Enabled) { HeadsetIp = null; Thread.Sleep(2000); continue; }
-                    if (DateTime.Now >= nextFind) { nextFind = DateTime.Now.AddSeconds(5); FindHeadset(); ReadSettings(); }
-                    string ip = HeadsetIp;
-                    if (ip != null)
+                    DateTime nextFind = DateTime.MinValue;
+                    while (!stopping)
                     {
-                        System.Net.NetworkInformation.PingReply r = ping.Send(ip, 1000);
-                        if (r.Status == System.Net.NetworkInformation.IPStatus.Success) Add(r.RoundtripTime);
-                        if (++tick % 2 == 0) ReadLatency();
+                        try
+                        {
+                            if (!Enabled) { HeadsetIp = null; VdOcr.ReleaseDevice(); Thread.Sleep(2000); continue; }
+                            if (DateTime.Now >= nextFind) { nextFind = DateTime.Now.AddSeconds(5); FindHeadset(); ReadSettings(); }
+                            string ip = HeadsetIp;
+                            if (ip == null) VdOcr.ReleaseDevice();
+                            else
+                            {
+                                System.Net.NetworkInformation.PingReply r = ping.Send(ip, 1000);
+                                if (r.Status == System.Net.NetworkInformation.IPStatus.Success) Add(r.RoundtripTime);
+                                if (++tick % 2 == 0) ReadLatency();
+                            }
+                        }
+                        catch { }
+                        Thread.Sleep(1000);
                     }
                 }
-                catch { }
-                Thread.Sleep(1000);
             }
+            finally { VdOcr.ReleaseDevice(); }
         }
 
         // ---- VD's own latency, read from the Streamer window (see VdOcr)
@@ -506,7 +529,7 @@ namespace OscStats
             get { return HeadsetIp != null && ocrLatency >= 0 && (DateTime.Now - ocrTime).TotalSeconds <= 10 ? (int?)ocrLatency : null; }
         }
 
-        public void Shutdown() { try { VdOcr.Shutdown(); } catch { } }
+        public void Shutdown() { stopping = true; }
 
         void Add(double ms)
         {

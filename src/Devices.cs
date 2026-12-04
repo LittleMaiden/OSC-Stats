@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Valve.VR;
@@ -20,9 +21,11 @@ namespace OscStats
         public string DefaultName;       // the name SteamVR gives it (Name may be your own name for it)
         public bool Show = true;         // on the battery overlay
         // settings key: the serial number, made safe for config.json paths
-        public string Key { get { string s = string.IsNullOrEmpty(Serial) ? Kind + "_" + Index : Serial; return Regex.Replace(s, @"[^A-Za-z0-9_\-]", "_"); } }
+        public string Key { get { return SettingsKey(string.IsNullOrEmpty(Serial) ? Kind + "_" + Index : Serial); } }
+        internal static string SettingsKey(string value) { return Regex.Replace(value ?? "", @"[^A-Za-z0-9_\-]", "_"); }
         public float Battery = -1;   // 0..1, -1 = doesn't report a battery
         public bool Charging;
+        public bool CanPowerOff;
         public bool HasBattery { get { return Battery >= 0; } }
         public int Percent { get { return (int)Math.Round(Battery * 100); } }
     }
@@ -39,7 +42,7 @@ namespace OscStats
             {
                 if (!sys.IsTrackedDeviceConnected(i)) continue;
                 ETrackedDeviceClass cls = sys.GetTrackedDeviceClass(i);
-                if (cls == ETrackedDeviceClass.Invalid || cls == ETrackedDeviceClass.TrackingReference || cls == ETrackedDeviceClass.DisplayRedirect) continue;
+                if (cls == ETrackedDeviceClass.Invalid || cls == ETrackedDeviceClass.DisplayRedirect) continue;
                 ETrackedPropertyError err = ETrackedPropertyError.TrackedProp_Success;
                 bool provides = sys.GetBoolTrackedDeviceProperty(i, ETrackedDeviceProperty.Prop_DeviceProvidesBatteryStatus_Bool, ref err);
                 float level = sys.GetFloatTrackedDeviceProperty(i, ETrackedDeviceProperty.Prop_DeviceBatteryPercentage_Float, ref err);
@@ -47,12 +50,13 @@ namespace OscStats
                 // headset, controllers and trackers are always listed (no limit), even when SteamVR gives no battery
                 // for them (e.g. Quest controllers through Virtual Desktop at times): they show "—" until it does
                 bool core = cls == ETrackedDeviceClass.HMD || cls == ETrackedDeviceClass.Controller || cls == ETrackedDeviceClass.GenericTracker;
-                if (!provides && !hasLevel && !core) continue;
                 VrDevice d = new VrDevice { Index = i };
                 d.Battery = hasLevel ? Math.Max(0f, Math.Min(1f, level)) : -1;
                 err = ETrackedPropertyError.TrackedProp_Success;
                 d.Charging = sys.GetBoolTrackedDeviceProperty(i, ETrackedDeviceProperty.Prop_DeviceIsCharging_Bool, ref err) && err == ETrackedPropertyError.TrackedProp_Success;
                 d.Serial = Prop(sys, i, ETrackedDeviceProperty.Prop_SerialNumber_String);
+                d.CanPowerOff = d.Serial.Length > 0 && CanPowerOff(sys, i, cls);
+                if (!provides && !hasLevel && !core && !d.CanPowerOff) continue;
                 string model = Prop(sys, i, ETrackedDeviceProperty.Prop_ModelNumber_String);
                 string type = Prop(sys, i, ETrackedDeviceProperty.Prop_ControllerType_String).ToLowerInvariant();
                 if (cls == ETrackedDeviceClass.HMD) { d.Kind = "headset"; d.Name = "Headset"; }
@@ -94,12 +98,71 @@ namespace OscStats
             return err == ETrackedPropertyError.TrackedProp_Success ? sb.ToString().Trim() : "";
         }
 
+        static bool CanPowerOff(CVRSystem sys, uint index, ETrackedDeviceClass deviceClass)
+        {
+            ETrackedPropertyError error = ETrackedPropertyError.TrackedProp_Success;
+            if (!sys.GetBoolTrackedDeviceProperty(index, ETrackedDeviceProperty.Prop_DeviceCanPowerOff_Bool, ref error) ||
+                error != ETrackedPropertyError.TrackedProp_Success) return false;
+            if (deviceClass != ETrackedDeviceClass.HMD && deviceClass != ETrackedDeviceClass.Controller) return true;
+            string system = Prop(sys, index, ETrackedDeviceProperty.Prop_TrackingSystemName_String);
+            if (IsPowerBlocked(DeviceIdentity(sys, index))) return false;
+            if (deviceClass != ETrackedDeviceClass.Controller || !sys.IsTrackedDeviceConnected(0)) return true;
+            string headsetSystem = Prop(sys, 0, ETrackedDeviceProperty.Prop_TrackingSystemName_String);
+            if (!IsPowerBlocked(DeviceIdentity(sys, 0))) return true;
+            // Bridge drivers can report generic controller names for the headset's own controllers.
+            return system.Length > 0 && headsetSystem.Length > 0 && !string.Equals(system, headsetSystem, StringComparison.OrdinalIgnoreCase);
+        }
+
+        static string DeviceIdentity(CVRSystem sys, uint index)
+        {
+            return Prop(sys, index, ETrackedDeviceProperty.Prop_ModelNumber_String) + " " +
+                Prop(sys, index, ETrackedDeviceProperty.Prop_RenderModelName_String) + " " +
+                Prop(sys, index, ETrackedDeviceProperty.Prop_ControllerType_String) + " " +
+                Prop(sys, index, ETrackedDeviceProperty.Prop_TrackingSystemName_String);
+        }
+
+        internal static bool IsPowerBlocked(string identity)
+        {
+            return Regex.IsMatch(identity ?? "", @"quest|meta[_ -]?touch|touch[_ -]?(plus|pro)|steam[_ -]?frame|deckard",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        }
+
+        [UnmanagedFunctionPointer(CallingConvention.ThisCall)]
+        delegate void PowerOffTrackedDevice(IntPtr controlPanel, uint deviceIndex);
+
+        internal static bool TryPowerOff(VrDevice device)
+        {
+            if (!device.CanPowerOff || string.IsNullOrEmpty(device.Serial)) return false;
+            CVRSystem sys = OpenVR.System;
+            if (sys == null || !sys.IsTrackedDeviceConnected(device.Index) ||
+                !CanPowerOff(sys, device.Index, sys.GetTrackedDeviceClass(device.Index)) ||
+                !string.Equals(Prop(sys, device.Index, ETrackedDeviceProperty.Prop_SerialNumber_String), device.Serial, StringComparison.Ordinal)) return false;
+
+            // SteamVR's desktop and dashboard power menus use this versioned C++ interface.
+            EVRInitError error = EVRInitError.None;
+            IntPtr panel = OpenVRInterop.GetGenericInterface("IVRControlPanel_006", ref error);
+            if (error != EVRInitError.None || panel == IntPtr.Zero) return false;
+            const int powerOffSlot = 12;
+            IntPtr vtable = Marshal.ReadIntPtr(panel);
+            if (vtable == IntPtr.Zero) return false;
+            IntPtr method = Marshal.ReadIntPtr(vtable, powerOffSlot * IntPtr.Size);
+            if (method == IntPtr.Zero) return false;
+            var powerOff = (PowerOffTrackedDevice)Marshal.GetDelegateForFunctionPointer(method, typeof(PowerOffTrackedDevice));
+            powerOff(panel, device.Index);
+            return true;
+        }
+
         public static Color LevelColor(VrDevice d)
         {
-            if (d.Charging) return Color.FromArgb(96, 165, 250);           // blue while charging
-            if (d.Battery < 0.2f) return Color.FromArgb(248, 113, 113);     // red
-            if (d.Battery < 0.5f) return Color.FromArgb(251, 191, 36);      // yellow
-            return Color.FromArgb(74, 222, 128);                            // green
+            return LevelColor(d, Theme.Bg.GetBrightness() > 0.5f);
+        }
+
+        static Color LevelColor(VrDevice d, bool light)
+        {
+            if (d.Charging) return light ? Color.FromArgb(26, 82, 155) : Color.FromArgb(96, 165, 250);
+            if (d.Battery < 0.2f) return light ? Color.FromArgb(170, 36, 52) : Color.FromArgb(248, 113, 113);
+            if (d.Battery < 0.5f) return light ? Color.FromArgb(140, 78, 9) : Color.FromArgb(251, 191, 36);
+            return light ? Color.FromArgb(22, 108, 73) : Color.FromArgb(74, 222, 128);
         }
 
         // ---- the battery overlay: one row per device (name, bar, percent, ⚡ when charging)
@@ -138,7 +201,7 @@ namespace OscStats
                     if (d.HasBattery && d.Battery > 0.01f)
                     {
                         RectangleF fill = new RectangleF(bar.X, bar.Y, Math.Max(bar.Height, bar.Width * d.Battery), bar.Height);
-                        using (GraphicsPath fp = Round(fill, 9)) using (SolidBrush b = new SolidBrush(LevelColor(d))) g.FillPath(b, fp);
+                        using (GraphicsPath fp = Round(fill, 9)) using (SolidBrush b = new SolidBrush(LevelColor(d, background.GetBrightness() > 0.5f))) g.FillPath(b, fp);
                     }
                     // percent (+ charging bolt)
                     string s = d.HasBattery ? d.Percent + "%" : "—";

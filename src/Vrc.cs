@@ -17,14 +17,39 @@ namespace OscStats
     public class VrcFeatures
     {
         public readonly VrcApi Api = new VrcApi();
-        public readonly AvatarOsc Avatar = new AvatarOsc();
+        internal readonly OscTraffic Traffic = new OscTraffic();
+        public readonly AvatarOsc Avatar;
+
+        public VrcFeatures() { Avatar = new AvatarOsc(Traffic); }
         public volatile string RelaunchStatus = "Watching for crashes";
+        internal volatile bool ManagedRestart;
         public volatile string LastLocation, LastType, LastWorld;   // the instance you were last in
         public volatile string PrevLocation, PrevWorld;             // the one before it (while VRChat runs: where "rejoin" invites you)
         public Action<string, string> Notify = delegate { };        // title, text -> VR popup + log
 
         Func<Config> getCfg; Func<InstanceInfo> getInst; Func<string> getMode;
         Thread thread;
+        volatile bool stopping;
+        public volatile bool FaceTrackingRunning;
+        int discoveredOscPort;
+        DateTime nextOscDiscovery;
+        static readonly Regex OscPortLog = new Regex(@"Advertising Service VRChat-Client-[\w-]+ of type OSC on (\d{1,5})\b");
+        internal const string FaceTrackingSteam = "steam://run/3329480";
+        internal const string FaceTrackingDownloads = "https://github.com/benaclejames/VRCFaceTracking/releases";
+        internal string FaceTrackingStatus
+        {
+            get
+            {
+                if (Avatar.FaceTracking >= 0 || Avatar.EyeTracking >= 0)
+                {
+                    return "VRChat eye " + TrackingStatus(Avatar.EyeTracking) + " · face " + TrackingStatus(Avatar.FaceTracking) +
+                        (Avatar.NativeFaceAvatar == 1 ? " · native face avatar" : "");
+                }
+                return (FaceTrackingRunning ? "VRCFaceTracking running" : "VRCFaceTracking not running") + " · " + Avatar.QueryStatus;
+            }
+        }
+
+        static string TrackingStatus(int value) { return value < 0 ? "unknown" : value == 0 ? "off" : "active"; }
         bool wasRunning; string lastMode = "VR";
         DateTime relaunchAt = DateTime.MaxValue;
         readonly List<DateTime> relaunches = new List<DateTime>();
@@ -32,11 +57,25 @@ namespace OscStats
         public void RequestRejoin() { rejoinRequest = true; }
         public volatile string HeightStatus = "Off";
         string lastHeightSent;
+        DateTime lastHeightSentAt;
 
         public static bool IsAuto(string p) { return string.IsNullOrEmpty(p) || p.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase); }
 
         // your avatar's ID from VRChat's log ("Saving Avatar Data:avtr_..." is only written for your own avatar)
         static readonly Regex SavingAvatar = new Regex(@"Saving Avatar Data:(avtr_[0-9a-fA-F-]+)");
+        static readonly Regex AvatarPattern = new Regex(@"\Aavtr_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z");
+        internal static bool IsAvatarId(string id) { return id != null && AvatarPattern.IsMatch(id); }
+        internal string CurrentAvatar() { return Avatar.AvatarId ?? LogAvatarId(); }
+        internal volatile bool Sleeping;
+        internal volatile bool Running;
+        internal volatile string AutomationStatus = "";
+        internal volatile string SafetyStatus = "";
+        bool sleepHandled, switchedForDeparture;
+        string liveInstance, statusAccount;
+        string[] beforeSleep, appliedSleep;
+        CookieContainer sleepSession;
+        DateTime nextSleepRestore;
+        readonly SleepMicrophone microphone = new SleepMicrophone();
         static string LogAvatarId()
         {
             try
@@ -129,14 +168,15 @@ namespace OscStats
         }
 
         // one OSC float message: /avatar/parameters/<name> ,f <value>
-        static void SendFloat(string ip, int port, string address, float value)
+        void SendFloat(string ip, int port, string address, float value)
         {
             MemoryStream ms = new MemoryStream();
             Action<byte[]> str = b => { ms.Write(b, 0, b.Length); for (int i = 0, pad = 4 - b.Length % 4; i < pad; i++) ms.WriteByte(0); };
             str(Encoding.UTF8.GetBytes(address)); str(Encoding.ASCII.GetBytes(",f"));
             byte[] f = BitConverter.GetBytes(value); Array.Reverse(f); ms.Write(f, 0, 4);
             byte[] pkt = ms.ToArray();
-            try { using (UdpClient u = new UdpClient()) u.Send(pkt, pkt.Length, ip, port); } catch { }
+            try { using (var u = new UdpClient()) OscSender.SendPacket(u, pkt, ip, port, Traffic); }
+            catch { Traffic.RecordSend(false); }
         }
 
         public void Start(Func<Config> cfg, Func<InstanceInfo> inst, Func<string> vrchatStatus)
@@ -157,18 +197,93 @@ namespace OscStats
 
         void Loop()
         {
-            while (true)
+            try
             {
-                try { Tick(); } catch (Exception e) { Engine.Log("VRChat tab: " + e.Message); }
-                Thread.Sleep(1000);
+                while (!stopping)
+                {
+                    try { Tick(); } catch (Exception e) { Engine.Log("VRChat tab: " + e.Message); }
+                    Thread.Sleep(1000);
+                }
             }
+            finally
+            {
+                RestoreSleep();
+                Avatar.Enable(false, true, false);
+            }
+        }
+
+        public void Stop() { stopping = true; if (thread != null) thread.Join(1500); }
+
+        internal int OscPort(Config cfg)
+        {
+            int discovered = Volatile.Read(ref discoveredOscPort);
+            return cfg.VrcOscQuery && cfg.OscPort == 9000 && discovered > 0 &&
+                (cfg.OscIp == "127.0.0.1" || string.Equals(cfg.OscIp, "localhost", StringComparison.OrdinalIgnoreCase))
+                ? discovered : cfg.OscPort;
+        }
+
+        internal static int FindAdvertisedOscPort(string log)
+        {
+            MatchCollection matches = OscPortLog.Matches(log);
+            int port;
+            return matches.Count > 0 && int.TryParse(matches[matches.Count - 1].Groups[1].Value, out port) && port >= 1 && port <= 65535 ? port : 0;
+        }
+
+        static int DiscoverOscPort()
+        {
+            try
+            {
+                var dir = new DirectoryInfo(LogDir);
+                FileInfo newest = null;
+                foreach (FileInfo file in dir.GetFiles("output_log_*.txt"))
+                    if (newest == null || file.CreationTimeUtc > newest.CreationTimeUtc) newest = file;
+                if (newest == null) return 0;
+                using (var stream = new FileStream(newest.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var reader = new StreamReader(stream))
+                {
+                    char[] prefix = new char[256 * 1024];
+                    int count = reader.ReadBlock(prefix, 0, prefix.Length);
+                    int port = FindAdvertisedOscPort(new string(prefix, 0, count));
+                    if (stream.Length > prefix.Length)
+                    {
+                        stream.Seek(Math.Max(0, stream.Length - prefix.Length), SeekOrigin.Begin);
+                        reader.DiscardBufferedData();
+                        count = reader.ReadBlock(prefix, 0, prefix.Length);
+                        int latest = FindAdvertisedOscPort(new string(prefix, 0, count));
+                        if (latest != 0) return latest;
+                    }
+                    return port;
+                }
+            }
+            catch (IOException) { return 0; }
+            catch (UnauthorizedAccessException) { return 0; }
         }
 
         void Tick()
         {
             Config c = getCfg();
             bool running = VrchatRunning();
+            Running = running;
+            if (running != wasRunning || DateTime.UtcNow >= nextOscDiscovery)
+            {
+                Volatile.Write(ref discoveredOscPort, running && c.VrcOscQuery ? DiscoverOscPort() : 0);
+                FaceTrackingRunning = ProcessUtil.IsRunning("VRCFaceTracking") || ProcessUtil.IsRunning("VRCFaceTracking.Avalonia");
+                nextOscDiscovery = DateTime.UtcNow.AddSeconds(5);
+            }
+            if (!running && wasRunning) Avatar.ClearTracking();
             InstanceInfo inst = getInst();
+            string nextInstance = running && inst != null ? inst.Location : null;
+            bool leftInstance = !string.IsNullOrEmpty(liveInstance) && liveInstance != nextInstance;
+            bool closed = !running && wasRunning;
+            if (c.VrcAutoAvatar && Api.LoggedIn && IsAvatarId(c.VrcExitAvatar) && (leftInstance || (closed && !switchedForDeparture)))
+            {
+                try { Api.SelectAvatar(c.VrcExitAvatar); AutomationStatus = "Exit avatar selected"; }
+                catch (Exception e) { AutomationStatus = "Avatar switch failed · " + e.Message; }
+                switchedForDeparture = true;
+            }
+            if (!string.IsNullOrEmpty(nextInstance) && nextInstance != liveInstance) switchedForDeparture = false;
+            liveInstance = nextInstance;
+            SyncSleep(c, running);
             if (running && inst != null && !string.IsNullOrEmpty(inst.Location))
             {
                 // moved to another instance: remember the one you were in before (for "invite me back")
@@ -183,7 +298,8 @@ namespace OscStats
 
             // ---- crash relaunch
             if (running && !wasRunning) { relaunchAt = DateTime.MaxValue; if (RelaunchStatus.StartsWith("Relaunching")) RelaunchStatus = "Back in VRChat"; }
-            if (!running && wasRunning) OnExit(c);
+            if (ManagedRestart) relaunchAt = DateTime.MaxValue;
+            else if (!running && wasRunning) OnExit(c);
             wasRunning = running;
             if (!running && DateTime.Now >= relaunchAt)
             {
@@ -216,24 +332,82 @@ namespace OscStats
             }
 
             // ---- avatar height (VRChat's OSC output)
-            Avatar.Enable(c.VrcAvatarOsc);
+            Avatar.Enable(c.VrcAvatarOsc || c.VrcOscQuery || c.VrcHeightOn, c.VrcOscQuery, c.VrcAvatarOsc || c.VrcHeightOn);
             // ---- native VRChat avatar scaling: target eye height in metres
             if (Avatar.AvatarChanged) { Avatar.AvatarChanged = false; lastHeightSent = null; }
             if (c.VrcHeightOn && running)
             {
-                double metres = Math.Max(0.05, Math.Min(10, c.VrcHeightMeters));
-                string want = c.OscIp + ":" + c.OscPort + "=" + metres.ToString("0.00");
-                if (want != lastHeightSent)
+                double metres = Math.Max(Config.MinVrcHeight, Math.Min(Config.MaxVrcHeight, c.VrcHeightMeters));
+                int oscPort = OscPort(c);
+                string want = c.OscIp + ":" + oscPort + "=" + metres.ToString("0.00");
+                DateTime now = DateTime.UtcNow;
+                if (HeightEnforcementDue(want != lastHeightSent, (now - lastHeightSentAt).TotalSeconds, Avatar.EyeHeight, metres))
                 {
                     lastHeightSent = want;
-                    SendFloat(c.OscIp, c.OscPort, "/avatar/eyeheight", (float)metres);
-                    HeightStatus = "Target eye height sent: " + metres.ToString("0.00") + " m";
+                    lastHeightSentAt = now;
+                    SendFloat(c.OscIp, oscPort, "/avatar/eyeheight", (float)metres);
+                    HeightStatus = "Enforcing target eye height: " + metres.ToString("0.00") + " m";
                 }
             }
             else { lastHeightSent = null; HeightStatus = !c.VrcHeightOn ? "Off" : "Waiting for VRChat"; }
 
             // ---- account: invites
             Api.Tick(c, running ? LastLocation : null, this);
+        }
+
+        void SyncSleep(Config c, bool running)
+        {
+            bool asleep = c.VrcSleepEnabled && running && Sleeping;
+            if (asleep == sleepHandled)
+            {
+                if (!asleep && beforeSleep != null && DateTime.UtcNow >= nextSleepRestore) RestoreSleep();
+                return;
+            }
+            sleepHandled = asleep;
+            if (!asleep) { AutomationStatus = "Sleep mode ended"; RestoreSleep(); return; }
+            AutomationStatus = "Sleep mode active";
+            if (c.VrcSleepMute)
+            {
+                try { microphone.Mute(); }
+                catch (Exception e) { AutomationStatus = "Microphone mute failed · " + e.Message; }
+            }
+            if (c.VrcSleepAutoStatus && Api.LoggedIn)
+            {
+                try
+                {
+                    string account = Api.UserId;
+                    CookieContainer session = Api.SessionFor(account);
+                    string[] current = Api.ReadPresence(session);
+                    string text = string.IsNullOrWhiteSpace(c.VrcSleepText) ? current[1] : c.VrcSleepText;
+                    var desired = new[] { c.VrcSleepStatus, text };
+                    Api.SetPresence(account, desired, session);
+                    statusAccount = account; beforeSleep = current; appliedSleep = desired; sleepSession = session;
+                }
+                catch (Exception e) { AutomationStatus = "Sleep status failed · " + e.Message; }
+            }
+        }
+
+        void RestoreSleep()
+        {
+            nextSleepRestore = DateTime.UtcNow.AddSeconds(15);
+            try { microphone.Restore(); }
+            catch (Exception e) { AutomationStatus = "Microphone restore failed · " + e.Message; }
+            if (beforeSleep == null) return;
+            try
+            {
+                string[] current = Api.ReadPresence(sleepSession);
+                if (current[0] == appliedSleep[0] && current[1] == appliedSleep[1])
+                    Api.SetPresence(statusAccount, beforeSleep, sleepSession);
+                beforeSleep = appliedSleep = null;
+                sleepSession = null;
+                AutomationStatus = "Sleep mode ended";
+            }
+            catch (Exception e) { AutomationStatus = "Status restore failed · " + e.Message; }
+        }
+
+        internal static bool HeightEnforcementDue(bool targetChanged, double elapsed, double current, double target)
+        {
+            return targetChanged || elapsed >= 5 || (elapsed >= 1 && Math.Abs(current - target) >= 0.005);
         }
 
         void OnExit(Config c)
@@ -293,99 +467,168 @@ namespace OscStats
 
         public void Launch(string location, string type, bool desktop, string why)
         {
-            Config c = getCfg();
+            TryLaunchInstance(location, desktop, why);
+        }
+
+        internal bool TryLaunchInstance(string location, bool desktop, string why)
+        {
+            string url = InstanceLaunchUrl(location);
+            if (url == null) { RelaunchStatus = "VRChat’s instance address is unavailable."; return false; }
             string launcher = LauncherPath();
-            if (launcher == null) { RelaunchStatus = "Can't find VRChat's launcher (is VRChat installed through Steam?)"; return; }
-            if (VrchatRunning()) { RelaunchStatus = "VRChat is already running"; return; }
-            string url = "vrchat://launch?ref=vrchat.com&id=" + location;
+            if (launcher == null) { RelaunchStatus = "Can't find VRChat's launcher (is VRChat installed through Steam?)"; return false; }
+            if (VrchatRunning()) { RelaunchStatus = "VRChat is already running"; return false; }
             try
             {
-                Process.Start(new ProcessStartInfo(launcher, "\"" + url + "\"" + (desktop ? " --no-vr" : "")) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(launcher) });
+                using (Process.Start(new ProcessStartInfo(launcher, "\"" + url + "\"" + (desktop ? " --no-vr" : "")) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(launcher) })) { }
                 if (why == "crash") relaunches.Add(DateTime.Now);
                 RelaunchStatus = (why == "crash" ? "Relaunched after a crash" : why == "invite" ? "Joining your invite" : "Rejoining") +
                                  " (" + (desktop ? "desktop" : "VR") + ") at " + DateTime.Now.ToString("HH:mm");
                 Engine.Log("VRChat: " + RelaunchStatus + " → " + location);
+                return true;
             }
-            catch (Exception e) { RelaunchStatus = "Couldn't start VRChat: " + e.Message; }
+            catch (Exception e) { RelaunchStatus = "Couldn't start VRChat: " + e.Message; return false; }
+        }
+
+        static string InstanceLaunchUrl(string location)
+        {
+            return !string.IsNullOrEmpty(location) && Regex.IsMatch(location, @"\Awrld_[0-9a-fA-F-]+:[A-Za-z0-9_().,:~+/=-]+\z")
+                ? "vrchat://launch?ref=vrchat.com&id=" + location : null;
         }
     }
 
-    // ------------------------------------------------------------ avatar height: VRChat sends avatar parameters to port 9001
+    // ------------------------------------------------------------ VRChat avatar OSC output
     public class AvatarOsc
     {
+        readonly OscTraffic traffic;
+        public AvatarOsc() : this(null) { }
+        internal AvatarOsc(OscTraffic traffic) { this.traffic = traffic; }
+
         public volatile string Status = "Off";
         public double EyeHeight = double.NaN;   // metres (VRChat's EyeHeightAsMeters)
         public volatile bool AvatarChanged;     // you switched avatars (VRChat sends /avatar/change)
         public volatile string AvatarId;        // the avatar you're wearing (from /avatar/change)
-        UdpClient udp; Thread thread; volatile bool on;
+        public volatile string QueryStatus = "Off";
+        public volatile int EyeTracking = -1, FaceTracking = -1, NativeFaceAvatar = -1;
+        volatile UdpClient udp;
+        internal bool Listening { get { return udp != null; } }
+        VrcOscQuery query;
+        volatile bool readHeight;
+        bool queryMode;
         DateTime nextTry;
 
-        public void Enable(bool want)
+        public void Enable(bool want, bool oscQuery, bool height)
         {
+            readHeight = height;
+            if (!height) { EyeHeight = double.NaN; Status = "Off"; }
+            if (udp != null && (!want || queryMode != oscQuery))
+            {
+                UdpClient previous = udp;
+                udp = null;
+                previous.Close();
+                if (query != null) { query.Dispose(); query = null; }
+                ClearTracking();
+                Status = QueryStatus = "Off";
+                nextTry = DateTime.MinValue;
+            }
+            if (queryMode != oscQuery) { queryMode = oscQuery; nextTry = DateTime.MinValue; }
+            if (!want) { QueryStatus = "Off"; return; }
             if (want && udp == null && DateTime.Now >= nextTry)
+            {
+                UdpClient listener = null;
+                try
+                {
+                    listener = new UdpClient();
+                    listener.ExclusiveAddressUse = true;
+                    listener.Client.Bind(new IPEndPoint(IPAddress.Loopback, oscQuery ? 0 : 9001));
+                    int port = ((IPEndPoint)listener.Client.LocalEndPoint).Port;
+                    if (oscQuery) query = new VrcOscQuery(port);
+                    udp = listener;
+                    QueryStatus = oscQuery ? "OSCQuery ready · UDP " + port : "Legacy OSC · UDP 9001";
+                    if (height) Status = "Waiting for avatar height";
+                    new Thread(() => Receive(listener)) { IsBackground = true, Name = "Avatar OSC" }.Start();
+                }
+                catch (Exception e)
+                {
+                    udp = null;
+                    if (listener != null) listener.Close();
+                    if (query != null) { query.Dispose(); query = null; }
+                    QueryStatus = oscQuery ? "OSCQuery unavailable · retrying" : "Port 9001 unavailable · retrying";
+                    if (height) Status = QueryStatus;
+                    Engine.Log(QueryStatus + " (" + e.Message + ").");
+                    nextTry = DateTime.Now.AddSeconds(15);
+                }
+            }
+            else if (height && udp != null && Status == "Off") Status = "Waiting for avatar height";
+        }
+
+        internal void ClearTracking()
+        {
+            AvatarId = null;
+            EyeHeight = double.NaN;
+            EyeTracking = FaceTracking = NativeFaceAvatar = -1;
+        }
+
+        void Receive(UdpClient listener)
+        {
+            IPEndPoint from = new IPEndPoint(IPAddress.Any, 0);
+            while (udp == listener)
             {
                 try
                 {
-                    UdpClient u = new UdpClient();
-                    u.ExclusiveAddressUse = true;   // never share the port: another OSC app on 9001 keeps it
-                    u.Client.Bind(new IPEndPoint(IPAddress.Loopback, 9001));
-                    udp = u; on = true;
-                    thread = new Thread(Receive) { IsBackground = true, Name = "Avatar OSC" };
-                    thread.Start();
-                    Status = double.IsNaN(EyeHeight) ? "Listening (change or reset your avatar's height to read it)" : "Listening";
+                    byte[] b = listener.Receive(ref from);
+                    if (udp != listener) return;
+                    if (traffic != null && b.Length >= 4 && (b[0] == '/' || b[0] == '#')) traffic.RecordReceive();
+                    Parse(b, 0, b.Length, 0);
                 }
-                catch { Status = "Port 9001 is used by another OSC app, so VRChat's avatar data can't be read"; nextTry = DateTime.Now.AddSeconds(15); }
-            }
-            else if (!want && udp != null)
-            {
-                on = false;
-                try { udp.Close(); } catch { }
-                udp = null; Status = "Off"; EyeHeight = double.NaN;
+                catch (ObjectDisposedException) { return; }
+                catch (SocketException) { if (udp != listener) return; Thread.Sleep(100); }
             }
         }
 
-        void Receive()
-        {
-            IPEndPoint from = new IPEndPoint(IPAddress.Any, 0);
-            while (on)
-            {
-                try { byte[] b = udp.Receive(ref from); Parse(b, 0, b.Length); }
-                catch { if (!on) return; Thread.Sleep(100); }
-            }
-        }
-
-        void Parse(byte[] b, int start, int len)
+        void Parse(byte[] b, int start, int len, int depth)
         {
             int p = start, end = start + len;
             string addr = ReadStr(b, ref p, end);
             if (addr == "#bundle")
             {
+                if (depth >= 16) return;
                 p += 8;   // time tag
                 while (p + 4 <= end)
                 {
                     int size = (b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3];
                     p += 4;
-                    if (size <= 0 || p + size > end) return;
-                    Parse(b, p, size);
+                    if (size <= 0 || size > end - p) return;
+                    Parse(b, p, size, depth + 1);
                     p += size;
                 }
                 return;
             }
             if (addr == "/avatar/change")
             {
+                EyeHeight = double.NaN;
+                NativeFaceAvatar = -1;
                 string tags0 = ReadStr(b, ref p, end);
                 if (tags0 == ",s") { string id = ReadStr(b, ref p, end); if (id.StartsWith("avtr_")) AvatarId = id; }
                 AvatarChanged = true; return;
             }
-            if (addr == "/avatar/parameters/EyeHeightAsMeters")
+            if (readHeight && addr == "/avatar/parameters/EyeHeightAsMeters")
             {
                 string tags = ReadStr(b, ref p, end);
                 if (tags == ",f" && p + 4 <= end)
                 {
                     byte[] f = { b[p + 3], b[p + 2], b[p + 1], b[p] };
-                    EyeHeight = BitConverter.ToSingle(f, 0);
-                    Status = "Listening";
+                    float metres = BitConverter.ToSingle(f, 0);
+                    if (!float.IsNaN(metres) && !float.IsInfinity(metres)) { EyeHeight = metres; Status = "Listening"; }
                 }
+            }
+            else if (addr == "/avatar/parameters/UserEyeTracking" || addr == "/avatar/parameters/UserFaceTracking" || addr == "/avatar/avatarfullfacetracking")
+            {
+                string tags = ReadStr(b, ref p, end);
+                if (tags != ",T" && tags != ",F") return;
+                int value = tags == ",T" ? 1 : 0;
+                if (addr == "/avatar/parameters/UserEyeTracking") EyeTracking = value;
+                else if (addr == "/avatar/parameters/UserFaceTracking") FaceTracking = value;
+                else NativeFaceAvatar = value;
             }
         }
 
@@ -408,7 +651,7 @@ namespace OscStats
 
         public PipeSocket(string host, string path, string userAgent)
         {
-            tcp = new TcpClient(); tcp.ReceiveTimeout = 0;
+            tcp = new TcpClient(); tcp.ReceiveTimeout = 15000; tcp.SendTimeout = 5000;
             if (!tcp.ConnectAsync(host, 443).Wait(15000)) throw new Exception("couldn't reach " + host);
             ssl = new System.Net.Security.SslStream(tcp.GetStream(), false);
             ssl.AuthenticateAsClient(host, null, System.Security.Authentication.SslProtocols.Tls12 | (System.Security.Authentication.SslProtocols)12288 /* TLS 1.3 */, true);
@@ -493,10 +736,29 @@ namespace OscStats
         const string Base = "https://api.vrchat.cloud/api/1";
         static readonly Uri BaseUri = new Uri("https://api.vrchat.cloud/");
         public static string UserAgent { get { return "OSCStats/" + Updater.CurrentText.TrimStart('v') + " (github.com/LittleMaiden/OSC-Stats)"; } }
-        static readonly string SessionFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"OSC Stats\vrchat_session.bin");
+        static readonly string DefaultSessionFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"OSC Stats\vrchat_session.bin");
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
+        readonly string sessionFile;
 
-        CookieContainer jar = new CookieContainer();
+        public VrcApi() : this(DefaultSessionFile) { }
+        internal VrcApi(string sessionFile) { this.sessionFile = sessionFile; }
+
+        const int AccountLimit = 3;
+        readonly object authGate = new object();
+        volatile CookieContainer jar = new CookieContainer();
+        CookieContainer pendingLogin;
+        string rememberedAccount;
+        internal volatile string LegacyWhitelistOwner;
+        sealed class SavedAccount
+        {
+            internal readonly string Id, Name, Cookies;
+            internal SavedAccount(string id, string name, string cookies) { Id = id; Name = name; Cookies = cookies; }
+        }
+        volatile SavedAccount[] savedAccounts = new SavedAccount[0];
+        internal KeyValuePair<string, string>[] SavedAccounts
+        {
+            get { return Array.ConvertAll(savedAccounts, a => new KeyValuePair<string, string>(a.Id, a.Name)); }
+        }
         public volatile string UserId, DisplayName;
         public volatile string Status = "Not logged in";
         public volatile string InviteStatus = "";
@@ -505,15 +767,16 @@ namespace OscStats
 
         readonly HashSet<string> seen = new HashSet<string>();
         readonly Dictionary<string, string> names = new Dictionary<string, string>();   // usr_ id -> display name
-        Thread pipe; volatile bool pipeOn; DateTime nextPoll = DateTime.MinValue, pipeDownSince = DateTime.MinValue;
+        DateTime nextPoll = DateTime.MinValue;
+        PipeSocket activePipe;
         volatile bool pipeConnected;
         Config cfg; VrcFeatures owner; volatile string location;
 
         // ---- HTTP
-        string Call(string method, string path, object body, string basic, out int code)
+        string Call(string method, string path, object body, string basic, out int code, CookieContainer cookies = null)
         {
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(Base + path);
-            req.Method = method; req.UserAgent = UserAgent; req.CookieContainer = jar; req.Timeout = 15000;
+            req.Method = method; req.UserAgent = UserAgent; req.CookieContainer = cookies ?? jar; req.Timeout = 15000;
             req.Accept = "application/json";
             if (basic != null) req.Headers["Authorization"] = "Basic " + basic;
             if (body != null)
@@ -533,6 +796,91 @@ namespace OscStats
                 HttpWebResponse r = we.Response as HttpWebResponse;
                 if (r == null) { code = 0; return we.Message; }
                 using (r) using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8)) { code = (int)r.StatusCode; return sr.ReadToEnd(); }
+            }
+        }
+
+        internal CookieContainer SessionFor(string user)
+        {
+            lock (authGate)
+            {
+                RequireAccount(user);
+                return jar;
+            }
+        }
+
+        internal string[] ReadPresence(CookieContainer session)
+        {
+            int code;
+            string response = Call("GET", "/auth/user", null, null, out code, session);
+            if (code != 200) throw new InvalidOperationException(ErrorOf(response, code));
+            var user = Obj(response);
+            object mode, text;
+            if (user == null || !user.TryGetValue("status", out mode))
+                throw new InvalidOperationException("VRChat did not return your status.");
+            user.TryGetValue("statusDescription", out text);
+            return new[] { Convert.ToString(mode), Convert.ToString(text) };
+        }
+
+        internal void SetPresence(string account, string[] presence, CookieContainer session)
+        {
+            if (string.IsNullOrEmpty(account) || session == null)
+                throw new InvalidOperationException("Sign into the same VRChat account first.");
+            int code;
+            string response = Call("PUT", "/users/" + Uri.EscapeDataString(account),
+                new Dictionary<string, object> { { "status", presence[0] }, { "statusDescription", presence[1] } }, null, out code, session);
+            if (code != 200) throw new InvalidOperationException(ErrorOf(response, code));
+        }
+
+        internal void SelectAvatar(string id)
+        {
+            if (!LoggedIn || !VrcFeatures.IsAvatarId(id)) throw new InvalidOperationException("VRChat login and a valid avatar ID are required.");
+            int code;
+            string response = Call("PUT", "/avatars/" + id + "/select", null, null, out code);
+            if (code != 200 && code != 204) throw new InvalidOperationException(ErrorOf(response, code));
+        }
+
+        internal InstanceProfile PlayerProfile(string account, InstancePlayer player)
+        {
+            lock (authGate)
+            {
+                RequireAccount(account);
+                int code;
+                string response = Call("GET", "/users/" + Uri.EscapeDataString(player.Id), null, null, out code);
+                if (code != 200) throw new InvalidOperationException(ErrorOf(response, code));
+                var profile = Obj(response);
+                return new InstanceProfile(player.Id, S(profile, "bio") ?? "", S(profile, "currentAvatar") ?? "", S(profile, "isFriend") == "True");
+            }
+        }
+
+        void RequireAccount(string account)
+        {
+            if (account == null || account != UserId) throw new InvalidOperationException("The active VRChat account changed.");
+        }
+
+        internal void PlayerAction(string account, string target, string action)
+        {
+            lock (authGate)
+            {
+                RequireAccount(account);
+                if (account == target) throw new InvalidOperationException("Choose another player.");
+                string method, path;
+                object body = null;
+                switch (action)
+                {
+                    case "friend": method = "POST"; path = "/user/" + Uri.EscapeDataString(target) + "/friendRequest"; break;
+                    case "unfriend": method = "DELETE"; path = "/auth/user/friends/" + Uri.EscapeDataString(target); break;
+                    case "mute": case "block": case "hideAvatar": case "showAvatar":
+                    case "unmute": case "unblock":
+                        method = action == "unblock" ? "PUT" : "POST";
+                        path = action == "unblock" ? "/auth/user/unplayermoderate" : "/auth/user/playermoderations";
+                        body = new Dictionary<string, string> { { "moderated", target }, { "type", action == "unblock" ? "block" : action } };
+                        break;
+                    default: throw new ArgumentException("Unknown player action.");
+                }
+                int code;
+                string response = Call(method, path, body, null, out code);
+                if (code < 200 || code >= 300) throw new InvalidOperationException(ErrorOf(response, code));
+                friendCache = null;
             }
         }
 
@@ -556,32 +904,49 @@ namespace OscStats
         // ---- login
         public string Login(string user, string pass)
         {
-            jar = new CookieContainer(); UserId = null; TwoFactorKind = null; friendCache = null;
-            string basic = Convert.ToBase64String(Encoding.UTF8.GetBytes(Uri.EscapeDataString(user.Trim()) + ":" + Uri.EscapeDataString(pass)));
-            int code; string r = Call("GET", "/auth/user", null, basic, out code);
-            return AfterAuth(r, code);
+            lock (authGate)
+            {
+                pendingLogin = new CookieContainer(); TwoFactorKind = null;
+                string basic = Convert.ToBase64String(Encoding.UTF8.GetBytes(Uri.EscapeDataString(user.Trim()) + ":" + Uri.EscapeDataString(pass)));
+                int code; string r = Call("GET", "/auth/user", null, basic, out code, pendingLogin);
+                return AfterAuth(r, code, pendingLogin, null);
+            }
         }
 
-        string AfterAuth(string r, int code)
+        string AfterAuth(string r, int code, CookieContainer cookies, string expected)
         {
             if (code != 200) { Status = "Login failed: " + ErrorOf(r, code); return Status; }
             Dictionary<string, object> d = Obj(r); object o;
-            if (d != null && d.TryGetValue("requiresTwoFactorAuth", out o))
+            if (expected == null && d != null && d.TryGetValue("requiresTwoFactorAuth", out o))
             {
                 System.Collections.ArrayList kinds = o as System.Collections.ArrayList;
                 TwoFactorKind = kinds != null && kinds.Contains("emailOtp") ? "emailOtp" : "totp";
                 Status = TwoFactorKind == "emailOtp" ? "Enter the code VRChat emailed you" : "Enter the code from your authenticator app";
                 return Status;
             }
-            if (d != null && d.TryGetValue("id", out o))
+            string id = S(d, "id");
+            if (!string.IsNullOrEmpty(id) && (expected == null || id == expected))
             {
-                UserId = Convert.ToString(o);
-                object dn; DisplayName = d.TryGetValue("displayName", out dn) ? Convert.ToString(dn) : UserId;
+                var accounts = new List<SavedAccount>(savedAccounts);
+                int index = accounts.FindIndex(a => a.Id == id);
+                if (index < 0 && accounts.Count >= AccountLimit)
+                {
+                    pendingLogin = null; TwoFactorKind = null;
+                    return Status = "Three accounts are already saved. Remove an account to add another.";
+                }
+                var text = new StringBuilder();
+                foreach (Cookie cookie in cookies.GetCookies(BaseUri))
+                    if (cookie.Name == "auth" || cookie.Name == "twoFactorAuth")
+                        text.Append(cookie.Name).Append('=').Append(cookie.Value).Append('\n');
+                if (text.Length == 0) return Status = "VRChat returned no reusable login session.";
+                string name = S(d, "displayName") ?? id;
+                var account = new SavedAccount(id, name, text.ToString());
+                if (index < 0) accounts.Add(account); else accounts[index] = account;
+                WriteAccounts(accounts.ToArray(), id);
+                Activate(cookies, account);
+                pendingLogin = null;
                 TwoFactorKind = null;
-                Status = "Logged in as " + DisplayName;
-                SaveSession();
-                StartPipeline();
-                return Status;
+                return Status = "Logged in as " + name;
             }
             Status = "Login failed: unexpected answer from VRChat";
             return Status;
@@ -589,71 +954,150 @@ namespace OscStats
 
         public string Verify(string code2fa)
         {
-            if (TwoFactorKind == null) return Status;
-            string path = TwoFactorKind == "emailOtp" ? "/auth/twofactorauth/emailotp/verify" : "/auth/twofactorauth/totp/verify";
-            int code; string r = Call("POST", path, new Dictionary<string, object> { { "code", code2fa.Trim().Replace(" ", "") } }, null, out code);
-            if (code != 200) { Status = "Code not accepted: " + ErrorOf(r, code); return Status; }
-            r = Call("GET", "/auth/user", null, null, out code);
-            return AfterAuth(r, code);
+            lock (authGate)
+            {
+                if (TwoFactorKind == null || pendingLogin == null) return Status;
+                string path = TwoFactorKind == "emailOtp" ? "/auth/twofactorauth/emailotp/verify" : "/auth/twofactorauth/totp/verify";
+                int code; string r = Call("POST", path, new Dictionary<string, object> { { "code", code2fa.Trim().Replace(" ", "") } }, null, out code, pendingLogin);
+                if (code != 200) return Status = "Code not accepted: " + ErrorOf(r, code);
+                r = Call("GET", "/auth/user", null, null, out code, pendingLogin);
+                return AfterAuth(r, code, pendingLogin, null);
+            }
         }
 
         public void Logout()
         {
-            pipeOn = false;
-            int code; try { if (LoggedIn) Call("PUT", "/logout", null, null, out code); } catch { }
-            UserId = null; DisplayName = null; TwoFactorKind = null; jar = new CookieContainer(); friendCache = null;
-            try { File.Delete(SessionFile); } catch { }
-            Status = "Not logged in";
+            lock (authGate)
+            {
+                if (UserId != null) RemoveAccount(UserId);
+                else { pendingLogin = null; TwoFactorKind = null; Status = "Not logged in"; }
+            }
         }
 
-        void SaveSession()
+        void Activate(CookieContainer cookies, SavedAccount account)
         {
+            UserId = null;
+            jar = cookies;
+            if (activePipe != null) { activePipe.Dispose(); activePipe = null; }
+            pipeConnected = false;
+            nextPoll = DateTime.MinValue;
+            friendCache = null;
+            lock (seen) seen.Clear();
+            InviteStatus = "";
+            DisplayName = account == null ? null : account.Name;
+            if (account == null) return;
+            UserId = account.Id;
+            new Thread(() => PipeLoop(cookies)) { IsBackground = true, Name = "VRChat pipeline" }.Start();
+        }
+
+        internal void UseAccount(string id)
+        {
+            lock (authGate)
+            {
+                SavedAccount account = Array.Find(savedAccounts, entry => entry.Id == id);
+                if (account == null || UserId == id) return;
+                pendingLogin = null; TwoFactorKind = null;
+                ValidateSession(account.Cookies, account.Id);
+            }
+        }
+
+        internal void RemoveAccount(string id)
+        {
+            lock (authGate)
+            {
+                bool active = UserId == id;
+                SavedAccount[] remaining = Array.FindAll(savedAccounts, a => a.Id != id);
+                WriteAccounts(remaining, rememberedAccount == id ? null : rememberedAccount);
+                if (active)
+                {
+                    int code;
+                    try { Call("PUT", "/logout", null, null, out code); } catch (WebException) { }
+                    finally { Activate(new CookieContainer(), null); }
+                }
+                Status = active || !LoggedIn ? "Not logged in" : "Logged in as " + DisplayName;
+            }
+        }
+
+        void WriteAccounts(SavedAccount[] accounts, string activeId)
+        {
+            var entries = new List<Dictionary<string, string>>();
+            foreach (SavedAccount a in accounts)
+                entries.Add(new Dictionary<string, string> { { "id", a.Id }, { "name", a.Name }, { "cookies", a.Cookies } });
+            string ownerId = LegacyWhitelistOwner ?? activeId;
+            string payload = Json.Serialize(new Dictionary<string, object> { { "active", activeId }, { "accounts", entries }, { "legacyWhitelistOwner", ownerId } });
+            byte[] encrypted = System.Security.Cryptography.ProtectedData.Protect(Encoding.UTF8.GetBytes(payload), null,
+                System.Security.Cryptography.DataProtectionScope.CurrentUser);
+            Directory.CreateDirectory(Path.GetDirectoryName(sessionFile));
+            string temp = sessionFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                StringBuilder sb = new StringBuilder();
-                foreach (Cookie ck in jar.GetCookies(BaseUri))
-                    if (ck.Name == "auth" || ck.Name == "twoFactorAuth") sb.Append(ck.Name).Append('=').Append(ck.Value).Append('\n');
-                byte[] enc = System.Security.Cryptography.ProtectedData.Protect(Encoding.UTF8.GetBytes(sb.ToString()), null,
-                    System.Security.Cryptography.DataProtectionScope.CurrentUser);
-                Directory.CreateDirectory(Path.GetDirectoryName(SessionFile));
-                File.WriteAllBytes(SessionFile, enc);
+                File.WriteAllBytes(temp, encrypted);
+                if (File.Exists(sessionFile)) File.Replace(temp, sessionFile, null); else File.Move(temp, sessionFile);
+                rememberedAccount = activeId;
+                savedAccounts = accounts;
+                LegacyWhitelistOwner = ownerId;
             }
-            catch { }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
         }
 
-        // saved session: check it's still valid (in the background)
+        void ValidateSession(string text, string expected)
+        {
+            var cookies = new CookieContainer();
+            foreach (string line in text.Split('\n'))
+            {
+                int eq = line.IndexOf('=');
+                if (eq <= 0) continue;
+                string key = line.Substring(0, eq);
+                if (key == "auth" || key == "twoFactorAuth")
+                    cookies.Add(new Cookie(key, line.Substring(eq + 1), "/", "api.vrchat.cloud"));
+            }
+            Status = "Checking saved VRChat login…";
+            int code; string answer = Call("GET", "/auth/user", null, null, out code, cookies);
+            AfterAuth(answer, code, cookies, expected);
+        }
+
         public void LoadSession()
         {
+            if (!File.Exists(sessionFile)) return;
             try
             {
-                if (!File.Exists(SessionFile)) return;
-                string s = Encoding.UTF8.GetString(System.Security.Cryptography.ProtectedData.Unprotect(File.ReadAllBytes(SessionFile), null,
-                    System.Security.Cryptography.DataProtectionScope.CurrentUser));
-                foreach (string line in s.Split('\n'))
+                string payload = Encoding.UTF8.GetString(System.Security.Cryptography.ProtectedData.Unprotect(
+                    File.ReadAllBytes(sessionFile), null, System.Security.Cryptography.DataProtectionScope.CurrentUser));
+                string cookies = null, expected = null;
+                if (!payload.StartsWith("{", StringComparison.Ordinal)) cookies = payload;
+                else
                 {
-                    int eq = line.IndexOf('=');
-                    if (eq > 0) jar.Add(new Cookie(line.Substring(0, eq), line.Substring(eq + 1), "/", "api.vrchat.cloud"));
+                    var data = Obj(payload);
+                    if (data == null) return;
+                    var accounts = new List<SavedAccount>();
+                    object values;
+                    if (data.TryGetValue("accounts", out values) && values is System.Collections.ArrayList)
+                        foreach (object value in (System.Collections.ArrayList)values)
+                        {
+                            var item = value as Dictionary<string, object>;
+                            string id = S(item, "id"), secret = S(item, "cookies");
+                            if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(secret) || accounts.Exists(a => a.Id == id)) continue;
+                            accounts.Add(new SavedAccount(id, S(item, "name") ?? id, secret));
+                            if (accounts.Count == AccountLimit) break;
+                        }
+                    savedAccounts = accounts.ToArray();
+                    rememberedAccount = S(data, "active");
+                    LegacyWhitelistOwner = S(data, "legacyWhitelistOwner");
+                    SavedAccount active = accounts.Find(a => a.Id == rememberedAccount);
+                    if (active != null) { cookies = active.Cookies; expected = active.Id; }
                 }
-                Status = "Checking your saved VRChat login…";
+                if (cookies == null) return;
                 ThreadPool.QueueUserWorkItem(delegate
                 {
-                    try
+                    lock (authGate)
                     {
-                        int code; string r = Call("GET", "/auth/user", null, null, out code);
-                        Dictionary<string, object> d = Obj(r);
-                        if (code == 200 && d != null && d.ContainsKey("id")) AfterAuth(r, code);
-                        else { Status = "Your VRChat login expired: log in again"; try { File.Delete(SessionFile); } catch { } }
+                        if (LoggedIn || pendingLogin != null || rememberedAccount != expected) return;
+                        try { ValidateSession(cookies, expected); }
+                        catch (Exception e) { Status = "Could not restore the saved VRChat login: " + e.Message; }
                     }
-                    catch (Exception e) { Status = "Couldn't reach VRChat: " + e.Message; }
                 });
             }
-            catch { }
-        }
-
-        string AuthToken()
-        {
-            foreach (Cookie ck in jar.GetCookies(BaseUri)) if (ck.Name == "auth") return ck.Value;
-            return null;
+            catch (Exception e) { Status = "Could not read the saved VRChat accounts: " + e.Message; }
         }
 
         // ---- your friends (id, display name), for the auto invite picker; cached for 5 minutes
@@ -661,15 +1105,22 @@ namespace OscStats
         public List<KeyValuePair<string, string>> Friends(out string error)
         {
             error = null;
-            if (!LoggedIn) { error = "Log in to your VRChat account (below) to pick from your friends"; return new List<KeyValuePair<string, string>>(); }
-            if (friendCache != null && (DateTime.Now - friendsAt).TotalMinutes < 5) return friendCache;
+            CookieContainer cookies;
+            List<KeyValuePair<string, string>> cached;
+            lock (authGate)
+            {
+                if (!LoggedIn) { error = "Log in to your VRChat account to pick from your friends"; return new List<KeyValuePair<string, string>>(); }
+                cookies = jar;
+                cached = friendCache;
+                if (cached != null && (DateTime.Now - friendsAt).TotalMinutes < 5) return cached;
+            }
             List<KeyValuePair<string, string>> list = new List<KeyValuePair<string, string>>();
             HashSet<string> ids = new HashSet<string>();
             foreach (string offline in new[] { "false", "true" })
                 for (int offset = 0; offset < 5000; offset += 100)
                 {
-                    int code; string r = Call("GET", "/auth/user/friends?offline=" + offline + "&n=100&offset=" + offset, null, null, out code);
-                    if (code != 200) { error = "Couldn't load your friends: " + ErrorOf(r, code); return friendCache ?? list; }
+                    int code; string r = Call("GET", "/auth/user/friends?offline=" + offline + "&n=100&offset=" + offset, null, null, out code, cookies);
+                    if (code != 200) { error = "Couldn't load your friends: " + ErrorOf(r, code); return cached ?? list; }
                     System.Collections.ArrayList page = Json.Deserialize<System.Collections.ArrayList>(r);
                     foreach (object o in page)
                     {
@@ -680,7 +1131,8 @@ namespace OscStats
                     if (page.Count < 100) break;
                 }
             list.Sort((a, b) => string.Compare(a.Value, b.Value, StringComparison.OrdinalIgnoreCase));
-            friendCache = list; friendsAt = DateTime.Now;
+            lock (authGate)
+                if (jar == cookies) { friendCache = list; friendsAt = DateTime.Now; }
             return list;
         }
 
@@ -701,20 +1153,13 @@ namespace OscStats
         }
 
         // ---- notifications: the pipeline (websocket) for instant ones, polling as a fallback
-        void StartPipeline()
-        {
-            if (pipeOn) return;
-            pipeOn = true;
-            pipe = new Thread(PipeLoop) { IsBackground = true, Name = "VRChat pipeline" };
-            pipe.Start();
-        }
-
-        void PipeLoop()
+        void PipeLoop(CookieContainer cookies)
         {
             int fails = 0;
-            while (pipeOn && LoggedIn)
+            while (jar == cookies && LoggedIn)
             {
-                string token = AuthToken();
+                Cookie auth = cookies.GetCookies(BaseUri)["auth"];
+                string token = auth == null ? null : auth.Value;
                 if (token == null) return;
                 try
                 {
@@ -722,10 +1167,15 @@ namespace OscStats
                     // WebSocket client of its own (TLS + the RFC 6455 handshake and frames)
                     using (PipeSocket ws = new PipeSocket("pipeline.vrchat.cloud", "/?authToken=" + Uri.EscapeDataString(token), UserAgent))
                     {
-                        pipeConnected = true; fails = 0;
+                        lock (authGate)
+                        {
+                            if (jar != cookies) return;
+                            activePipe = ws;
+                            pipeConnected = true; fails = 0;
+                        }
                         Engine.Log("VRChat: connected to notifications.");
                         string text;
-                        while (pipeOn && (text = ws.Receive()) != null)
+                        while (jar == cookies && (text = ws.Receive()) != null)
                         {
                             Dictionary<string, object> m = Obj(text); object type, content;
                             if (m == null || !m.TryGetValue("type", out type)) continue;
@@ -733,17 +1183,23 @@ namespace OscStats
                             if (ty != "notification") continue;
                             if (!m.TryGetValue("content", out content)) continue;
                             Dictionary<string, object> n = content as Dictionary<string, object> ?? Obj(Convert.ToString(content));
-                            if (n != null) try { Handle(n); } catch (Exception he) { Note("Invite handling failed: " + he.Message); }
+                            if (n != null)
+                                lock (authGate)
+                                    if (jar == cookies && LoggedIn)
+                                        try { Handle(n); } catch (Exception he) { Note("Invite handling failed: " + he.Message); }
                         }
                     }
                 }
-                catch (Exception e) { if (fails == 0) Engine.Log("VRChat notifications: " + e.Message + " (retrying)"); }
-                pipeConnected = false;
-                if (pipeDownSince == DateTime.MinValue) pipeDownSince = DateTime.Now;
+                catch (Exception e) { if (jar == cookies && fails == 0) Engine.Log("VRChat notifications: " + e.Message + " (retrying)"); }
+                lock (authGate)
+                {
+                    if (jar != cookies) return;
+                    activePipe = null;
+                    pipeConnected = false;
+                }
                 fails++;
                 Thread.Sleep(Math.Min(60, 5 * fails) * 1000);
             }
-            pipeConnected = false;
         }
 
         // called every second from the VRChat tab's thread
@@ -756,16 +1212,26 @@ namespace OscStats
             if (wanted && !pipeConnected && DateTime.Now >= nextPoll)
             {
                 nextPoll = DateTime.Now.AddSeconds(20);
-                ThreadPool.QueueUserWorkItem(delegate { Poll(); });
+                CookieContainer cookies = jar;
+                ThreadPool.QueueUserWorkItem(delegate { Poll(cookies); });
             }
         }
 
-        void Poll()
+        void Poll(CookieContainer cookies)
         {
             try
             {
-                int code; string r = Call("GET", "/auth/user/notifications?type=all&hidden=false&n=30", null, null, out code);
-                if (code == 401) { Status = "Your VRChat login expired: log in again"; UserId = null; return; }
+                int code; string r = Call("GET", "/auth/user/notifications?type=all&hidden=false&n=30", null, null, out code, cookies);
+                if (code == 401)
+                {
+                    lock (authGate)
+                        if (jar == cookies)
+                        {
+                            Activate(new CookieContainer(), null);
+                            Status = "Your VRChat login expired. Log in again to renew it.";
+                        }
+                    return;
+                }
                 if (code != 200) return;
                 System.Collections.ArrayList list = Json.Deserialize<System.Collections.ArrayList>(r);
                 foreach (object o in list)
@@ -778,7 +1244,12 @@ namespace OscStats
                         DateTime t;
                         if (DateTime.TryParse(Convert.ToString(created), null, System.Globalization.DateTimeStyles.RoundtripKind, out t) && (DateTime.UtcNow - t.ToUniversalTime()).TotalMinutes > 5) continue;
                     }
-                    if (n != null) Handle(n);
+                    if (n != null)
+                        lock (authGate)
+                        {
+                            if (jar != cookies || !LoggedIn) return;
+                            Handle(n);
+                        }
                 }
             }
             catch { }
@@ -802,7 +1273,7 @@ namespace OscStats
         bool Whitelisted(string userId, string displayName)
         {
             // entries are "usr_...|Display name" (from the picker), or a bare ID or display name
-            foreach (string w in cfg.VrcWhitelist)
+            foreach (string w in cfg.VrcWhitelistFor(UserId, LegacyWhitelistOwner))
                 foreach (string part in w.Split('|'))
                 {
                     string e = part.Trim();

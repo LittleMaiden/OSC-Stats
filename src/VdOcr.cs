@@ -10,11 +10,10 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
-using System.Threading;
 using Windows.Foundation;
+using Windows.Graphics.DirectX.Direct3D11;
 using Windows.Graphics.Imaging;
 using Windows.Media.Ocr;
-using Windows.Security.Cryptography;
 
 namespace OscStats
 {
@@ -28,18 +27,16 @@ namespace OscStats
         [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
         [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
 
-        static OcrEngine engine;
-        static readonly Regex Value = new Regex(@"\b(\d{1,4})\s*ms\b\s*(\((\w+)\))?", RegexOptions.IgnoreCase);
-        static WindowCapture capture;       // kept open while the Streamer window is open
-        public static string LastProblem;
-
-        static T Wait<T>(IAsyncOperation<T> op)
+        [ComImport, Guid("5B0D3235-4DBA-4D44-865E-8F1D0E4FD04D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IMemoryBufferByteAccess
         {
-            DateTime until = DateTime.Now.AddSeconds(5);
-            while (op.Status == AsyncStatus.Started && DateTime.Now < until) Thread.Sleep(5);
-            if (op.Status != AsyncStatus.Completed) throw new Exception("OCR " + op.Status);
-            return op.GetResults();
+            void GetBuffer(out IntPtr data, out uint capacity);
         }
+
+        static OcrEngine engine;
+        static IDirect3DDevice captureDevice;
+        static readonly Regex Value = new Regex(@"\b(\d{1,4})\s*ms\b\s*(\((\w+)\))?", RegexOptions.IgnoreCase);
+        public static string LastProblem;
 
         static IntPtr FindWindow()
         {
@@ -49,44 +46,53 @@ namespace OscStats
             return hwnd;
         }
 
-        static void DropCapture() { if (capture != null) { capture.Dispose(); capture = null; } }
-
         // Returns latency in ms (and mode like "VR"), or null when the window isn't on screen / can't be read.
         public static int? Read(out string mode)
         {
             mode = null;
             IntPtr hwnd = FindWindow();
-            if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd) || IsIconic(hwnd)) { DropCapture(); LastProblem = "VD in tray"; return null; }
-            int w, h;
-            byte[] px = CaptureOpen(hwnd, out w, out h);
-            if (px == null) { LastProblem = "can't capture VD"; return null; }
-            return Ocr(px, w, h, out mode);
-        }
-
-        // Window open: Windows.Graphics.Capture (works while covered); screen grab as a fallback.
-        static byte[] CaptureOpen(IntPtr hwnd, out int w, out int h)
-        {
-            w = h = 0;
-            if (WindowCapture.Supported)
+            if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd) || IsIconic(hwnd))
             {
-                // one quick capture per reading, released right away: a capture left running keeps Windows treating
-                // VD's window as in use, which stopped VD's X (close to tray) from sticking
-                try
-                {
-                    DropCapture();
-                    capture = new WindowCapture(hwnd);
-                    byte[] px = capture.Grab(1500, out w, out h);
-                    DropCapture();
-                    if (px != null && w > 100 && h > 100) return px;
-                }
-                catch (Exception e) { DropCapture(); Engine.Log("Window capture failed, using screen grab: " + e.Message); }
+                ReleaseDevice();
+                LastProblem = "VD in tray";
+                return null;
             }
-            return ScreenGrab(hwnd, out w, out h);
+            int w, h;
+            using (SoftwareBitmap frame = CaptureWindow(hwnd, out w, out h))
+            {
+                if (frame != null && w > 100 && h > 100)
+                    using (BitmapBuffer buffer = frame.LockBuffer(BitmapBufferAccessMode.Read))
+                    using (IMemoryBufferReference reference = buffer.CreateReference())
+                    using (Bitmap source = WrapPixels(buffer, reference, w, h, PixelFormat.Format32bppPArgb))
+                        return Ocr(source, out mode);
+            }
+            using (Bitmap shot = ScreenGrab(hwnd))
+            {
+                if (shot == null) { LastProblem = "can't capture VD"; return null; }
+                return Ocr(shot, out mode);
+            }
         }
 
-        static byte[] ScreenGrab(IntPtr hwnd, out int w, out int h)
+        static SoftwareBitmap CaptureWindow(IntPtr hwnd, out int w, out int h)
         {
             w = h = 0;
+            if (!WindowCapture.Supported) return null;
+            // Release each capture session so the Streamer can close to its tray.
+            try
+            {
+                if (captureDevice == null) captureDevice = WindowCapture.CreateDevice();
+                using (var capture = new WindowCapture(hwnd, captureDevice)) return capture.Grab(1500, out w, out h);
+            }
+            catch (Exception e)
+            {
+                ReleaseDevice();
+                Engine.Log("Window capture failed, using screen grab: " + e.Message);
+                return null;
+            }
+        }
+
+        static Bitmap ScreenGrab(IntPtr hwnd)
+        {
             RECT r;
             if (!GetWindowRect(hwnd, out r) || r.R - r.L < 100 || r.B - r.T < 100) return null;
             double[,] probes = { { 0.5, 0.15 }, { 0.6, 0.25 }, { 0.5, 0.5 }, { 0.8, 0.25 }, { 0.35, 0.25 } };
@@ -96,19 +102,30 @@ namespace OscStats
                 IntPtr at = WindowFromPoint(p);
                 if (at == IntPtr.Zero || GetAncestor(at, 2) != hwnd) return null;
             }
-            w = r.R - r.L; h = r.B - r.T;
-            using (Bitmap shot = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+            var shot = new Bitmap(r.R - r.L, r.B - r.T, PixelFormat.Format32bppRgb);
+            try
             {
                 using (Graphics g = Graphics.FromImage(shot)) g.CopyFromScreen(r.L, r.T, 0, 0, shot.Size);
-                BitmapData d = shot.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-                byte[] px = new byte[w * h * 4];
-                for (int y = 0; y < h; y++) Marshal.Copy(d.Scan0 + y * d.Stride, px, y * w * 4, w * 4);
-                shot.UnlockBits(d);
-                return px;
+                return shot;
             }
+            catch { shot.Dispose(); throw; }
         }
 
-        static int? Ocr(byte[] px, int w, int h, out string mode)
+        // Use a GDI view only while the WinRT reference and the bitmap lock are alive.
+        static Bitmap WrapPixels(BitmapBuffer buffer, IMemoryBufferReference reference, int width, int height, PixelFormat format)
+        {
+            var plane = buffer.GetPlaneDescription(0);
+            IntPtr pixels;
+            uint capacity;
+            ((IMemoryBufferByteAccess)reference).GetBuffer(out pixels, out capacity);
+            if (pixels == IntPtr.Zero || plane.StartIndex < 0 || plane.Stride < width * 4L ||
+                width > plane.Width || height > plane.Height ||
+                plane.StartIndex + (height - 1L) * plane.Stride + width * 4L > capacity)
+                throw new InvalidOperationException("Invalid capture bitmap layout.");
+            return new Bitmap(width, height, plane.Stride, format, pixels + plane.StartIndex);
+        }
+
+        static int? Ocr(Bitmap source, out string mode)
         {
             mode = null;
             if (engine == null)
@@ -116,24 +133,20 @@ namespace OscStats
                 engine = OcrEngine.TryCreateFromUserProfileLanguages();
                 if (engine == null) { LastProblem = "no Windows OCR"; return null; }
             }
-            using (Bitmap src = new Bitmap(w, h, PixelFormat.Format32bppArgb))
-            using (Bitmap big = new Bitmap(w * 2, h * 2, PixelFormat.Format32bppArgb))
+            double scale = Math.Min(2, OcrEngine.MaxImageDimension / (double)Math.Max(source.Width, source.Height));
+            int w = Math.Max(1, (int)(source.Width * scale)), h = Math.Max(1, (int)(source.Height * scale));
+            using (var image = new SoftwareBitmap(BitmapPixelFormat.Bgra8, w, h, BitmapAlphaMode.Ignore))
             {
-                BitmapData sd = src.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-                for (int y = 0; y < h; y++) Marshal.Copy(px, y * w * 4, sd.Scan0 + y * sd.Stride, w * 4);
-                src.UnlockBits(sd);
-                using (Graphics g = Graphics.FromImage(big))
+                using (BitmapBuffer buffer = image.LockBuffer(BitmapBufferAccessMode.Write))
+                using (IMemoryBufferReference reference = buffer.CreateReference())
+                using (Bitmap target = WrapPixels(buffer, reference, w, h, PixelFormat.Format32bppRgb))
+                using (Graphics g = Graphics.FromImage(target))
                 {
                     g.Clear(Color.Black); // captured pixels can be transparent; OCR wants an opaque image
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    g.DrawImage(src, 0, 0, big.Width, big.Height);
+                    g.DrawImage(source, 0, 0, w, h);
                 }
-                BitmapData d = big.LockBits(new Rectangle(0, 0, big.Width, big.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-                byte[] buf = new byte[d.Stride * big.Height];
-                Marshal.Copy(d.Scan0, buf, 0, buf.Length);
-                big.UnlockBits(d);
-                SoftwareBitmap sb = SoftwareBitmap.CreateCopyFromBuffer(CryptographicBuffer.CreateFromByteArray(buf), BitmapPixelFormat.Bgra8, big.Width, big.Height);
-                OcrResult res = Wait(engine.RecognizeAsync(sb));
+                OcrResult res = WindowCapture.Wait(engine.RecognizeAsync(image));
                 bool sawLatencyLabel = false;
                 foreach (OcrLine line in res.Lines)
                 {
@@ -151,6 +164,11 @@ namespace OscStats
             return null;
         }
 
-        public static void Shutdown() { DropCapture(); }
+        internal static void ReleaseDevice()
+        {
+            if (captureDevice == null) return;
+            try { captureDevice.Dispose(); } catch { }
+            captureDevice = null;
+        }
     }
 }

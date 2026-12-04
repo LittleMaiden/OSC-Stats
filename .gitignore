@@ -1,5 +1,7 @@
 # your own settings (made on first run) - never uploaded
 config.json
+config.json.bak
+config.json.tmp
 
 # build output and install zips (zips go on the Releases page instead)
 OscStats.exe
@@ -8,9 +10,11 @@ OscStats.optimized.exe
 /src/oscstats.ico
 /openvr_api.dll
 *.zip
+/native/oscstats-driver/build*/
 
 # editor / OS clutter
 .vs/
 *.user
 Thumbs.db
 desktop.ini
+RELEASE_NOTES_1.3.0.md

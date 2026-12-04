@@ -67,6 +67,7 @@ namespace OscStats
 
         public const string DefaultJson = @"{
   ""outputMode"": ""both"",
+  ""chatboxEnabled"": true,
   ""oscIp"": ""127.0.0.1"",
   ""oscPort"": 9000,
   ""chatboxUpdateSeconds"": 2,
@@ -97,30 +98,40 @@ namespace OscStats
     { ""id"": ""vrcvideo"", ""enabled"": true, ""chatbox"": false, ""overlay"": true, ""format"": ""▶ {videoTitle}"", ""overlayFormat"": ""▶ {videoTitle} — {videoChannel}"" },
     { ""id"": ""time"", ""enabled"": false, ""chatbox"": false, ""overlay"": true, ""format"": ""{time}"", ""overlayFormat"": """" },
     { ""id"": ""avatar"", ""enabled"": false, ""chatbox"": false, ""overlay"": true, ""format"": ""Avatar {avatarHeight} m"", ""overlayFormat"": ""Avatar eye height {avatarHeight} m"" },
-    { ""id"": ""status"", ""enabled"": true, ""chatbox"": false, ""overlay"": false, ""format"": ""{status}"", ""overlayFormat"": """" }
+    { ""id"": ""status"", ""enabled"": true, ""chatbox"": true, ""overlay"": false, ""format"": ""{status}"", ""overlayFormat"": """" }
   ],
   ""virtualDesktop"": { ""enabled"": true },
-  ""discord"": { ""muteKey"": ""Ctrl+Alt+Shift+M"", ""deafenKey"": ""Ctrl+Alt+Shift+D"", ""autoPushToTalk"": true, ""pushToTalk"": false, ""pushToTalkFollowsSteamVr"": false,
-    ""popups"": true, ""popupPort"": 42070, ""forwardToXsOverlay"": false, ""customEmotes7tv"": true,
+  ""discord"": { ""voiceRpcEnabled"": false, ""muteKey"": ""Ctrl+Alt+Shift+M"", ""deafenKey"": ""Ctrl+Alt+Shift+D"", ""autoPushToTalk"": true, ""pushToTalk"": false, ""pushToTalkFollowsSteamVr"": false,
+    ""popups"": true, ""popupPort"": 42070, ""customEmotes7tv"": true,
     ""popupPlacement"": { ""attachTo"": ""hmd"", ""position"": [0.0, -0.2, -0.7], ""rotation"": [-15, 0, 0], ""widthMeters"": 0.42 },
     ""richPresence"": false, ""applicationId"": ""1577685157668724766"", ""presenceLine1"": ""{worldName}"", ""presenceLine2"": ""{instanceType} · {players}/{playersMax} · {fps} fps"" },
   ""battery"": { ""overlay"": true, ""attachTo"": ""leftHand"", ""position"": [-0.03, 0.0, 0.08], ""rotation"": [0, -90, 180], ""widthMeters"": 0.2,
     ""updateSeconds"": 5, ""lowWarning"": true, ""lowWarningPercent"": 20, ""showHeadset"": true },
-  ""playspace"": { ""drag"": true, ""dragSensitivity"": 1.0, ""gravity"": false, ""gravityStrength"": 9.8, ""hideBoundary"": false, ""markCenter"": false, ""autoHeightCalibration"": false, ""height"": 0.0, ""bed"": false, ""bedHeight"": 0.6, ""calibratedHeightCentimeters"": -1 },
-  ""vrchat"": { ""relaunch"": true, ""relaunchDelaySeconds"": 5, ""avatarHeight"": true, ""autoInvite"": false, ""whitelist"": [],
+  ""playspace"": { ""drag"": true, ""dragSensitivity"": 1.0, ""gravity"": false, ""gravityStrength"": 9.8, ""hideBoundary"": false, ""markCenter"": false, ""autoHeightCalibration"": false, ""floorUseBothControllers"": false, ""height"": 0.0, ""bed"": false, ""bedHeight"": 0.6, ""calibratedHeightCentimeters"": -1 },
+  ""vrchat"": { ""relaunch"": true, ""relaunchDelaySeconds"": 5, ""avatarHeight"": true, ""oscQuery"": true, ""autoInvite"": false, ""whitelist"": [],
     ""replyOthers"": false, ""replyMessage"": """", ""replySlot"": 0, ""acceptInvites"": false,
     ""heightParamOn"": false, ""heightValueMeters"": 1.6 },
-  ""chat"": { ""listen"": false, ""engine"": ""online"", ""language"": ""en-US"", ""microphone"": """", ""toChatbox"": true, ""holdSeconds"": 8, ""minConfidence"": 0.5, ""autoGain"": true, ""phrases"": [], ""output"": ""both"",
-    ""translate"": false, ""provider"": ""mymemory"", ""apiKey"": """", ""server"": """", ""from"": ""auto"", ""to"": ""en"",
-    ""status"": { ""enabled"": true, ""everySeconds"": 10, ""messages"": [""Welcome to OSC Stats!""] } },
+  ""chat"": { ""holdSeconds"": 8, ""status"": { ""enabled"": true, ""everySeconds"": 10, ""messages"": [""Welcome to OSC Stats!""] } },
   ""tracking"": { ""smoothing"": true, ""hmd"": 10, ""controllers"": 10, ""trackers"": 30, ""estimateLostTrackers"": false, ""lossStrength"": 100,
     ""calibration"": { ""enabled"": false, ""continuous"": false, ""hideTargetFromGames"": true,
-      ""checkEverySeconds"": 5, ""recalibrateAboveMm"": 5, ""recalibrateAboveDegrees"": 1.0, ""referenceDevice"": """", ""targetDevice"": """" } },
+      ""checkEverySeconds"": 5, ""recalibrateAboveMm"": 5, ""recalibrateAboveDegrees"": 1.0, ""quickContactCentimeters"": 6, ""referenceDevice"": """", ""targetDevice"": """" } },
   ""chatPause"": { ""enabled"": true, ""openKey"": ""Y"", ""keepMessageSeconds"": 15, ""maxPauseSeconds"": 120 },
-  ""ui"": { ""closeToTray"": true, ""startMinimized"": false, ""askInstallLhm"": true, ""autoUpdates"": true,
+  ""input"": { ""keyboardLayout"": 100, ""keyboardScale"": 100, ""keyboardColor"": """", ""keyboardPitch"": 0, ""keyboardYaw"": 0, ""keyboardRoll"": 0,
+    ""keyboardOffset"": [0, 0, 0], ""keyboardPinned"": false },
+  ""ui"": { ""closeToTray"": true, ""startMinimized"": false, ""askInstallLhm"": true, ""autoUpdates"": true, ""lightTheme"": true,
     ""colors"": { ""accent"": ""#2DD4BF"", ""background"": ""#0E1316"", ""panels"": ""#19242C"", ""text"": ""#E6EEF2"" } },
+  ""overlayRendering"": { ""resolutionPercent"": 200, ""antialiasing"": 0, ""lowLatency"": false, ""desktopFps"": 60 },
+  ""streaming"": {
+    ""channel"": """", ""chatOverlay"": true, ""attachTo"": ""hmd"",
+    ""fontName"": ""Segoe UI"", ""fontSize"": 29, ""backgroundOpacity"": 55, ""heightMeters"": 0.24,
+    ""popups"": { ""redeems"": false, ""follows"": false, ""subs"": false, ""bits"": false },
+    ""hmd"":       { ""position"": [-0.31, -0.19, -0.72], ""rotation"": [-8, 15, 0], ""widthMeters"": 0.34 },
+    ""leftHand"":  { ""position"": [0.07, 0.06, 0.14], ""rotation"": [0, 70, -45], ""widthMeters"": 0.23 },
+    ""rightHand"": { ""position"": [-0.07, 0.06, 0.14], ""rotation"": [0, -70, 45], ""widthMeters"": 0.23 }
+  },
   ""overlay"": {
     ""startVisible"": true, ""updateSeconds"": 1, ""attachTo"": ""hmd"", ""autoLaunchWithSteamVR"": false,
+    ""nowPlaying"": { ""enabled"": true, ""position"": [0.0, -0.2, -0.7], ""rotation"": [-15, 0, 0] },
     ""opacity"": 1.0, ""fontName"": ""Segoe UI"", ""fontSize"": 30, ""fontBold"": true,
     ""textColor"": ""#FFFFFF"", ""backgroundColor"": ""#B4101018"", ""pixelWidth"": 640, ""fitToText"": true, ""padding"": 18,
     ""hmd"":       { ""position"": [-0.17, -0.13, -0.55], ""rotation"": [0, 15, 0],  ""widthMeters"": 0.17 },
@@ -131,14 +142,20 @@ namespace OscStats
 
         public readonly string Path;
         public Dictionary<string, object> Root;
+        bool recoveredBackup;
 
         public ConfigStore(string path)
         {
             Path = path;
             JavaScriptSerializer js = new JavaScriptSerializer();
             Dictionary<string, object> def = js.Deserialize<Dictionary<string, object>>(DefaultJson);
-            try { Root = js.Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8)); }
-            catch { Root = null; }
+            Root = ReadConfig(js, path);
+            if (Root == null)
+            {
+                Root = ReadConfig(js, path + ".bak");
+                recoveredBackup = Root != null;
+                if (recoveredBackup) Engine.Log("Recovered settings from " + path + ".bak.");
+            }
             if (Root == null) Root = def;
             else
             {
@@ -149,6 +166,16 @@ namespace OscStats
                     object oldCheck;
                     if (!ui.ContainsKey("autoUpdates") && ui.TryGetValue("checkUpdates", out oldCheck) && oldCheck is bool) ui["autoUpdates"] = oldCheck;
                     ui.Remove("checkUpdates");
+                }
+                object oldStreaming;
+                if (Root.TryGetValue("streaming", out oldStreaming) && oldStreaming is Dictionary<string, object>)
+                    ((Dictionary<string, object>)oldStreaming).Remove("twitchClientId");
+
+                var music = Section("overlay.nowPlaying");
+                foreach (string axis in new[] { "position", "rotation" })
+                {
+                    var oldPose = Get("discord.popupPlacement." + axis) as ArrayList;
+                    if (!music.ContainsKey(axis) && oldPose != null && oldPose.Count == 3) music[axis] = oldPose.Clone();
                 }
             }
             // fill anything missing (e.g. older config without "modules") from the defaults
@@ -162,12 +189,20 @@ namespace OscStats
                 foreach (object um in Modules)
                 {
                     Dictionary<string, object> ud = um as Dictionary<string, object>;
-                    if (ud != null && Equals(ud["id"], dd["id"])) { has = true; break; }
+                    object id;
+                    if (ud != null && ud.TryGetValue("id", out id) && Equals(id, dd["id"])) { has = true; break; }
                 }
                 if (!has) Modules.Add(dd); // keeps its default on/off
             }
-            Root.Remove("chatboxTemplate");
-            Root.Remove("overlayTemplate");
+        }
+
+        static Dictionary<string, object> ReadConfig(JavaScriptSerializer serializer, string path)
+        {
+            try { return serializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8)); }
+            catch (FileNotFoundException) { return null; }
+            catch (DirectoryNotFoundException) { return null; }
+            catch (ArgumentException) { return null; }
+            catch (InvalidOperationException) { return null; }
         }
 
         static void Merge(Dictionary<string, object> target, Dictionary<string, object> def)
@@ -226,10 +261,13 @@ namespace OscStats
             StringBuilder sb = new StringBuilder();
             Write(sb, Root, 0);
             sb.Append('\n');
+            string content = sb.ToString();
+            if (!recoveredBackup && File.Exists(Path) && File.ReadAllText(Path, Encoding.UTF8) == content) return;
             string tmp = Path + ".tmp";
-            File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
-            if (File.Exists(Path)) File.Replace(tmp, Path, null);
+            File.WriteAllText(tmp, content, new UTF8Encoding(false));
+            if (File.Exists(Path)) File.Replace(tmp, Path, recoveredBackup ? null : Path + ".bak");
             else File.Move(tmp, Path);
+            recoveredBackup = false;
         }
 
         static bool IsSimple(object o)
