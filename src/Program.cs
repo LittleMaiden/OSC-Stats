@@ -170,6 +170,7 @@ namespace OscStats
         public static int Main(string[] args)
         {
             if (args.Length > 0 && args[0] == "--maintenance") return AppMaintenance.Run(args);
+            if (args.Length > 0 && args[0] == "--install-setup") return AppMaintenance.RunSetup(args);
             bool wait = Array.IndexOf(args, "--wait") >= 0;
             bool created;
             Mutex mutex = new Mutex(true, "OscStats_SingleInstance", out created);

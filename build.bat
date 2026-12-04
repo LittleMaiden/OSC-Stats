@@ -57,7 +57,7 @@ if errorlevel 1 ( echo ICON BUILD FAILED & pause & exit /b 1 )
   /resource:bindings\hpmotioncontroller.json,OscStats.bindings.hpmotioncontroller.json /resource:bindings\vd_hand_controller.json,OscStats.bindings.vd_hand_controller.json ^
   /resource:bindings\pico_controller.json,OscStats.bindings.pico_controller.json /resource:bindings\frame_controller.json,OscStats.bindings.frame_controller.json ^
   src\Program.cs src\AppMaintenance.cs src\Engine.cs src\Core.cs src\ConfigStore.cs src\Stats.cs src\VrOverlay.cs src\VrKeyboardWindow.cs ^
-src\UiControls.cs src\MainForm.cs src\LhmSetup.cs src\ChatGuard.cs src\VdOcr.cs src\WindowCapture.cs src\VrDashboard.cs src\VrDesktop.cs src\VrKeyboard.cs src\OverlayTexture.cs src\NowPlaying.cs src\TwitchStreaming.cs src\TwitchChatDisplay.cs src\Hotkeys.cs src\VrcVideo.cs src\Discord.cs src\DiscordPopups.cs src\RichPresence.cs src\PopupMedia.cs src\Devices.cs src\Updater.cs src\Tracking.cs src\Calibration.cs src\Chat.cs src\Playspace.cs src\SpaceDragDriver.cs src\SteamVrDriverInstall.cs src\Vrc.cs src\VrcOscQuery.cs src\VrGames.cs src\VrcAutomation.cs src\openvr_api.cs
+src\UiControls.cs src\DecisionPopup.cs src\MainForm.cs src\LhmSetup.cs src\ChatGuard.cs src\VdOcr.cs src\WindowCapture.cs src\VrDashboard.cs src\VrDesktop.cs src\VrKeyboard.cs src\OverlayTexture.cs src\NowPlaying.cs src\TwitchStreaming.cs src\TwitchChatDisplay.cs src\Hotkeys.cs src\VrcVideo.cs src\Discord.cs src\DiscordPopups.cs src\RichPresence.cs src\PopupMedia.cs src\Devices.cs src\Updater.cs src\Tracking.cs src\Calibration.cs src\Chat.cs src\Playspace.cs src\SpaceDragDriver.cs src\SteamVrDriverInstall.cs src\Vrc.cs src\VrcOscQuery.cs src\VrGames.cs src\VrcAutomation.cs src\openvr_api.cs
 if errorlevel 1 ( echo BUILD FAILED & pause & exit /b 1 )
 
 if not exist openvr_api.dll copy /y src\openvr_api.dll . >nul
@@ -73,6 +73,6 @@ if errorlevel 1 ( echo ZIP FAILED & exit /b 1 ) else ( echo Updated OSC Stats.zi
 rem Per-user installer: embeds the fresh-install zip and installs to %%LOCALAPPDATA%%\OSC Stats.
 "%CSC%" /nologo /optimize+ /platform:x64 /target:winexe /out:"OSC Stats Setup.exe" /win32icon:OSCStats.ico /nowarn:1701 ^
   /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ^
-  /resource:"OSC Stats.zip",OscStats.Payload.zip /resource:OSCStats.ico,OscStats.SetupIcon.ico src\Installer.cs
+  /resource:"OSC Stats.zip",OscStats.Payload.zip /resource:OSCStats.ico,OscStats.SetupIcon.ico src\Installer.cs src\DecisionPopup.cs
 if errorlevel 1 ( echo INSTALLER BUILD FAILED & pause & exit /b 1 )
 echo Built OSC Stats Setup.exe

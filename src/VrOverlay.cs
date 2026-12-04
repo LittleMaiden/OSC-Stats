@@ -14,6 +14,71 @@ using Valve.VR;
 
 namespace OscStats
 {
+    internal struct SteamVrResolution
+    {
+        internal int Percent;
+        internal bool Automatic;
+        internal uint Width, Height;
+
+        internal string Label
+        {
+            get
+            {
+                if (Automatic) return Percent != 0 ? "Automatic · " + Percent + "%" :
+                    Width == 0 || Height == 0 ? "Automatic" : "Automatic · " + Width + " × " + Height + " per eye";
+                return Percent == 0 ? "Unavailable" : Percent + "%";
+            }
+        }
+    }
+
+    internal struct SteamVrRenderSettings
+    {
+        internal readonly bool Manual;
+        internal readonly float Scale;
+        internal SteamVrRenderSettings(bool manual, float scale) { Manual = manual; Scale = scale; }
+    }
+
+    internal sealed class SleepResolutionOverride
+    {
+        SteamVrRenderSettings? previous;
+        int applied, lastTarget;
+        DateTime retryAt;
+        internal string Status = "";
+        internal void RetryNow() { applied = 0; retryAt = DateTime.MinValue; }
+
+        internal void Update(int target, DateTime now, Func<SteamVrRenderSettings> read, Action<SteamVrRenderSettings> write)
+        {
+            if (target != lastTarget) { lastTarget = target; retryAt = DateTime.MinValue; }
+            if (target == 0 && !previous.HasValue) { Status = ""; return; }
+            if (target != 0 && target == applied) return;
+            if (now < retryAt) return;
+            try
+            {
+                if (target != 0)
+                {
+                    if (!previous.HasValue) previous = read();
+                    write(new SteamVrRenderSettings(true, target / 100f));
+                    applied = target;
+                    Status = "Sleep resolution active · " + target + "%";
+                }
+                else
+                {
+                    write(previous.Value);
+                    previous = null;
+                    applied = 0;
+                    Status = "";
+                }
+                retryAt = DateTime.MinValue;
+            }
+            catch (Exception e)
+            {
+                applied = 0;
+                retryAt = now.AddSeconds(2);
+                Status = (target == 0 ? "Resolution restore pending · " : "Sleep resolution pending · ") + e.Message;
+            }
+        }
+    }
+
     public class VrOverlay : IDisposable
     {
         public const string AppKey = "oscstats.overlay";
@@ -32,6 +97,12 @@ namespace OscStats
         readonly OverlayTexture idleTexture = new OverlayTexture();
         readonly TrackedDevicePose_t[] headPose = new TrackedDevicePose_t[1];
         bool idleVisible;
+        internal bool SleepPromptVisible { get { return Connected && idleVisible && shownInvitePrompt == null; } }
+        VrcInviteRequest shownInvitePrompt;
+        VrcInviteNotification shownInviteNotification;
+        int shownInviteCountdown = -1, shownRequestCountdown = -1;
+        byte[] shownInviteIcon;
+        bool? pressedPromptChoice;
         DateTime splashUntil = DateTime.MinValue, splashStarted = DateTime.MinValue;
         DateTime calibrationMessageUntil = DateTime.MinValue;
         readonly OverlayTexture splashTex = new OverlayTexture(), calibrationMessageTex = new OverlayTexture();
@@ -245,7 +316,9 @@ namespace OscStats
             if (!Connected) return;
             if (GameRosterVisible)
             {
+                Dash.SpatialKeyboard = Dash.KeyboardFocused && keyboard.Prepare(AppKey + ".keyboard");
                 using (Bitmap bmp = Dash.RenderInGameRoster(s)) gameRosterTexture.Upload(gameRosterHandle, bmp);
+                keyboard.Draw(s, gameRosterHandle);
                 return;
             }
             if (dashMain == 0 && !desktop.GameVisible) return;
@@ -332,6 +405,7 @@ namespace OscStats
             {
                 OpenVR.Overlay.HideOverlay(gameRosterHandle);
                 OpenVR.Overlay.ClearOverlayTexture(gameRosterHandle);
+                Dash.BlurText();
                 Dash.ResetPanelInput();
                 gameRosterTexture.Dispose();
             }
@@ -453,54 +527,223 @@ namespace OscStats
             return headPose[0].bPoseIsValid && headPose[0].eTrackingResult == ETrackingResult.Running_OK;
         }
 
-        internal bool? UpdateIdlePrompt(bool show)
+        static bool? VrcPromptChoice(float x, float y)
+        {
+            if (y < 95 || y > 155) return null;
+            if (x >= 30 && x <= 305) return true;
+            if (x >= 335 && x <= 610) return false;
+            return null;
+        }
+
+        internal static Bitmap RenderVrcPrompt(VrcInviteRequest invite, byte[] iconBytes, int seconds)
+        {
+            var bitmap = new Bitmap(640, 180, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bitmap))
+            using (var title = new Font("Segoe UI Semibold", 32f, GraphicsUnit.Pixel))
+            using (var detail = new Font("Segoe UI", 20f, GraphicsUnit.Pixel))
+            using (var label = new Font("Segoe UI Semibold", 23f, GraphicsUnit.Pixel))
+            using (var soft = new SolidBrush(DecisionColors.SecondaryText))
+            using (var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            {
+                g.Clear(Color.Transparent);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                PaintPopupBackground(g, new Rectangle(3, 3, 634, 174), DecisionColors.Accent);
+
+                if (invite == null)
+                {
+                    g.DrawString("Are you sleeping?", title, Brushes.White, new RectangleF(24, 16, 592, 43), center);
+                    g.DrawString("Sleep Mode starts after 15 seconds without an answer.", detail, soft, new RectangleF(24, 58, 592, 26), center);
+                }
+                else
+                {
+                    var avatar = new Rectangle(30, 16, 62, 62);
+                    using (var clip = RoundedRect(avatar, 16))
+                    using (var icon = invite.RenderIcon(iconBytes))
+                    {
+                        g.SetClip(clip);
+                        g.DrawImage(icon, avatar);
+                        g.ResetClip();
+                    }
+                    using (var name = new StringFormat { FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter })
+                        g.DrawString(invite.DisplayName, title, Brushes.White, new RectangleF(109, 13, 500, 43), name);
+                    g.DrawString("Wants to join your instance · " + seconds + " s", detail, soft, 112, 57);
+                }
+
+                var yes = new Rectangle(30, 95, 275, 60);
+                var no = new Rectangle(335, 95, 275, 60);
+                using (var positive = RoundedRect(yes, 14))
+                using (var negative = RoundedRect(no, 14))
+                using (var accent = new SolidBrush(DecisionColors.Accent))
+                using (var neutral = new SolidBrush(DecisionColors.Button))
+                using (var border = new Pen(DecisionColors.Border, 2))
+                {
+                    g.FillPath(accent, positive);
+                    g.FillPath(neutral, negative);
+                    g.DrawPath(border, negative);
+                }
+                g.DrawString(invite == null ? "Yes" : "Accept", label, Brushes.White, yes, center);
+                g.DrawString(invite == null ? "No" : "Decline", label, Brushes.White, no, center);
+            }
+            return bitmap;
+        }
+
+        internal static Bitmap RenderVrcInvitePrompt(VrcInviteNotification invite, int seconds)
+        {
+            var bitmap = new Bitmap(640, 180, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bitmap))
+            using (var title = new Font("Segoe UI Semibold", 32f, GraphicsUnit.Pixel))
+            using (var detail = new Font("Segoe UI", 20f, GraphicsUnit.Pixel))
+            using (var label = new Font("Segoe UI Semibold", 23f, GraphicsUnit.Pixel))
+            using (var soft = new SolidBrush(DecisionColors.SecondaryText))
+            using (var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            {
+                g.Clear(Color.Transparent);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                PaintPopupBackground(g, new Rectangle(3, 3, 634, 174), DecisionColors.Accent);
+                g.DrawString(invite.DisplayName, title, Brushes.White, new RectangleF(24, 14, 592, 43), center);
+                g.DrawString("Invited you to " + invite.WorldName + " · " + seconds + " s", detail, soft, new RectangleF(24, 58, 592, 26), center);
+
+                var yes = new Rectangle(30, 95, 275, 60);
+                var no = new Rectangle(335, 95, 275, 60);
+                using (var positive = RoundedRect(yes, 14))
+                using (var negative = RoundedRect(no, 14))
+                using (var accent = new SolidBrush(DecisionColors.Accent))
+                using (var neutral = new SolidBrush(DecisionColors.Button))
+                using (var border = new Pen(DecisionColors.Border, 2))
+                {
+                    g.FillPath(accent, positive);
+                    g.FillPath(neutral, negative);
+                    g.DrawPath(border, negative);
+                }
+                g.DrawString("Join", label, Brushes.White, yes, center);
+                g.DrawString("Decline", label, Brushes.White, no, center);
+            }
+            return bitmap;
+        }
+
+        internal bool? UpdateVrcInvitePrompt(VrcInviteNotification invite)
         {
             if (!Connected) return null;
             var overlay = OpenVR.Overlay;
-            if (!show)
+            if (invite == null)
             {
                 if (idleVisible) overlay.HideOverlay(idleHandle);
                 idleVisible = false;
+                shownInviteNotification = null;
+                pressedPromptChoice = null;
                 return null;
             }
             if (idleHandle == 0)
             {
-                if (CreateFrontFacingOverlay(AppKey + ".idle", "OSC Stats idle prompt", ref idleHandle) != EVROverlayError.None) return null;
+                if (CreateFrontFacingOverlay(AppKey + ".idle", "OSC Stats invite", ref idleHandle) != EVROverlayError.None) return null;
                 overlay.SetOverlayInputMethod(idleHandle, VROverlayInputMethod.Mouse);
                 overlay.SetOverlayFlag(idleHandle, VROverlayFlags.VisibleInDashboard, true);
                 overlay.SetOverlayFlag(idleHandle, VROverlayFlags.MakeOverlaysInteractiveIfVisible, true);
+                overlay.SetOverlayFlag(idleHandle, VROverlayFlags.EnableClickStabilization, true);
                 var scale = new HmdVector2_t { v0 = 640, v1 = 180 };
                 overlay.SetOverlayMouseScale(idleHandle, ref scale);
-                var transform = new HmdMatrix34_t { m0 = 1, m5 = 1, m10 = 1, m7 = .23f, m11 = -1.05f };
-                overlay.SetOverlayTransformTrackedDeviceRelative(idleHandle, OpenVR.k_unTrackedDeviceIndex_Hmd, ref transform);
                 overlay.SetOverlayWidthInMeters(idleHandle, .62f);
-                using (var bitmap = new Bitmap(640, 180))
-                using (var g = Graphics.FromImage(bitmap))
-                using (var title = new Font("Segoe UI", 27, FontStyle.Bold))
-                using (var label = new Font("Segoe UI", 19, FontStyle.Bold))
-                {
-                    g.Clear(Color.FromArgb(22, 27, 40));
-                    g.DrawString("Are you idle?", title, Brushes.White, 30, 20);
-                    g.FillRectangle(Brushes.SteelBlue, 30, 95, 275, 60);
-                    g.FillRectangle(Brushes.DarkSlateGray, 335, 95, 275, 60);
-                    g.DrawString("Yes", label, Brushes.White, 145, 108);
-                    g.DrawString("No", label, Brushes.White, 455, 108);
-                    idleTexture.Upload(idleHandle, bitmap);
-                }
             }
-            if (!idleVisible)
+            bool newPrompt = !idleVisible || shownInviteNotification != invite;
+            int remaining = invite == null ? 0 : Math.Max(0, (int)Math.Ceiling((invite.Expires - DateTime.UtcNow).TotalSeconds));
+            if (remaining <= 0) { if (idleVisible) overlay.HideOverlay(idleHandle); idleVisible = false; shownInviteNotification = null; shownInviteCountdown = -1; return null; }
+            if (remaining != shownInviteCountdown)
             {
-                overlay.ShowOverlay(idleHandle);
-                idleVisible = true;
+                shownInviteCountdown = remaining;
+                using (var bitmap = RenderVrcInvitePrompt(invite, remaining)) idleTexture.Upload(idleHandle, bitmap);
             }
             var ev = new VREvent_t();
             uint size = (uint)Marshal.SizeOf(typeof(VREvent_t));
+            if (newPrompt)
+            {
+                pressedPromptChoice = null;
+                var transform = new HmdMatrix34_t { m0 = 1, m5 = 1, m10 = 1, m11 = -1.05f };
+                overlay.SetOverlayTransformTrackedDeviceRelative(idleHandle, OpenVR.k_unTrackedDeviceIndex_Hmd, ref transform);
+                while (overlay.PollNextOverlayEvent(idleHandle, ref ev, size)) { }
+                shownInviteNotification = invite;
+            }
+            if (!idleVisible) idleVisible = overlay.ShowOverlay(idleHandle) == EVROverlayError.None;
             while (overlay.PollNextOverlayEvent(idleHandle, ref ev, size))
             {
-                if (ev.eventType != (uint)EVREventType.VREvent_MouseButtonUp || ev.data.mouse.button != (uint)EVRMouseButton.Left ||
-                    ev.data.mouse.y < 25 || ev.data.mouse.y > 85) continue;
-                if (ev.data.mouse.x >= 30 && ev.data.mouse.x <= 305) return true;
-                if (ev.data.mouse.x >= 335 && ev.data.mouse.x <= 610) return false;
+                if (ev.eventType == (uint)EVREventType.VREvent_FocusLeave) { pressedPromptChoice = null; continue; }
+                if (ev.data.mouse.button != (uint)EVRMouseButton.Left) continue;
+                bool? choice = VrcPromptChoice(ev.data.mouse.x, ev.data.mouse.y);
+                if (ev.eventType == (uint)EVREventType.VREvent_MouseButtonDown) pressedPromptChoice = choice;
+                else if (ev.eventType == (uint)EVREventType.VREvent_MouseButtonUp)
+                {
+                    bool matched = choice.HasValue && choice == pressedPromptChoice;
+                    pressedPromptChoice = null;
+                    if (matched) return choice;
+                }
+            }
+            return null;
+        }
+
+        internal bool? UpdateVrcPrompt(bool showIdle, VrcInviteRequest invite)
+        {
+            if (!Connected) return null;
+            var overlay = OpenVR.Overlay;
+            if (!showIdle && invite == null)
+            {
+                if (idleVisible) overlay.HideOverlay(idleHandle);
+                idleVisible = false;
+                shownInvitePrompt = null;
+                shownInviteIcon = null;
+                pressedPromptChoice = null;
+                return null;
+            }
+            if (idleHandle == 0)
+            {
+                if (CreateFrontFacingOverlay(AppKey + ".idle", "OSC Stats prompt", ref idleHandle) != EVROverlayError.None) return null;
+                overlay.SetOverlayInputMethod(idleHandle, VROverlayInputMethod.Mouse);
+                overlay.SetOverlayFlag(idleHandle, VROverlayFlags.VisibleInDashboard, true);
+                overlay.SetOverlayFlag(idleHandle, VROverlayFlags.MakeOverlaysInteractiveIfVisible, true);
+                overlay.SetOverlayFlag(idleHandle, VROverlayFlags.EnableClickStabilization, true);
+                var scale = new HmdVector2_t { v0 = 640, v1 = 180 };
+                overlay.SetOverlayMouseScale(idleHandle, ref scale);
+                overlay.SetOverlayWidthInMeters(idleHandle, .62f);
+            }
+
+            bool newPrompt = !idleVisible || shownInvitePrompt != invite;
+            var ev = new VREvent_t();
+            uint size = (uint)Marshal.SizeOf(typeof(VREvent_t));
+            if (newPrompt)
+            {
+                pressedPromptChoice = null;
+                var transform = new HmdMatrix34_t { m0 = 1, m5 = 1, m10 = 1, m11 = -1.05f };
+                overlay.SetOverlayTransformTrackedDeviceRelative(idleHandle, OpenVR.k_unTrackedDeviceIndex_Hmd, ref transform);
+                while (overlay.PollNextOverlayEvent(idleHandle, ref ev, size)) { }
+            }
+            byte[] iconBytes = invite == null ? null : invite.Icon;
+            int seconds = invite == null ? 0 : Math.Max(0, (int)Math.Ceiling((invite.Expires - DateTime.UtcNow).TotalSeconds));
+            if (seconds <= 0) { if (idleVisible) overlay.HideOverlay(idleHandle); idleVisible = false; shownInvitePrompt = null; shownRequestCountdown = -1; return null; }
+            if (newPrompt || shownInviteIcon != iconBytes || seconds != shownRequestCountdown)
+            {
+                shownInvitePrompt = invite;
+                shownInviteIcon = iconBytes;
+                shownRequestCountdown = seconds;
+                using (var bitmap = RenderVrcPrompt(invite, iconBytes, seconds)) idleTexture.Upload(idleHandle, bitmap);
+            }
+            if (!idleVisible)
+            {
+                idleVisible = overlay.ShowOverlay(idleHandle) == EVROverlayError.None;
+                if (!idleVisible) return null;
+            }
+            while (overlay.PollNextOverlayEvent(idleHandle, ref ev, size))
+            {
+                if (ev.eventType == (uint)EVREventType.VREvent_FocusLeave) { pressedPromptChoice = null; continue; }
+                if (ev.data.mouse.button != (uint)EVRMouseButton.Left) continue;
+                bool? choice = VrcPromptChoice(ev.data.mouse.x, ev.data.mouse.y);
+                if (ev.eventType == (uint)EVREventType.VREvent_MouseButtonDown) pressedPromptChoice = choice;
+                else if (ev.eventType == (uint)EVREventType.VREvent_MouseButtonUp)
+                {
+                    bool matched = choice.HasValue && choice == pressedPromptChoice;
+                    pressedPromptChoice = null;
+                    if (matched) return choice;
+                }
             }
             return null;
         }
@@ -664,6 +907,7 @@ namespace OscStats
             gameRosterHandle = 0; GameRosterVisible = false; gamePanel = GamePanel.Default;
             gameRosterTexture.Dispose();
             idleHandle = 0; idleVisible = false;
+            shownInvitePrompt = null; shownInviteIcon = null; pressedPromptChoice = null;
             handle = dashMain = dashThumb = popupHandle = batteryHandle = splashHandle = calibrationMessageHandle = 0;
             twitchHandle = 0; twitchVisible = false; lastTwitchChat = null;
             popupUntil = DateTime.MinValue;
@@ -743,7 +987,7 @@ namespace OscStats
                 }
             }
             PollDashboard();
-            bool keyboardContext = DashboardOpen || desktop.GameVisible;
+            bool keyboardContext = DashboardOpen || desktop.GameVisible || GameRosterVisible;
             if (!keyboardContext && keyboardContextWasOpen) desktop.CloseKeyboard(Dash);
             keyboardContextWasOpen = keyboardContext;
 
@@ -1160,6 +1404,61 @@ namespace OscStats
         }
 
         // FPS of whatever game SteamVR is currently running, plus % of reprojected frames (last ~1 s).
+        internal SteamVrRenderSettings ReadRenderSettings()
+        {
+            if (!Connected) throw new InvalidOperationException("SteamVR is disconnected.");
+            var settings = OpenVR.Settings;
+            if (settings == null) throw new InvalidOperationException("SteamVR settings are unavailable.");
+            EVRSettingsError error = EVRSettingsError.None;
+            bool manual = settings.GetBool(OpenVR.k_pch_SteamVR_Section, OpenVR.k_pch_SteamVR_SupersampleManualOverride_Bool, ref error);
+            CheckRenderSettingsError(error);
+            float scale = settings.GetFloat(OpenVR.k_pch_SteamVR_Section, OpenVR.k_pch_SteamVR_SupersampleScale_Float, ref error);
+            CheckRenderSettingsError(error);
+            if (float.IsNaN(scale) || float.IsInfinity(scale) || scale <= 0)
+                throw new InvalidOperationException("SteamVR did not return its saved resolution.");
+            return new SteamVrRenderSettings(manual, scale);
+        }
+
+        internal void WriteRenderSettings(SteamVrRenderSettings value)
+        {
+            if (!Connected) throw new InvalidOperationException("SteamVR is disconnected.");
+            var settings = OpenVR.Settings;
+            if (settings == null) throw new InvalidOperationException("SteamVR settings are unavailable.");
+            EVRSettingsError error = EVRSettingsError.None;
+            settings.SetFloat(OpenVR.k_pch_SteamVR_Section, OpenVR.k_pch_SteamVR_SupersampleScale_Float, value.Scale, ref error);
+            CheckRenderSettingsError(error);
+            settings.SetBool(OpenVR.k_pch_SteamVR_Section, OpenVR.k_pch_SteamVR_SupersampleManualOverride_Bool, value.Manual, ref error);
+            CheckRenderSettingsError(error);
+            SteamVrRenderSettings saved = ReadRenderSettings();
+            if (saved.Manual != value.Manual || Math.Abs(saved.Scale - value.Scale) > 0.0001f)
+                throw new InvalidOperationException("SteamVR did not confirm the resolution settings.");
+        }
+
+        static void CheckRenderSettingsError(EVRSettingsError error)
+        {
+            if (error != EVRSettingsError.None) throw new InvalidOperationException("SteamVR settings error (" + error + ").");
+        }
+
+        internal SteamVrResolution ReadResolution()
+        {
+            var resolution = new SteamVrResolution();
+            if (!Connected) return resolution;
+            var settings = OpenVR.Settings;
+            if (settings == null) return resolution;
+            EVRSettingsError modeError = EVRSettingsError.None;
+            bool manual = settings.GetBool(OpenVR.k_pch_SteamVR_Section, OpenVR.k_pch_SteamVR_SupersampleManualOverride_Bool, ref modeError);
+            resolution.Automatic = modeError == EVRSettingsError.None && !manual;
+            EVRSettingsError scaleError = EVRSettingsError.None;
+            float scale = resolution.Automatic
+                ? settings.GetFloat("GpuSpeed", "gpuSpeedRenderTargetScale", ref scaleError)
+                : settings.GetFloat(OpenVR.k_pch_SteamVR_Section, OpenVR.k_pch_SteamVR_SupersampleScale_Float, ref scaleError);
+            if (scaleError == EVRSettingsError.None && scale > 0 && scale <= 100)
+                resolution.Percent = (int)Math.Round(scale * 100.0);
+            else if (resolution.Automatic)
+                OpenVR.System.GetRecommendedRenderTargetSize(ref resolution.Width, ref resolution.Height);
+            return resolution;
+        }
+
         public bool SteamVrTiming(out double fps, out double reprojPct)
         {
             fps = 0; reprojPct = 0;
@@ -1404,12 +1703,7 @@ namespace OscStats
                     g.SmoothingMode = SmoothingMode.AntiAlias;
                     g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    using (GraphicsPath path = RoundedRect(new Rectangle(0, 0, W - 1, H - 1), 22))
-                    {
-                        using (SolidBrush bg = new SolidBrush(Color.FromArgb(BackgroundAlpha(Config.DefaultFloatingBackgroundOpacity), 22, 26, 34)))
-                            g.FillPath(bg, path);
-                        using (Pen edge = new Pen(p.Music ? Color.FromArgb(45, 212, 191) : Color.FromArgb(88, 101, 242), 3)) g.DrawPath(edge, path);
-                    }
+                    PaintPopupBackground(g, new Rectangle(0, 0, W - 1, H - 1), p.Music ? Color.FromArgb(45, 212, 191) : DecisionColors.Accent);
                     Rectangle ir = new Rectangle(pad, preview != null ? pad : (H - icon) / 2, icon, icon);
                     if (!p.AvatarDone) { p.AvatarBmp = ImageDecode.Load(p.Icon); p.AvatarDone = true; }   // WebP (Discord), PNG, JPEG...
                     Image avatar = p.AvatarBmp;
@@ -1563,6 +1857,17 @@ namespace OscStats
             GCHandle h = GCHandle.Alloc(buf, GCHandleType.Pinned);
             try { OpenVR.Overlay.SetOverlayRaw(handle, h.AddrOfPinnedObject(), (uint)bmp.Width, (uint)bmp.Height, 4); }
             finally { h.Free(); }
+        }
+
+        internal static void PaintPopupBackground(Graphics g, Rectangle bounds, Color accent)
+        {
+            using (var path = RoundedRect(bounds, 22))
+            using (var background = new SolidBrush(Color.FromArgb(BackgroundAlpha(Config.DefaultFloatingBackgroundOpacity), DecisionColors.Background)))
+            using (var edge = new Pen(accent, 3))
+            {
+                g.FillPath(background, path);
+                g.DrawPath(edge, path);
+            }
         }
 
         static GraphicsPath RoundedRect(Rectangle r, int radius)

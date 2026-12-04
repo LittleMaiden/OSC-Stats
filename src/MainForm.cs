@@ -1,4 +1,4 @@
-﻿// OSC Stats main window (C# 5, WinForms).
+// OSC Stats main window (C# 5, WinForms).
 using System;
 using System.Collections;
 using System.Collections.Concurrent;
@@ -273,43 +273,138 @@ namespace OscStats
         public Card Finish() { Card.Height = y + Theme.S(12); return Card; }
     }
 
-    // Small themed dialog with up to three buttons; returns the clicked index (or -1).
-    public class PromptDialog : Form
+    internal sealed class InviteNotificationPopup : Form
     {
-        public int Choice = -1;
-        public PromptDialog(string title, string message, string[] buttons)
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        internal InviteNotificationPopup(VrcInviteNotification invite, Action<bool> respond)
         {
-            Text = "OSC Stats"; Icon = Ui.MakeIcon(32);
-            FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
-            StartPosition = FormStartPosition.CenterScreen; TopMost = true; ShowInTaskbar = true;
-            BackColor = Theme.Bg; ForeColor = Theme.Text; Font = Theme.Body;
-            int w = Theme.S(480), pad = Theme.S(22);
-            Label t = Ui.Label(title, Theme.Section, Theme.Text); t.Location = new Point(pad, pad);
-            Label m = Ui.Label(message, Theme.Body, Theme.Muted);
-            m.MaximumSize = new Size(w - pad * 2, 0); m.Location = new Point(pad, pad + Theme.S(34));
-            t.BackColor = Theme.Bg; m.BackColor = Theme.Bg;
-            Controls.Add(t); Controls.Add(m);
-            int y = m.Top + m.PreferredHeight + Theme.S(22);
-            int x = w - pad;
-            for (int i = buttons.Length - 1; i >= 0; i--)
+            Text = "VRChat invite";
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = DecisionColors.Background;
+            ClientSize = new Size(Theme.S(340), Theme.S(122));
+            Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
+
+            var name = Ui.Label(invite.DisplayName, Theme.Section, DecisionColors.Text);
+            name.AutoSize = false;
+            name.AutoEllipsis = true;
+            name.Bounds = new Rectangle(Theme.S(15), Theme.S(11), Theme.S(309), Theme.S(28));
+            Controls.Add(name);
+            var detail = Ui.Label("Invited you to " + invite.WorldName, Theme.Body, DecisionColors.SecondaryText);
+            detail.Bounds = new Rectangle(Theme.S(15), Theme.S(43), Theme.S(309), Theme.S(24));
+            Controls.Add(detail);
+
+            var join = new FlatButton("Join", true) { DecisionStyle = true, Width = Theme.S(100), Location = new Point(Theme.S(119), Theme.S(78)) };
+            var decline = new FlatButton("Decline", false) { DecisionStyle = true, Width = Theme.S(100), Location = new Point(Theme.S(225), Theme.S(78)) };
+            var countdown = Ui.Label("10 s", Theme.Small, DecisionColors.SecondaryText);
+            countdown.AutoSize = true;
+            countdown.Location = new Point(Theme.S(15), Theme.S(78));
+            Controls.Add(countdown);
+            var timer = new Timer { Interval = 250 };
+            timer.Tick += delegate
             {
-                FlatButton b = new FlatButton(buttons[i], i == 0);
-                b.Height = Theme.S(32);
-                x -= b.Width; b.Location = new Point(x, y); x -= Theme.S(8);
-                int idx = i;
-                b.Click += delegate { Choice = idx; Close(); };
-                Controls.Add(b);
-            }
-            ClientSize = new Size(w, y + Theme.S(32) + pad);
+                int seconds = Math.Max(0, (int)Math.Ceiling((invite.Expires - DateTime.UtcNow).TotalSeconds));
+                countdown.Text = seconds + " s";
+                countdown.Invalidate();
+                if (seconds <= 0) { timer.Stop(); timer.Dispose(); respond(false); Close(); }
+            };
+            timer.Start();
+            join.Click += delegate { timer.Stop(); respond(true); };
+            decline.Click += delegate { respond(false); };
+            Controls.Add(join);
+            Controls.Add(decline);
         }
 
-        public static int Ask(IWin32Window owner, string title, string message, params string[] buttons)
+        protected override void OnPaint(PaintEventArgs e)
         {
-            using (PromptDialog d = new PromptDialog(title, message, buttons))
+            base.OnPaint(e);
+            using (var pen = new Pen(DecisionColors.Border, 1)) e.Graphics.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+        }
+    }
+
+    internal sealed class InviteRequestPopup : Form
+    {
+        internal readonly VrcInviteRequest Request;
+        readonly PictureBox avatar;
+        byte[] shownIcon;
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        internal InviteRequestPopup(VrcInviteRequest request, Action<bool> respond)
+        {
+            Request = request;
+            Text = "VRChat invite request";
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = DecisionColors.Background;
+            ClientSize = new Size(Theme.S(340), Theme.S(122));
+            Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
+
+            avatar = new PictureBox { Size = new Size(Theme.S(55), Theme.S(55)), SizeMode = PictureBoxSizeMode.Zoom,
+                Location = new Point(Theme.S(15), Theme.S(13)), Image = request.RenderIcon(null) };
+            Controls.Add(avatar);
+            var name = Ui.Label(request.DisplayName, Theme.Section, DecisionColors.Text);
+            name.AutoSize = false;
+            name.AutoEllipsis = true;
+            name.Bounds = new Rectangle(Theme.S(83), Theme.S(11), Theme.S(241), Theme.S(28));
+            Controls.Add(name);
+            var detail = Ui.Label("Wants to join your instance", Theme.Body, DecisionColors.SecondaryText);
+            detail.Location = new Point(Theme.S(83), Theme.S(43));
+            Controls.Add(detail);
+
+            var accept = new FlatButton("Accept", true) { DecisionStyle = true, Width = Theme.S(100), Location = new Point(Theme.S(119), Theme.S(78)) };
+            var deny = new FlatButton("Deny", false) { DecisionStyle = true, Width = Theme.S(100), Location = new Point(Theme.S(225), Theme.S(78)) };
+            var countdown = Ui.Label("10 s", Theme.Small, DecisionColors.SecondaryText);
+            countdown.AutoSize = true;
+            countdown.Location = new Point(Theme.S(15), Theme.S(78));
+            Controls.Add(countdown);
+            var timer = new Timer { Interval = 250 };
+            timer.Tick += delegate
             {
-                if (owner != null && ((Form)owner).Visible) d.ShowDialog(owner); else d.ShowDialog();
-                return d.Choice;
+                int seconds = Math.Max(0, (int)Math.Ceiling((request.Expires - DateTime.UtcNow).TotalSeconds));
+                countdown.Text = seconds + " s";
+                countdown.Invalidate();
+                if (seconds <= 0) { timer.Stop(); timer.Dispose(); respond(false); Close(); }
+            };
+            timer.Start();
+            accept.Click += delegate { timer.Stop(); respond(true); };
+            deny.Click += delegate { timer.Stop(); respond(false); };
+            Controls.Add(accept);
+            Controls.Add(deny);
+            RefreshIcon();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using (var pen = new Pen(DecisionColors.Accent, 2)) e.Graphics.DrawRectangle(pen, 1, 1, Width - 2, Height - 2);
+        }
+
+        internal void RefreshIcon()
+        {
+            byte[] data = Request.Icon;
+            if (shownIcon == data) return;
+            shownIcon = data;
+            Image previous = avatar.Image;
+            avatar.Image = Request.RenderIcon(data);
+            previous.Dispose();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && avatar != null && avatar.Image != null)
+            {
+                avatar.Image.Dispose();
+                avatar.Image = null;
             }
+            base.Dispose(disposing);
         }
     }
 
@@ -434,10 +529,16 @@ namespace OscStats
         }
         int autoLaunchGrace = 4;
         Label chatPreview, chatCount, overlayPreview, adminLabel;
-        Label stVrchat, stSteamVr, stLhm, stFps, stVd;
+        Label stVrchat, stSteamVr, stLhm, stFps, stVd, stOscStats, stOscTraffic;
         Pill[] modePills;
-        TextBox logBox, lastFocused;
+        TextBox logBox, lastFocused, oscAddressControl;
+        NumericUpDown oscPortControl;
+        ToggleSwitch oscQueryControl;
         NotifyIcon tray;
+        InviteRequestPopup inviteRequestPopup;
+        VrcInviteRequest lastInvitePopup;
+        InviteNotificationPopup inviteNotificationPopup;
+        VrcInviteNotification lastInviteNotificationPopup;
         Icon themedWindowIcon, themedTrayIcon;
         ToolStripMenuItem traySend, trayOverlay;
         HashSet<string> expanded = new HashSet<string>();
@@ -663,10 +764,11 @@ namespace OscStats
 
             string[] names = desktopTabNames;
             tabs = new TabButton[names.Length];
-            int[] tabOrder = desktopTabDefaults;
+            string[] tabOrder = OrderedTabKeys();
             int x = Theme.S(170);
-            foreach (int i in tabOrder)
+            foreach (string key in tabOrder)
             {
+                int i = Array.IndexOf(desktopTabKeys, key);
                 TabButton t = new TabButton(names[i]);
                 t.Location = new Point(x, 0);
                 int idx = i;
@@ -789,9 +891,12 @@ namespace OscStats
             keysBtn.Click += delegate { ShowKeybinds(); };
             s.Controls.Add(keysBtn);
 
-            Card status = new Card(); status.Fill = Theme.CardAlt; status.BackColor = Theme.Side; status.Height = Theme.S(150);
+            Card status = new Card(); status.Fill = Theme.CardAlt; status.BackColor = Theme.Side; status.Height = Theme.S(202);
             Label h3 = Ui.Label("STATUS", Theme.SmallBold, Theme.Muted);
-            stVrchat = StatusLine(status, 0); stSteamVr = StatusLine(status, 1); stVd = StatusLine(status, 2); stLhm = StatusLine(status, 3); stFps = StatusLine(status, 4);
+            stVrchat = StatusLine(status, 0); stSteamVr = StatusLine(status, 1); stVd = StatusLine(status, 2); stLhm = StatusLine(status, 3); stFps = StatusLine(status, 4); stOscStats = StatusLine(status, 5); stOscTraffic = StatusLine(status, 6);
+            stVd.AutoEllipsis = true;
+            stOscStats.AutoEllipsis = true;
+            stOscTraffic.AutoEllipsis = true;
 
             adminLabel = Ui.Label("", Theme.Small, Theme.Muted);
             FlatButton admin = new FlatButton("Restart as administrator", false);
@@ -826,8 +931,17 @@ namespace OscStats
         {
             Label l = Ui.Label("…", Theme.Body, Theme.Muted);
             l.Location = new Point(Theme.S(14), Theme.S(12) + i * Theme.S(26));
+            l.Width = Theme.S(266);
+            l.Height = Theme.S(22);
+            l.AutoEllipsis = true;
             c.Controls.Add(l);
             return l;
+        }
+
+        static string ValueText(double? value, bool memory)
+        {
+            if (!value.HasValue) return "—";
+            return memory ? value.Value.ToString("0.0", CultureInfo.InvariantCulture) + " GB" : value.Value.ToString("0", CultureInfo.InvariantCulture) + "%";
         }
 
         static void SetStatus(Label l, string text, bool ok, bool warn)
@@ -1781,7 +1895,6 @@ namespace OscStats
             reconnect.Click += delegate { engine.EngineRequests.Enqueue("discord:reset"); };
             foreach (FlatButton b in new FlatButton[] { mute, deafen, ptt, reconnect }) { b.Height = Theme.S(34); b.Margin = new Padding(0, 0, Theme.S(8), 0); buttons.Controls.Add(b); }
             c.Wide(buttons);
-            TextSetting(c, "Application ID", "Local RPC app; also used by Rich Presence", "discord.applicationId", DiscordControl.DefaultAppId, 220);
             c.Text("OSC Stats reads Discord's real mute/deafen state, so changes made directly in Discord stay in sync.");
             page.Controls.Add(c.Finish());
 
@@ -1880,9 +1993,6 @@ namespace OscStats
             presenceStatus.MaximumSize = new Size(Theme.S(640), 0);
             r.Wide(presenceStatus);
             presenceSwitch = BoolSetting(r, "Show VRChat on my Discord profile", "SteamVR button: “Discord Rich Presence on / off”", "discord.richPresence", false);
-            FlatButton portal = new FlatButton("Open Discord developer site", false);
-            portal.Click += delegate { try { Process.Start("https://discord.com/developers/applications"); } catch { } };
-            r.Row("Get an Application ID", "Create an app (name it e.g. “VRChat”), copy its Application ID here", portal);
             TextSetting(r, "Line 1", "Any {placeholder}, e.g. {worldName}", "discord.presenceLine1", "{worldName}", 320);
             TextSetting(r, "Line 2", "e.g. {instanceType} · {players}/{playersMax} · {fps} fps", "discord.presenceLine2", "{instanceType} · {players}/{playersMax} · {fps} fps", 320);
             page.Controls.Add(r.Finish());
@@ -2294,35 +2404,114 @@ namespace OscStats
             BoolSetting(desktop, "Run as administrator", "Interact with elevated Windows apps", "ui.desktopAdmin", false);
             page.Controls.Add(desktop.Finish());
 
-            var order = new SettingsSection("Tab order", "Changes apply to desktop and SteamVR.");
-            var choice = Ui.Combo(new string[0], -1);
-            choice.Width = Theme.S(225);
-            Action<string> populate = selected =>
+            var order = new SettingsSection("Tab order", "Drag the tabs or use the buttons. Changes apply to desktop and SteamVR.");
+            var list = new ListBox
             {
-                string[] keys = OrderedTabKeys();
-                choice.Items.Clear();
-                foreach (string key in keys) choice.Items.Add(desktopTabNames[Array.IndexOf(desktopTabKeys, key)]);
-                choice.SelectedIndex = Math.Max(0, Array.IndexOf(keys, selected));
+                Height = Theme.S(286),
+                BorderStyle = BorderStyle.FixedSingle,
+                IntegralHeight = false,
+                BackColor = Theme.Input,
+                ForeColor = Theme.Text,
+                Font = Theme.Body,
+                AllowDrop = true
             };
-            populate(null);
-            Action<int> move = delta =>
+
+            Action populate = delegate
+            {
+                int selected = list.SelectedIndex;
+                list.Items.Clear();
+                string[] keys = OrderedTabKeys();
+                for (int i = 0; i < keys.Length; i++)
+                {
+                    int index = Array.IndexOf(desktopTabKeys, keys[i]);
+                    list.Items.Add((i + 1).ToString(CultureInfo.InvariantCulture) + ".  " + desktopTabNames[index]);
+                }
+                list.SelectedIndex = selected >= 0 && selected < list.Items.Count ? selected : 0;
+            };
+
+            Action<int, int> moveTo = (from, to) =>
             {
                 string[] keys = OrderedTabKeys();
-                int from = choice.SelectedIndex, to = from + delta;
-                if (from < 0 || to < 0 || to >= keys.Length) return;
-                string key = keys[from]; keys[from] = keys[to]; keys[to] = key;
+                if (from < 0 || to < 0 || from >= keys.Length || to >= keys.Length || from == to) return;
+                string key = keys[from];
+                if (from < to)
+                    Array.Copy(keys, from + 1, keys, from, to - from);
+                else
+                    Array.Copy(keys, to, keys, to + 1, from - to);
+                keys[to] = key;
                 store.Set("ui.tabOrder", keys);
-                populate(key);
+                populate();
+                list.SelectedIndex = to;
                 if (relayoutHeader != null) relayoutHeader();
                 ScheduleSave();
             };
-            var left = new FlatButton("Move left", false);
-            var right = new FlatButton("Move right", false);
-            left.Click += delegate { move(-1); };
-            right.Click += delegate { move(1); };
-            order.Row("Tab", null, choice);
-            order.Row("Earlier in the tab bar", null, left);
-            order.Row("Later in the tab bar", null, right);
+
+            populate();
+
+            var moveUp = new FlatButton("Move up", false);
+            var down = new FlatButton("Move down", false);
+            var top = new FlatButton("Move to top", false);
+            var bottom = new FlatButton("Move to bottom", false);
+            var reset = new FlatButton("Reset order", false);
+            moveUp.Width = Theme.S(110); down.Width = moveUp.Width; top.Width = moveUp.Width; bottom.Width = moveUp.Width; reset.Width = moveUp.Width;
+            moveUp.Click += delegate { moveTo(list.SelectedIndex, list.SelectedIndex - 1); };
+            down.Click += delegate { moveTo(list.SelectedIndex, list.SelectedIndex + 1); };
+            top.Click += delegate { moveTo(list.SelectedIndex, 0); };
+            bottom.Click += delegate { moveTo(list.SelectedIndex, OrderedTabKeys().Length - 1); };
+            reset.Click += delegate
+            {
+                string[] keys = Array.ConvertAll(desktopTabDefaults, index => desktopTabKeys[index]);
+                store.Set("ui.tabOrder", keys);
+                populate();
+                list.SelectedIndex = 0;
+                if (relayoutHeader != null) relayoutHeader();
+                ScheduleSave();
+            };
+
+            Point dragStart = Point.Empty;
+            int dragIndex = -1;
+            list.MouseDown += delegate(object sender, MouseEventArgs e)
+            {
+                dragIndex = e.Button == MouseButtons.Left ? list.IndexFromPoint(e.Location) : -1;
+                if (dragIndex >= 0) { list.SelectedIndex = dragIndex; dragStart = e.Location; }
+            };
+            list.MouseMove += delegate(object sender, MouseEventArgs e)
+            {
+                if (e.Button != MouseButtons.Left || dragIndex < 0) return;
+                Size dragSize = SystemInformation.DragSize;
+                Rectangle dragBounds = new Rectangle(dragStart.X - dragSize.Width / 2, dragStart.Y - dragSize.Height / 2, dragSize.Width, dragSize.Height);
+                if (dragBounds.Contains(e.Location)) return;
+                int from = dragIndex;
+                dragIndex = -1;
+                list.DoDragDrop(from, DragDropEffects.Move);
+            };
+            list.MouseUp += delegate { dragIndex = -1; };
+            list.KeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Up && e.Control) { moveTo(list.SelectedIndex, list.SelectedIndex - 1); e.Handled = true; }
+                else if (e.KeyCode == Keys.Down && e.Control) { moveTo(list.SelectedIndex, list.SelectedIndex + 1); e.Handled = true; }
+            };
+            list.DragOver += delegate(object sender, DragEventArgs e) { e.Effect = DragDropEffects.Move; };
+            list.DragDrop += delegate(object sender, DragEventArgs e)
+            {
+                int from = e.Data.GetData(typeof(int)) is int ? (int)e.Data.GetData(typeof(int)) : list.SelectedIndex;
+                Point point = list.PointToClient(new Point(e.X, e.Y));
+                int to = list.IndexFromPoint(point);
+                if (to < 0) to = list.Items.Count - 1;
+                moveTo(from, to);
+            };
+
+            var editor = new Panel { Height = list.Height };
+            list.Location = new Point(0, 0); list.Width = Theme.S(440); list.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Bottom;
+            editor.Controls.Add(list);
+            int bx = Theme.S(456);
+            moveUp.Location = new Point(bx, 0); top.Location = new Point(bx, Theme.S(34));
+            down.Location = new Point(bx, Theme.S(68)); bottom.Location = new Point(bx, Theme.S(102));
+            reset.Location = new Point(bx, Theme.S(170));
+            editor.Controls.Add(moveUp); editor.Controls.Add(top); editor.Controls.Add(down); editor.Controls.Add(bottom); editor.Controls.Add(reset);
+            editor.Resize += delegate { list.Width = Math.Max(Theme.S(220), editor.Width - Theme.S(126)); bx = list.Right + Theme.S(16); moveUp.Left = bx; top.Left = bx; down.Left = bx; bottom.Left = bx; reset.Left = bx; };
+
+            order.Wide(editor);
             page.Controls.Add(order.Finish());
 
             SettingsSection lg = new SettingsSection("Log", null);
@@ -2336,12 +2525,24 @@ namespace OscStats
             page.Controls.Add(lg.Finish());
 
             SettingsSection o = new SettingsSection("VRChat chatbox (OSC)", "Turn OSC on in VRChat: Action Menu → Options → OSC → Enabled.");
-            TextSetting(o, "OSC address", null, "oscIp", "127.0.0.1", 160);
-            NumSetting(o, "OSC port", "VRChat listens on 9000", "oscPort", 9000, 1, 65535, 1, 0);
+            oscAddressControl = TextSetting(o, "OSC address", null, "oscIp", "127.0.0.1", 160);
+            oscPortControl = NumSetting(o, "OSC port", "VRChat listens on 9000", "oscPort", 9000, 1, 65535, 1, 0);
             NumSetting(o, "Update every", "Seconds between chatbox messages (VRChat limits spam)", "chatboxUpdateSeconds", 2, 1.5, 30, 0.5, 1);
             BoolSetting(o, "Clear the chatbox when closing", null, "clearChatboxOnExit", true);
             BoolSetting(o, "Hide lines for things that aren't running", "e.g. FPS when VRChat is closed, music when nothing plays", "hideUnavailableLines", true);
             NumSetting(o, "Wait before hiding a line", "Seconds to keep the last value when something briefly isn't detected (stops flicker)", "keepMissingSeconds", 10, 0, 120, 1, 0);
+            var syncOsc = new FlatButton("Sync all OSC ports to 9000", true);
+            syncOsc.Click += delegate
+            {
+                oscAddressControl.Text = "127.0.0.1";
+                oscPortControl.Value = 9000;
+                store.Set("oscIp", "127.0.0.1");
+                store.Set("oscPort", 9000);
+                store.Set("vrchat.oscQuery", false);
+                oscQueryControl.SetSilently(false);
+                ScheduleSave();
+            };
+            o.Row("OSC ports", "Use 127.0.0.1:9000 and disable OSCQuery discovery", syncOsc);
             page.Controls.Add(o.Finish());
 
             SettingsSection cp = new SettingsSection("When you type in the chatbox",
@@ -2465,7 +2666,41 @@ namespace OscStats
                     "Remove this copy of OSC Stats and keep your settings";
                 maintenance.Row(action.ToString() + " OSC Stats", hint, button);
             }
+            var setup = new FlatButton("Choose setup file", false);
+            setup.Click += delegate { InstallSelectedSetup(); };
+            maintenance.Row("Install from setup file", "Install a version from an OSC Stats Setup .exe on this PC", setup);
             page.Controls.Add(maintenance.Finish());
+        }
+
+        void InstallSelectedSetup()
+        {
+            if (updating || exiting) return;
+            Form owner = optionsPopup ?? this;
+            using (var picker = new OpenFileDialog
+            {
+                Title = "Choose an OSC Stats Setup file", Filter = "Setup executable (*.exe)|*.exe",
+                CheckFileExists = true, DereferenceLinks = true
+            })
+            {
+                if (picker.ShowDialog(owner) != DialogResult.OK) return;
+                try
+                {
+                    Version version = AppMaintenance.SetupVersion(picker.FileName);
+                    string message = "Install OSC Stats " + version.ToString(3) + " in this folder?\n\n" +
+                        Path.GetDirectoryName(Application.ExecutablePath) + "\n\nOSC Stats will restart with your saved settings and bindings.";
+                    if (PromptDialog.Ask(owner, "Install selected version", message, "Cancel", "Install") != 1) return;
+                    if (!SaveNow()) throw new IOException("Could not save settings. " + lastSaveError);
+                    AppMaintenance.StartSetup(picker.FileName, version);
+                }
+                catch (Exception e)
+                {
+                    PromptDialog.Ask(owner, "Setup could not start", e.Message, "OK");
+                    return;
+                }
+            }
+            updating = true;
+            if (optionsPopup != null) optionsPopup.Close();
+            QuitApp();
         }
 
         void MaintainApp(MaintenanceAction action, bool confirmed)
@@ -3007,11 +3242,11 @@ namespace OscStats
         // ------------------------------------------------------------ VRChat page: crash relaunch, avatar height, invites
         Label vrcRelaunchStatus, vrcAvatarLabel, vrcAccountStatus, vrcInviteStatus, vrcReplyStatus, vrcHeightStatus, vrcFaceStatus, vrcAutomationStatus;
         ValueSlider vrcHeightSlider, vrcIdleDelay, vrcWakeDelay;
+        ValueSlider sleepVrResolution;
+        TextBox vrcSleepStatusText;
+        Label sleepVrResolutionValue;
         ComboBox vrcSleepColor;
         TextBox vrcExitAvatarField;
-        ComboBox vrcSafetyChoice;
-        TextBox vrcSafetyName;
-        EventHandler saveVrcSafety, applyVrcSafety;
         ComboBox savedVrcAccounts;
         KeyValuePair<string, string>[] displayedAccounts = new KeyValuePair<string, string>[0];
         Action refreshWhitelist;
@@ -3019,7 +3254,11 @@ namespace OscStats
         int accountOperation;
         ListBox instancePlayerList;
         Label instanceName, instanceAvatar, instanceFeedback;
-        TextBox instanceAbout;
+        TextBox instanceAbout, instanceSearch;
+        readonly PlayerActionConfirmation instanceConfirmation = new PlayerActionConfirmation();
+        InstanceInfo displayedRosterRoom;
+        string displayedRosterAccount, displayedRosterQuery;
+        InstancePlayer[] visibleRoster;
         FlatButton instanceFriend, instanceWhitelist, instanceModerate;
         ComboBox instanceModeration;
         InstancePlayer[] displayedRoster;
@@ -3043,16 +3282,30 @@ namespace OscStats
             return index >= 0 && index < displayedAccounts.Length ? displayedAccounts[index].Key : null;
         }
 
+        ToggleSwitch manualSleep;
+        Label avatarSwitchFeedback;
+
+        void BuildManualSleep(FlowLayoutPanel page)
+        {
+            var controls = new SettingsSection("Sleep mode", null);
+            manualSleep = new ToggleSwitch { Enabled = false };
+            manualSleep.CheckedChanged += delegate { engine.SetManualSleep(manualSleep.Checked); };
+            controls.Row("Sleep mode now", "Start or end sleep manually while VRChat is running", manualSleep);
+            page.Controls.Add(controls.Finish());
+        }
+
         void BuildVrchatAutomation(FlowLayoutPanel page)
         {
-            var sleep = new SettingsSection("Sleep detection", "After the headset stays still, a silent Yes/No prompt asks if you are idle.");
+            var sleep = new SettingsSection("Sleep detection", "After the headset stays still, a silent prompt asks if you are sleeping. Sleep Mode starts after 15 seconds without an answer.");
             BoolSetting(sleep, "Detect sleep", null, "vrchat.sleep.enabled", false);
-            var idle = new ValueSlider(15, 60, 1, 0, store.GetNum("vrchat.sleep.idleMinutes", 30));
+            double legacyIdle = Math.Max(15, Math.Min(60, store.GetNum("vrchat.sleep.idleMinutes", 30)));
+            var idle = new ValueSlider(Config.MinVrcIdleSeconds, Config.MaxVrcIdleSeconds, Config.VrcIdleStepSeconds, 0,
+                Config.VrcIdleSeconds(store.GetNum("vrchat.sleep.idleSeconds", legacyIdle * 60)));
             var wake = new ValueSlider(5, 120, 1, 0, store.GetNum("vrchat.sleep.wakeSeconds", 30));
             vrcIdleDelay = idle; vrcWakeDelay = wake;
-            idle.ValueChanged += delegate { store.Set("vrchat.sleep.idleMinutes", idle.Value); ScheduleSave(); };
+            idle.ValueChanged += delegate { store.Set("vrchat.sleep.idleSeconds", idle.Value); ScheduleSave(); };
             wake.ValueChanged += delegate { store.Set("vrchat.sleep.wakeSeconds", wake.Value); ScheduleSave(); };
-            sleep.Row("Show prompt after", "Minutes without headset motion", idle);
+            sleep.Row("Show prompt after", "Seconds without headset motion", idle);
             sleep.Row("Wake after", "Seconds of sustained headset motion", wake);
             BoolSetting(sleep, "Change VRChat status while asleep", "Requires VRChat sign-in below", "vrchat.sleep.autoStatus", false);
             var status = Ui.Combo(VrcSleepMonitor.StatusNames, VrcSleepMonitor.StatusIndex(store.GetStr("vrchat.sleep.status", "ask me")));
@@ -3063,8 +3316,16 @@ namespace OscStats
                 store.Set("vrchat.sleep.status", VrcSleepMonitor.StatusKeys[status.SelectedIndex]); ScheduleSave();
             };
             sleep.Row("Sleep status", null, status);
-            TextSetting(sleep, "Sleep status message", "Leave blank to keep your current message", "vrchat.sleep.text", "", 200).MaxLength = 64;
+            vrcSleepStatusText = TextSetting(sleep, "Sleep status message", "Leave blank to keep your current message", "vrchat.sleep.text", "", 260);
+            vrcSleepStatusText.MaxLength = VrcSleepMonitor.StatusMessageLimit;
             BoolSetting(sleep, "Mute microphone while asleep", "Mutes the default Windows communications microphone", "vrchat.sleep.muteMic", false);
+            BoolSetting(sleep, "Change SteamVR resolution while asleep", "Restores the previous SteamVR resolution when you wake", "vrchat.sleep.changeResolution", false);
+            sleepVrResolution = new ValueSlider(Config.MinSleepResolution, Config.MaxSleepResolution, 1, 0,
+                Config.SleepResolutionPercent(store.GetNum("vrchat.sleep.resolutionPercent", Config.DefaultSleepResolution)));
+            sleepVrResolution.AccessibleName = "Sleep resolution percentage";
+            sleepVrResolution.ValueChanged += delegate { store.Set("vrchat.sleep.resolutionPercent", sleepVrResolution.Value); ScheduleSave(); };
+            sleep.Row("Sleep resolution (%)", null, sleepVrResolution);
+            sleepVrResolutionValue = sleep.Text("Current SteamVR resolution · Unavailable");
             vrcAutomationStatus = sleep.Text("");
             page.Controls.Add(sleep.Finish());
 
@@ -3074,6 +3335,7 @@ namespace OscStats
             vrcExitAvatarField = id;
             var useCurrent = new FlatButton("Use current avatar", false);
             var avatarStatus = avatar.Text("");
+            avatarSwitchFeedback = avatar.Text("");
             useCurrent.Click += delegate
             {
                 string current = engine.Vrc.CurrentAvatar();
@@ -3083,84 +3345,25 @@ namespace OscStats
             };
             avatar.Row("Capture current avatar", null, useCurrent);
             page.Controls.Add(avatar.Finish());
-
-            var safety = new SettingsSection("Player safety presets", "Save VRChat’s current safety settings. Close VRChat before applying a preset.");
-            var presets = store.Section("vrchat.safetyPresets");
-            var name = Ui.TextBox(""); name.Width = Theme.S(200); name.MaxLength = 48;
-            vrcSafetyName = name;
-            safety.Row("Preset name", null, name);
-            var save = new FlatButton("Save current", false);
-            safety.Row("Capture settings", null, save);
-            var choices = Ui.Combo(new string[0], -1);
-            vrcSafetyChoice = choices;
-            safety.Row("Saved preset", null, choices);
-            var apply = new FlatButton("Apply preset", false);
-            safety.Row("Apply", "Click twice to confirm", apply);
-            var feedback = safety.Text("");
-            feedback.TextChanged += delegate { engine.Vrc.SafetyStatus = feedback.Text; };
-            string armed = null;
-            DateTime expires = DateTime.MinValue;
-            Action<string> reload = key =>
-            {
-                choices.Items.Clear();
-                var names = new List<string>(presets.Keys);
-                names.Sort(StringComparer.CurrentCultureIgnoreCase);
-                foreach (string item in names) choices.Items.Add(item);
-                choices.SelectedItem = key;
-            };
-            reload(store.GetStr("vrchat.selectedSafetyPreset", ""));
-            choices.SelectedIndexChanged += delegate
-            {
-                armed = null;
-                if (choices.SelectedItem == null) return;
-                store.Set("vrchat.selectedSafetyPreset", choices.SelectedItem.ToString()); ScheduleSave();
-            };
-            saveVrcSafety = delegate
-            {
-                string key = name.Text.Trim();
-                if (key.Length == 0) { feedback.Text = "Enter a preset name."; return; }
-                try
-                {
-                    var values = VrcSafety.Read();
-                    if (values.Count == 0) { feedback.Text = "No VRChat safety settings were found."; return; }
-                    presets[key] = values;
-                    reload(key); ScheduleSave();
-                    feedback.Text = "Saved " + key + ".";
-                }
-                catch (Exception e) { feedback.Text = e.Message; }
-            };
-            applyVrcSafety = delegate
-            {
-                string key = choices.SelectedItem as string;
-                if (key == null) { feedback.Text = "Choose a saved preset."; return; }
-                if (armed != key || DateTime.UtcNow > expires)
-                {
-                    armed = key; expires = DateTime.UtcNow.AddSeconds(4);
-                    feedback.Text = "Click Apply preset again to confirm.";
-                    return;
-                }
-                armed = null;
-                try
-                {
-                    VrcSafety.Apply((Dictionary<string, object>)presets[key]);
-                    feedback.Text = "Applied " + key + ".";
-                }
-                catch (Exception e) { feedback.Text = e.Message; }
-            };
-            save.Click += saveVrcSafety;
-            apply.Click += applyVrcSafety;
-            page.Controls.Add(safety.Finish());
         }
 
         void BuildInstancePlayers(FlowLayoutPanel page)
         {
             var section = new SettingsSection("Instance players", "Open in VR with the Instance player list action in SteamVR Controller Bindings.");
             instanceName = section.Text("Join a VRChat lobby to see its players.");
+            instanceSearch = Ui.TextBox("");
+            instanceSearch.MaxLength = 80;
+            instanceSearch.HandleCreated += delegate { SendMessage(instanceSearch.Handle, 0x1501, IntPtr.Zero, "Search players"); };
+            instanceSearch.TextChanged += delegate { instanceConfirmation.Clear(); RefreshInstancePlayers(); };
+            section.Wide(instanceSearch);
             instancePlayerList = new ListBox { Height = Theme.S(164), Font = Theme.Body, BackColor = Theme.Input, ForeColor = Theme.Text };
             instancePlayerList.SelectedIndexChanged += delegate
             {
                 var player = instancePlayerList.SelectedItem as InstancePlayer;
-                if (!loadingRoster) engine.SelectRosterPlayer(player == null ? null : player.Id);
+                if (loadingRoster) return;
+                instanceConfirmation.Clear();
+                engine.SelectRosterPlayer(player == null ? null : player.Id);
+                RefreshInstancePlayers();
             };
             section.Wide(instancePlayerList);
             instanceAvatar = section.Text("");
@@ -3177,75 +3380,115 @@ namespace OscStats
                 var player = instancePlayerList.SelectedItem as InstancePlayer;
                 string account = engine.Vrc.Api.UserId;
                 if (player != null && account != null)
-                    DashTracking("vrc:friend:" + account + ":" + Uri.EscapeDataString(player.Id + "|" + player.Name));
+                    DashTracking("vrc:roster:whitelist:" + account + ":" + Uri.EscapeDataString(player.Id + "|" + player.Name));
             };
             section.Row("Auto-accept list", "Uses the active account’s auto-invite list", instanceWhitelist);
             instanceFriend = new FlatButton("Send friend request", false);
             instanceFriend.Width = Theme.S(200);
-            instanceFriend.Click += delegate
+            EventHandler clickFriend = delegate
             {
                 InstanceProfile profile = engine.RosterProfile;
                 var player = instancePlayerList.SelectedItem as InstancePlayer;
-                if (player == null) return;
-                bool friend = profile != null && profile.Id == player.Id && profile.Friend;
-                if (!friend || PromptDialog.Ask(this, "Unfriend player?", player.Name, "Unfriend", "Cancel") == 0)
-                    engine.ApplyRosterAction(player.Id, friend ? "unfriend" : "friend");
+                if (profile != null && player != null && profile.Id == player.Id)
+                    ConfirmInstanceAction(player, profile.Friend ? "unfriend" : "friend");
             };
+            instanceFriend.Click += clickFriend;
+            instanceFriend.DoubleClick += clickFriend;
             section.Row("Friends", null, instanceFriend);
             instanceModeration = Ui.Combo(VrDashboard.PlayerActionLabels, 0);
             section.Row("Player moderation", null, instanceModeration);
-            instanceModerate = new FlatButton("Apply action", false);
-            instanceModerate.Click += delegate
+            instanceModerate = new FlatButton("Apply action", false) { Width = Theme.S(200) };
+            instanceModeration.SelectedIndexChanged += delegate { instanceConfirmation.Clear(); RefreshInstancePlayers(); };
+            EventHandler clickModeration = delegate
             {
                 var player = instancePlayerList.SelectedItem as InstancePlayer;
                 int index = instanceModeration.SelectedIndex;
-                if (player == null || index < 0) return;
-                string action = VrDashboard.PlayerActions[index];
-                if (action != "block" || PromptDialog.Ask(this, "Block player?", player.Name, "Block", "Cancel") == 0)
-                    engine.ApplyRosterAction(player.Id, action);
+                if (player != null && index >= 0) ConfirmInstanceAction(player, VrDashboard.PlayerActions[index]);
             };
+            instanceModerate.Click += clickModeration;
+            instanceModerate.DoubleClick += clickModeration;
             section.Row("Moderate selected player", null, instanceModerate);
             instanceFeedback = section.Text("");
             page.Controls.Add(section.Finish());
         }
 
+        void ConfirmInstanceAction(InstancePlayer player, string action)
+        {
+            if (displayedRosterRoom != engine.CurrentInstance || displayedRosterAccount != engine.Vrc.Api.UserId ||
+                player.Id != engine.RosterPlayerId)
+            {
+                instanceConfirmation.Clear();
+            }
+            else if (instanceConfirmation.Click(player.Id + ":" + action))
+                engine.ApplyRosterAction(player.Id, action);
+            RefreshInstancePlayers();
+        }
+
         void RefreshInstancePlayers()
         {
+            engine.DesktopRosterVisible = Visible && instancePlayerList.Visible;
+            InstanceInfo room = engine.CurrentInstance;
+            string account = engine.Vrc.Api.UserId;
             InstancePlayer[] players = engine.InstanceRoster();
             string selectedId = engine.RosterPlayerId;
-            if (players != displayedRoster || selectedId != displayedRosterPlayer)
+            if (displayedRosterRoom != room || displayedRosterAccount != account || displayedRosterPlayer != selectedId)
+                instanceConfirmation.Clear();
+            displayedRosterRoom = room;
+            displayedRosterAccount = account;
+            string query = instanceSearch.Text.Trim();
+            if (players != displayedRoster || displayedRosterQuery != query)
             {
-                displayedRoster = players; displayedRosterPlayer = selectedId;
+                bool searchChanged = displayedRosterQuery != query;
+                displayedRoster = players;
+                displayedRosterQuery = query;
+                visibleRoster = query.Length == 0 ? players : Array.FindAll(players, candidate => candidate.Matches(query));
                 loadingRoster = true;
-                int top = instancePlayerList.TopIndex;
+                int top = searchChanged ? 0 : instancePlayerList.TopIndex;
                 instancePlayerList.BeginUpdate();
                 instancePlayerList.Items.Clear();
-                instancePlayerList.Items.AddRange(players);
-                instancePlayerList.SelectedIndex = Array.FindIndex(players, p => p.Id == selectedId);
-                if (players.Length != 0) instancePlayerList.TopIndex = Math.Max(0, Math.Min(top, players.Length - 1));
+                instancePlayerList.Items.AddRange(visibleRoster);
+                instancePlayerList.SelectedIndex = Array.FindIndex(visibleRoster, p => p.Id == selectedId);
+                if (visibleRoster.Length != 0) instancePlayerList.TopIndex = Math.Max(0, Math.Min(top, visibleRoster.Length - 1));
                 instancePlayerList.EndUpdate();
                 loadingRoster = false;
             }
-            InstanceInfo room = engine.CurrentInstance;
+            else if (selectedId != displayedRosterPlayer)
+            {
+                loadingRoster = true;
+                instancePlayerList.SelectedIndex = Array.FindIndex(visibleRoster, p => p.Id == selectedId);
+                loadingRoster = false;
+            }
+            displayedRosterPlayer = selectedId;
             instanceName.Text = room == null ? "Join a VRChat lobby to see its players." :
-                (room.WorldName ?? "Current instance") + " · " + players.Length + " players";
+                (room.WorldName ?? "Current instance") + " · " + (query.Length == 0 ? players.Length + " players" :
+                    visibleRoster.Length + " of " + players.Length + " players");
             var player = instancePlayerList.SelectedItem as InstancePlayer;
             InstanceProfile profile = engine.RosterProfile;
             if (player == null || (profile != null && profile.Id != player.Id)) profile = null;
             instanceAvatar.Text = player == null ? "" : "Avatar · " + (player.Avatar.Length != 0 ? player.Avatar :
                 profile != null && profile.AvatarId.Length != 0 ? profile.AvatarId : "Unavailable");
             instanceAbout.Text = profile == null ? "" : profile.About;
-            instanceFeedback.Text = player == null ? "" : engine.RosterStatus;
-            string account = engine.Vrc.Api.UserId;
+            instanceFeedback.Text = player != null && engine.RosterStatus.Length != 0 ? engine.RosterStatus :
+                account == null ? "Sign in to VRChat to use player actions." : "Signed in as " + engine.Vrc.Api.DisplayName;
             bool enabled = player != null && account != null && player.Id != account;
-            instanceModerate.Enabled = instanceFriend.Enabled = instanceWhitelist.Enabled = enabled;
-            instanceFriend.Text = profile != null && profile.Friend ? "Unfriend" : "Send friend request";
-            instanceWhitelist.Text = enabled && WhitelistEntries(account).Exists(e => EntryMatches(e, player.Id, player.Name)) ?
-                "Remove from auto-accept" : "Add to auto-accept";
+            bool listed = enabled && WhitelistEntries(account).Exists(e => EntryMatches(e, player.Id, player.Name));
+            bool? friendship = enabled ? engine.RosterFriendship(account, player.Id) : null;
+            instanceWhitelist.Enabled = enabled && (listed || friendship == true);
+            instanceModerate.Enabled = enabled && !engine.RosterActionBusy;
+            instanceFriend.Enabled = instanceModerate.Enabled && profile != null;
+            string friendAction = profile != null && profile.Friend ? "unfriend" : "friend";
+            instanceFriend.Text = enabled && instanceConfirmation.IsPending(player.Id + ":" + friendAction) ? "Click again to confirm" :
+                friendAction == "unfriend" ? "Unfriend" : "Send friend request";
+            int moderation = instanceModeration.SelectedIndex;
+            instanceModerate.Text = enabled && moderation >= 0 &&
+                instanceConfirmation.IsPending(player.Id + ":" + VrDashboard.PlayerActions[moderation]) ? "Click again to confirm" : "Apply action";
+            instanceWhitelist.Text = listed ? "Remove from auto-accept" :
+                friendship == false ? "Add as a friend first" : enabled && !friendship.HasValue ? "Friendship not verified" : "Add to auto-accept";
         }
 
         void BuildVrchatPage(FlowLayoutPanel page)
         {
+            BuildManualSleep(page);
             BuildInstancePlayers(page);
             // ---- crash relaunch
             SettingsSection rl = new SettingsSection("Crash relaunch",
@@ -3270,6 +3513,9 @@ namespace OscStats
             vrcHeightSlider = new ValueSlider(Config.MinVrcHeight, Config.MaxVrcHeight, 0.01, 2, store.GetNum("vrchat.heightValueMeters", 1.6));
             vrcHeightSlider.ValueChanged += delegate { SetVrcHeight(vrcHeightSlider.Value); };
             av.Row("Target eye height", "0.03–10.00 m. Changing this enables height enforcement.", vrcHeightSlider);
+            var applyHeight = new FlatButton("Apply avatar height", true);
+            applyHeight.Click += delegate { ApplyVrcHeight(vrcHeightSlider.Value); };
+            av.Row("Apply", "Send the current target to VRChat", applyHeight);
             vrcHeightStatus = Ui.Label("", Theme.Small, Theme.Muted);
             av.Wide(vrcHeightStatus);
             page.Controls.Add(av.Finish());
@@ -3277,7 +3523,7 @@ namespace OscStats
 
             SettingsSection face = new SettingsSection("VRCFaceTracking",
                 "Use your hardware module in VRCFaceTracking and enable OSC and a compatible avatar in VRChat.");
-            BoolSetting(face, "Use OSCQuery", "Gives OSC Stats and VRCFaceTracking separate OSC receive ports", "vrchat.oscQuery", true);
+            oscQueryControl = BoolSetting(face, "Use OSCQuery", "Gives OSC Stats and VRCFaceTracking separate OSC receive ports", "vrchat.oscQuery", true);
             var launchFace = new FlatButton("Open in Steam", false);
             launchFace.Click += delegate { OpenFaceTracking(VrcFeatures.FaceTrackingSteam); };
             face.Row("VRCFaceTracking", null, launchFace);
@@ -3342,6 +3588,7 @@ namespace OscStats
             SettingsSection ai = new SettingsSection("Auto invite",
                 "People on your whitelist get an invite to your instance as soon as they send you an invite request. Others can get your own reply message instead. The switches are also on the VR panel's VRCHAT tab.");
             BoolSetting(ai, "Auto invite the whitelist", "When someone on the list requests an invite", "vrchat.autoInvite", false);
+            BoolSetting(ai, "Ask about other invite requests", "While Auto Invite is on, choose whether to invite people outside the list", "vrchat.promptInviteRequests", false);
             FlatButton pick = new FlatButton("Choose people  ▾", false);
             ai.Row("Whitelist", "Tick your friends in the list (with search); they get auto invited", pick);
             Label picked = Ui.Label("", Theme.Small, Theme.Muted); picked.MaximumSize = new Size(Theme.S(760), 0);
@@ -3374,7 +3621,6 @@ namespace OscStats
             ai.Row("Save", "Sends the message to VRChat (needed once after changing it)", saveReply);
             vrcReplyStatus = Ui.Label("", Theme.Small, Theme.Muted);
             ai.Wide(vrcReplyStatus);
-            BoolSetting(ai, "Accept invites from the whitelist", "If VRChat is closed it starts straight into their instance; while it's running you get a popup (VRChat can't be moved from outside)", "vrchat.acceptInvites", false);
             vrcInviteStatus = Ui.Label("", Theme.Small, Theme.Muted);
             ai.Wide(vrcInviteStatus);
             page.Controls.Add(ai.Finish());
@@ -3506,8 +3752,21 @@ namespace OscStats
             ScheduleSave();
         }
 
+        void ApplyVrcHeight(double metres)
+        {
+            SetVrcHeight(metres);
+            engine.Vrc.RequestAvatarHeight(vrcHeightSlider.Value);
+        }
+
         void RefreshVrchat()
         {
+            manualSleep.Enabled = engine.Vrc.Running;
+            manualSleep.SetSilently(engine.Vrc.Sleeping);
+            avatarSwitchFeedback.Text = engine.Vrc.AvatarSwitchStatus;
+            SteamVrResolution resolution = engine.VrResolution;
+            string resolutionStatus = engine.SleepResolutionStatus;
+            sleepVrResolutionValue.Text = "Current SteamVR resolution · " + resolution.Label +
+                (string.IsNullOrEmpty(resolutionStatus) ? "" : "   |   " + resolutionStatus);
             if (vrcRelaunchStatus == null) return;
             VrcFeatures v = engine.Vrc;
             RefreshInstancePlayers();
@@ -3743,6 +4002,7 @@ namespace OscStats
                 case "space:grav": gravSlider.Value = value; return;
                 case "space:bedh": bedHeight.Value = value; return;
                 case "vrc:height": SetVrcHeight(value); return;
+                case "vrc:sleepresolution": sleepVrResolution.Value = Config.SleepResolutionPercent(value); return;
                 case "chat:statussec": SetNumeric(statusInterval, value); return;
                 case "ov:opacity": SetNumeric(statsOverlayOpacity, value); return;
                 case "stream:background": streamingBackground.Value = value; return;
@@ -3815,37 +4075,10 @@ namespace OscStats
                 ScheduleSave();
                 return;
             }
-            if (a.StartsWith("vrc:roster:select:", StringComparison.Ordinal))
-            {
-                engine.SelectRosterPlayer(Uri.UnescapeDataString(a.Substring("vrc:roster:select:".Length)));
-                return;
-            }
-            if (a.StartsWith("vrc:roster:action:", StringComparison.Ordinal))
-            {
-                string[] action = a.Substring("vrc:roster:action:".Length).Split(new[] { ':' }, 2);
-                if (action.Length == 2) engine.ApplyRosterAction(Uri.UnescapeDataString(action[0]), action[1]);
-                return;
-            }
             if (a.StartsWith("vrc:account:use:", StringComparison.Ordinal))
             {
                 string id = Uri.UnescapeDataString(a.Substring("vrc:account:use:".Length));
                 RunAccountAction(() => engine.Vrc.Api.UseAccount(id));
-                return;
-            }
-            if (a.StartsWith("vrc:safety:", StringComparison.Ordinal))
-            {
-                string command = a.Substring("vrc:safety:".Length);
-                if (command.StartsWith("save:", StringComparison.Ordinal))
-                {
-                    vrcSafetyName.Text = Uri.UnescapeDataString(command.Substring(5));
-                    saveVrcSafety(this, EventArgs.Empty);
-                }
-                else if (command.StartsWith("select:", StringComparison.Ordinal))
-                {
-                    string preset = Uri.UnescapeDataString(command.Substring(7));
-                    if (vrcSafetyChoice.Items.Contains(preset)) vrcSafetyChoice.SelectedItem = preset;
-                }
-                else if (command == "apply") applyVrcSafety(this, EventArgs.Empty);
                 return;
             }
             if (a.StartsWith("vrc:automation:", StringComparison.Ordinal))
@@ -3858,11 +4091,13 @@ namespace OscStats
                     if (VrcFeatures.IsAvatarId(current)) vrcExitAvatarField.Text = current;
                 }
                 else if (parts[2] == "avatar" && parts.Length == 4) vrcExitAvatarField.Text = Uri.UnescapeDataString(parts[3]);
+                else if (parts[2] == "text" && parts.Length == 4) vrcSleepStatusText.Text = VrcSleepMonitor.StatusMessage(Uri.UnescapeDataString(parts[3]));
                 else if (parts[2] == "color") vrcSleepColor.SelectedIndex = (vrcSleepColor.SelectedIndex + 1) % VrcSleepMonitor.StatusKeys.Length;
                 else if (parts.Length == 4 && int.TryParse(parts[3], out number))
                 {
                     if (parts[2] == "idle") vrcIdleDelay.Value = number;
                     else if (parts[2] == "wake") vrcWakeDelay.Value = number;
+                    else if (parts[2] == "resolution") sleepVrResolution.Value = Config.SleepResolutionPercent(number);
                 }
                 return;
             }
@@ -4095,8 +4330,8 @@ namespace OscStats
                 new[] { "vrc:relaunch", "vrchat.relaunch", "1" }, new[] { "vrc:avatar", "vrchat.avatarHeight", "1" },
                 new[] { "vrc:heighton", "vrchat.heightParamOn", "0" },
                 new[] { "vrc:sleep", "vrchat.sleep.enabled", "0" }, new[] { "vrc:sleepstatus", "vrchat.sleep.autoStatus", "0" },
-                new[] { "vrc:sleepmute", "vrchat.sleep.muteMic", "0" }, new[] { "vrc:exitavatar", "vrchat.autoAvatar", "0" },
-                new[] { "vrc:autoinvite", "vrchat.autoInvite", "0" }, new[] { "vrc:reply", "vrchat.replyOthers", "0" }, new[] { "vrc:accept", "vrchat.acceptInvites", "0" } };
+                new[] { "vrc:sleepmute", "vrchat.sleep.muteMic", "0" }, new[] { "vrc:sleepresolution", "vrchat.sleep.changeResolution", "0" }, new[] { "vrc:exitavatar", "vrchat.autoAvatar", "0" },
+                new[] { "vrc:autoinvite", "vrchat.autoInvite", "0" }, new[] { "vrc:inviteprompt", "vrchat.promptInviteRequests", "0" }, new[] { "vrc:reply", "vrchat.replyOthers", "0" }, new[] { "vrc:accept", "vrchat.acceptInvites", "0" }, new[] { "vrc:invited", "vrchat.promptInvites", "1" } };
             if (a == "dc:voice")
             {
                 flip(boolSwitches["discord.voiceRpcEnabled"], "discord.voiceRpcEnabled", false);
@@ -4204,9 +4439,11 @@ namespace OscStats
                 if (d == null) return;
                 store.Set("battery.devices." + key + ".show", !d.Show); ScheduleSave(); return;
             }
-            if (a.StartsWith("vrc:friend:"))
+            const string rosterWhitelist = "vrc:roster:whitelist:";
+            bool fromRoster = a.StartsWith(rosterWhitelist, StringComparison.Ordinal);
+            if (fromRoster || a.StartsWith("vrc:friend:", StringComparison.Ordinal))
             {
-                string[] parts = a.Substring(11).Split(new[] { ':' }, 2);
+                string[] parts = a.Substring(fromRoster ? rosterWhitelist.Length : "vrc:friend:".Length).Split(new[] { ':' }, 2);
                 if (parts.Length != 2 || engine.Vrc.Api.UserId == null || parts[0] != engine.Vrc.Api.UserId) return;
                 string entry = Uri.UnescapeDataString(parts[1]);
                 int bar = entry.IndexOf('|');
@@ -4214,6 +4451,7 @@ namespace OscStats
                 string name = bar > 0 ? entry.Substring(bar + 1) : entry;
                 List<string> wl = WhitelistEntries(parts[0]);
                 bool wasOn = wl.Exists(x => EntryMatches(x, id, name));
+                if (!wasOn && fromRoster && engine.RosterFriendship(parts[0], id) != true) return;
                 wl.RemoveAll(x => EntryMatches(x, id, name));
                 if (!wasOn && entry.Trim().Length > 0) wl.Add(entry.Trim());
                 store.Set("vrchat.whitelists." + parts[0], new ArrayList(wl));
@@ -4221,6 +4459,13 @@ namespace OscStats
                 ScheduleSave(); return;
             }
             if (a == "space:floormode:manual" || a == "space:floormode:auto") { SetFloorMode(a.EndsWith(":auto", StringComparison.Ordinal)); return; }
+            if (a.StartsWith("vrc:heightapply:", StringComparison.Ordinal))
+            {
+                double height;
+                if (double.TryParse(a.Substring("vrc:heightapply:".Length), NumberStyles.Float, CultureInfo.InvariantCulture, out height) &&
+                    !double.IsNaN(height) && !double.IsInfinity(height)) ApplyVrcHeight(height);
+                return;
+            }
             if (a.StartsWith("vrc:heightset:"))
             {
                 int step; if (!int.TryParse(a.Substring(14), out step)) return;
@@ -4595,9 +4840,40 @@ namespace OscStats
             if (button.Text != label) { button.Text = label; button.Invalidate(); }
         }
 
+        void RefreshInviteRequest()
+        {
+            VrcInviteRequest request = engine.Vrc.Api.ActiveInviteRequest;
+            if (request != lastInvitePopup)
+            {
+                lastInvitePopup = request;
+                if (inviteRequestPopup != null) inviteRequestPopup.Dispose();
+                inviteRequestPopup = null;
+                if (request != null)
+                {
+                    inviteRequestPopup = new InviteRequestPopup(request, accept => engine.Vrc.Api.ResolveInviteRequest(request, accept));
+                    inviteRequestPopup.Show();
+                }
+            }
+            if (inviteRequestPopup != null && !inviteRequestPopup.IsDisposed) inviteRequestPopup.RefreshIcon();
+
+            VrcInviteNotification invite = engine.Vrc.Api.ActiveInviteNotification;
+            if (invite != lastInviteNotificationPopup)
+            {
+                lastInviteNotificationPopup = invite;
+                if (inviteNotificationPopup != null) inviteNotificationPopup.Dispose();
+                inviteNotificationPopup = null;
+                if (invite != null)
+                {
+                    inviteNotificationPopup = new InviteNotificationPopup(invite, join => engine.Vrc.Api.ResolveInviteNotification(invite, join));
+                    inviteNotificationPopup.Show();
+                }
+            }
+        }
+
         void RefreshLive()
         {
             if (engine.QuitRequested) { QuitApp(); return; }
+            RefreshInviteRequest();
             RefreshDiscord();
             RefreshDevices();
             RefreshTracking();
@@ -4708,6 +4984,9 @@ namespace OscStats
             bool lhmOn = store.GetBool("libreHardwareMonitor.enabled", true);
             SetStatus(stLhm, "LibreHardwareMonitor: " + (engine.LhmConnected ? "connected" : (lhmOn ? "not found" : "off")), engine.LhmConnected, lhmOn && !engine.LhmConnected);
             SetStatus(stFps, "Desktop FPS: " + (engine.DesktopFpsOn ? "on" : "needs admin"), engine.DesktopFpsOn, false);
+            SetStatus(stOscStats, "OSC Stats: CPU " + ValueText(engine.AppCpu, false) + " · GPU " + ValueText(engine.AppGpu, false) +
+                " · VRAM " + ValueText(engine.AppVram, true) + " · RAM " + ValueText(engine.AppRam, true), true, false);
+            SetStatus(stOscTraffic, engine.OscStatus, !engine.OscStatus.Contains("error") && !engine.OscStatus.Contains("unavailable"), engine.OscStatus.Contains("error") || engine.OscStatus.Contains("unavailable"));
 
             string line; int added = 0;
             while (log.Lines.TryDequeue(out line))
@@ -4769,6 +5048,7 @@ namespace OscStats
                 return;
             }
             uiTimer.Stop();
+            if (inviteRequestPopup != null) { inviteRequestPopup.Dispose(); inviteRequestPopup = null; }
             if (updatePrompt != null && !updatePrompt.IsDisposed) { closingUpdatePrompt = true; updatePrompt.Close(); updatePrompt = null; }
             try { Hotkeys.UnregisterAll(Handle); } catch { }
             if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }

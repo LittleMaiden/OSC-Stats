@@ -40,7 +40,7 @@ A VRChat companion for Windows. It shows FPS, hardware stats and activity in the
 - **VRChat:**
   - **crash relaunch** straight back into the instance you were in (VR or desktop, like before)
   - **avatar height** from VRChat's OSC, with an enforced 0.03–10.00 m target in 0.01 m steps
-  - **sleep detection**, optional status and microphone changes, an exit avatar and saved player safety presets
+  - **sleep detection**, optional status and microphone changes, and an exit avatar
   - **auto invite**: pick friends from a searchable desktop list or the scrollable VR dropdown with check marks; they're invited as soon as they request one. Optional reply message for everyone else, and accepting invites from the list (VRChat login with 2FA)
 - **Your colors:** pick the accent, background, panel and text colors for the window and the VR panel.
 - **Every tab in VR:** the SteamVR dashboard includes **Games** for SteamVR, VRChat, and Beat Saber, **Stream** for Twitch chat and moderation, and **Input** for the OSC Stats keyboard.
@@ -182,11 +182,11 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
   - **Avatar height**: your avatar's eye height in meters, received over VRChat OSCQuery. The **Avatar height** card on the Stats tab (`{avatarHeight}`) shows it in the chatbox or overlay.
   - **VRCFaceTracking**: open VRCFaceTracking from the VRChat tab and configure the module for your hardware there. Enable OSC in VRChat and use a compatible avatar. OSC Stats and VRCFaceTracking use separate receive ports through OSCQuery. VRChat's native eye and face tracking status is shown when the game reports it. Turn **Use OSCQuery** off only to use the legacy port 9001 receiver.
     - Changing the target eye height enables enforcement through VRChat's native `/avatar/eyeheight` OSC endpoint. Both sliders run from 0.03 to 10.00 m in 0.01 m steps. VRChat and the current world still control the allowed range.
-  - **Sleep and exit avatar** offers a silent idle prompt after 15–60 minutes and a configurable motion period to wake. It can change your VRChat status and mute the default Windows communications microphone during sleep. Sign in to use automatic presence and exit avatar changes.
-  - **Player safety presets** save the current VRChat safety settings under a name. Close VRChat, select a preset and click **Apply preset** twice.
+  - **Sleep and exit avatar** asks **Are you sleeping?** after 10 seconds to 60 minutes of inactivity. Sleep Mode starts after 15 seconds without an answer and wakes after a configurable period of movement. **Sleep mode now** starts or ends sleep manually while VRChat is running. Sleep Mode can use a custom VRChat status message, mute the default Windows communications microphone, or temporarily change SteamVR resolution to a saved percentage. The previous status and resolution return when you wake. Sign in to use automatic presence and exit avatar changes.
   - **VRChat accounts**: save up to three sessions and switch from the VRChat tab. Each account has its own auto-invite and auto-accept list. Windows encrypts the sessions for the current Windows user. Login uses the password and 2FA only to authenticate with VRChat.
   - **Instance players**: scroll through the current lobby, then select a player to view their bio and available avatar information. The profile has auto-accept, friend, mute, block, and avatar visibility controls. The SteamVR action is **VRChat: open the instance player list**.
   - **Auto invite**:
+    - **Ask about other invite requests** shows the requester’s name and icon and lets you accept or deny the request while Auto Invite is on.
     - **Auto invite the whitelist**: when someone on your whitelist sends you an invite request, they get an invite to your instance right away. **Choose people ▾** opens a dropdown of your VRChat friends with a search box; tick everyone who should be on the list. Their names are listed under the button.
     - **Reply to everyone else** (optional): other people's invite requests get your own **reply message**. Click **Save message to VRChat** after changing it; it's stored in one of your 12 VRChat "request invite" reply slots, and VRChat allows a change once an hour.
     - **Accept invites from the whitelist**: if VRChat is closed, OSC Stats starts it straight into their instance; while VRChat is running you get a popup instead (a running game can't be moved from outside).
@@ -195,6 +195,7 @@ Get the latest **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats
 - **Discord**: real mute / deafen / push-to-talk control through Discord Client Local RPC, VR popups (Vesktop add-on, popup position and test popup), custom emotes and Rich Presence.
 - **Input**: choose the **100% Full size**, **80% Tenkeyless**, or **65% Compact** OSC Stats keyboard layout and set its display scale. Choose a key color from the spectrum. The keyboard automatically picks a contrasting label color.
 - **Options**: OSC address and port, chatbox update rate, FPS settings, LibreHardwareMonitor sensors, tray behavior, **Updates**, logs, and separate **Reinstall**, **Repair**, and **Uninstall** buttons under **App maintenance**.
+- In desktop **Options → App maintenance**, **Choose setup file** installs the version from a local OSC Stats Setup executable into the current app folder. OSC Stats restarts with the existing settings and SteamVR bindings.
   - **Colors**: your own **accent**, **background**, **panel** and **text** colors, set with the full color picker and VR accent wheel, plus **Reset colors**. All other shades are mixed from these four. The SteamVR panel changes right away; this window after **Restart OSC Stats**.
 - **Right panel**: a live chatbox preview with the x/144 character count, an overlay preview, the overlay on/off switch, and status for VRChat, SteamVR, LibreHardwareMonitor and desktop FPS.
 
@@ -314,9 +315,8 @@ Your Discord notifications (messages, calls) pop up in SteamVR just below eye le
 
 While VRChat runs, your Discord profile shows what you're doing, for example **"Popcorn Palace · Friends+ · 4/32 · 90 fps"**, plus how long you've been in VRChat.
 
-1. **Get an Application ID:** on [discord.com/developers](https://discord.com/developers/applications), click **New Application**. Its name is what your profile shows ("Playing VRChat", for example). Copy its **Application ID** into the Discord tab. No password, token or secret is needed.
-2. **Turn it on:** switch on **Show VRChat on my Discord profile**, or use the **Discord Rich Presence on / off** SteamVR button.
-3. **Customize:** set Line 1 and Line 2 with any `{placeholder}`.
+1. **Turn it on:** switch on **Show VRChat on my Discord profile**, or use the **Discord Rich Presence on / off** SteamVR button. OSC Stats uses its built-in Discord application ID; no setup is needed.
+2. **Customize:** set Line 1 and Line 2 with any `{placeholder}`.
 
 - **Which Discord:** it works with the Discord app. With **Vesktop**, turn on Vesktop → Settings → **Rich Presence (arRPC)**; the tab warns you if that's off.
 - **When it shows:** the activity disappears when VRChat closes or OSC Stats quits.

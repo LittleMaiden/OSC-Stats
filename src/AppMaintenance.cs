@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
+using System.Reflection;
 using System.Windows.Forms;
 using Valve.VR;
 
@@ -13,6 +15,8 @@ namespace OscStats
         const string HelperName = "OscStatsMaintenance.exe";
         const string HelperPrefix = "oscstats-maintenance-";
         const string AppName = "OscStats.exe";
+        const string StagedSetup = "selected-setup.exe";
+        const long SetupSizeLimit = 200L * 1024 * 1024;
         static readonly string InstallDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OSC Stats");
         static readonly string[] PackageFiles = {
@@ -87,6 +91,153 @@ namespace OscStats
                 return 1;
             }
             finally { RemoveHelperOnExit(); }
+        }
+
+        internal static Version SetupVersion(string path)
+        {
+            return LoadSetup(path, false).Version;
+        }
+
+        internal static void StartSetup(string setup, Version version)
+        {
+            string executable = Application.ExecutablePath;
+            string work = Path.Combine(Path.GetTempPath(), HelperPrefix + Guid.NewGuid().ToString("N"));
+            string helper = Path.Combine(work, HelperName);
+            string staged = Path.Combine(work, StagedSetup);
+            Directory.CreateDirectory(work);
+            try
+            {
+                File.Copy(executable, helper);
+                File.Copy(setup, staged);
+                if (SetupVersion(staged) != version) throw new IOException("The selected setup file changed. Select it again.");
+                using (Process parent = Process.GetCurrentProcess())
+                using (Process.Start(new ProcessStartInfo(helper, "--install-setup " + parent.Id + " \"" + executable + "\"")
+                    { UseShellExecute = false, WorkingDirectory = work })) { }
+            }
+            catch
+            {
+                File.Delete(staged);
+                File.Delete(helper);
+                Directory.Delete(work);
+                throw;
+            }
+        }
+
+        internal static int RunSetup(string[] args)
+        {
+            int parent;
+            if (args.Length != 3 || !int.TryParse(args[1], out parent) || !IsHelper()) return 1;
+            try
+            {
+                string executable = Path.GetFullPath(args[2]);
+                if (!File.Exists(executable)) throw new IOException("The current OSC Stats executable was not found.");
+                WaitForExit(parent);
+                string setup = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), StagedSetup);
+                ApplySetup(setup, executable);
+                using (Process.Start(new ProcessStartInfo(executable, "--wait") { WorkingDirectory = Path.GetDirectoryName(executable) })) { }
+                return 0;
+            }
+            catch (Exception e)
+            {
+                MessageBox.Show("The selected version could not be installed.\n\n" + e.Message, "OSC Stats Setup",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return 1;
+            }
+            finally { RemoveHelperOnExit(); }
+        }
+
+        internal static void ApplySetup(string setup, string executable)
+        {
+            SetupPackage package = LoadSetup(setup, true);
+            string target = Path.GetDirectoryName(executable);
+            var written = new System.Collections.Generic.Stack<System.Collections.Generic.KeyValuePair<string, byte[]>>();
+            try
+            {
+                foreach (var file in package.Files)
+                {
+                    string path = Path.Combine(target, file.Key);
+                    byte[] previous = File.Exists(path) ? File.ReadAllBytes(path) : null;
+                    SteamVrDriverInstall.InstallFile(path, file.Value);
+                    written.Push(new System.Collections.Generic.KeyValuePair<string, byte[]>(path, previous));
+                }
+                SteamVrDriverInstall.InstallFile(executable, package.Application);
+            }
+            catch
+            {
+                while (written.Count != 0)
+                {
+                    var file = written.Pop();
+                    if (file.Value == null) File.Delete(file.Key);
+                    else SteamVrDriverInstall.InstallFile(file.Key, file.Value);
+                }
+                throw;
+            }
+        }
+
+        static SetupPackage LoadSetup(string path, bool includeFiles)
+        {
+            // Reflection-only loads of the same version cannot coexist reliably in a single AppDomain.
+            var domain = AppDomain.CreateDomain("OSC Stats setup inspection");
+            try
+            {
+                var reader = (SetupReader)domain.CreateInstanceFromAndUnwrap(typeof(AppMaintenance).Assembly.Location, typeof(SetupReader).FullName);
+                return reader.Read(path, includeFiles);
+            }
+            finally { AppDomain.Unload(domain); }
+        }
+
+        [Serializable]
+        public sealed class SetupPackage
+        {
+            public Version Version;
+            public byte[] Application;
+            public readonly System.Collections.Generic.Dictionary<string, byte[]> Files = new System.Collections.Generic.Dictionary<string, byte[]>();
+        }
+
+        public sealed class SetupReader : MarshalByRefObject
+        {
+            public SetupPackage Read(string path, bool includeFiles)
+            {
+                var file = new FileInfo(path);
+                if (!file.Exists || !string.Equals(file.Extension, ".exe", StringComparison.OrdinalIgnoreCase) || file.Length > SetupSizeLimit)
+                    throw new IOException("Choose an OSC Stats Setup executable.");
+                var installer = Assembly.ReflectionOnlyLoad(File.ReadAllBytes(file.FullName));
+                using (Stream payload = installer.GetManifestResourceStream("OscStats.Payload.zip"))
+                {
+                    if (payload == null) throw new IOException("The selected executable has no OSC Stats setup payload.");
+                    using (var archive = new ZipArchive(payload, ZipArchiveMode.Read))
+                    {
+                        string root = "OSC Stats/";
+                        ZipArchiveEntry entry = archive.GetEntry(root + AppName);
+                        if (entry == null) { root = ""; entry = archive.GetEntry(AppName); }
+                        if (entry == null) throw new IOException("The setup payload is missing OscStats.exe.");
+                        byte[] executable = ReadPayloadFile(entry);
+                        AssemblyName name = Assembly.ReflectionOnlyLoad(executable).GetName();
+                        if (!string.Equals(name.Name, "OscStats", StringComparison.OrdinalIgnoreCase) ||
+                            name.Version != installer.GetName().Version)
+                            throw new IOException("The application version does not match the setup file.");
+                        var package = new SetupPackage { Version = name.Version };
+                        if (!includeFiles) return package;
+                        package.Application = executable;
+                        foreach (string filename in new[] { "openvr_api.dll", "oscstats.vrmanifest" }) AddPackageFile(archive, root, filename, package);
+                        foreach (string filename in PackageFiles) AddPackageFile(archive, root, filename, package);
+                        return package;
+                    }
+                }
+            }
+
+            static void AddPackageFile(ZipArchive archive, string root, string filename, SetupPackage package)
+            {
+                ZipArchiveEntry entry = archive.GetEntry(root + filename);
+                if (entry != null) package.Files.Add(filename, ReadPayloadFile(entry));
+            }
+        }
+
+        static byte[] ReadPayloadFile(ZipArchiveEntry entry)
+        {
+            if (entry.Length > SetupSizeLimit) throw new IOException("The setup payload contains an unexpectedly large file.");
+            using (var target = new MemoryStream())
+            using (Stream input = entry.Open()) { input.CopyTo(target); return target.ToArray(); }
         }
 
         static void WaitForExit(int id)
@@ -185,7 +336,8 @@ namespace OscStats
             // A running Windows executable can only be deleted after its process has exited.
             string work = Path.GetFileName(Path.GetDirectoryName(Application.ExecutablePath));
             string command = "/d /c ping -n 3 127.0.0.1 >nul & del /q " + work + "\\" + HelperName +
-                " & if exist " + work + "\\openvr_api.dll del /q " + work + "\\openvr_api.dll & rd " + work;
+                " & if exist " + work + "\\openvr_api.dll del /q " + work + "\\openvr_api.dll" +
+                " & if exist " + work + "\\" + StagedSetup + " del /q " + work + "\\" + StagedSetup + " & rd " + work;
             try
             {
                 using (Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), command)

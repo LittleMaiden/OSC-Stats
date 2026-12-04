@@ -23,8 +23,13 @@ namespace OscStats
         public volatile string CpuName = "", GpuName = "";
         public volatile string ConfigError = null;
         public volatile string SteamVrFps = null;
+        readonly object resolutionGate = new object();
+        SteamVrResolution vrResolution;
+        internal SteamVrResolution VrResolution { get { lock (resolutionGate) return vrResolution; } }
         public volatile string ChatPauseStatus = null;   // null = not paused
         public volatile string VdStatus = null;          // null = Virtual Desktop support off
+        public volatile string OscStatus = "OSC Send off · Receive off";
+        public double? AppCpu, AppGpu, AppVram, AppRam;
         public volatile int SteamVrAutoLaunch = -1;
         // Discord (keybind-based): the window sends "discord:mute", "discord:deafen", "discord:reset", "discord:ptt:1" / ":0"
         public readonly DiscordControl Discord = new DiscordControl();
@@ -167,15 +172,26 @@ namespace OscStats
         public readonly Playspace Space = new Playspace();
         public readonly VrcFeatures Vrc = new VrcFeatures();
         readonly VrcSleepMonitor sleepMonitor = new VrcSleepMonitor();
+        readonly SleepResolutionOverride sleepResolutionOverride = new SleepResolutionOverride();
+        internal volatile string SleepResolutionStatus = "";
         DateTime nextSleepSample;
+        int manualSleepRequest = -1;
+        internal void SetManualSleep(bool enabled) { Interlocked.Exchange(ref manualSleepRequest, enabled ? 1 : 0); }
         internal InstanceInfo CurrentInstance { get { return vrcVideo.Instance; } }
         internal volatile InstanceProfile RosterProfile;
         internal volatile string RosterStatus = "";
         internal volatile string RosterPlayerId;
         volatile InstanceInfo rosterRoom;
         volatile string rosterAccount;
-        int rosterRevision, rosterActionBusy;
+        bool? rosterFriendshipUpdate;
+        readonly object rosterGate = new object();
+        int rosterRevision, rosterActionBusy, rosterDirty;
         static readonly InstancePlayer[] emptyRoster = new InstancePlayer[0];
+        internal bool RosterActionBusy { get { return Volatile.Read(ref rosterActionBusy) != 0; } }
+        internal volatile bool DesktopRosterVisible;
+        InstanceInfo seenRosterRoom;
+        InstancePlayer[] seenRosterPlayers;
+        string seenRosterAccount;
 
         internal InstancePlayer[] InstanceRoster()
         {
@@ -187,32 +203,90 @@ namespace OscStats
         {
             InstanceInfo room = CurrentInstance;
             InstancePlayer player = room == null ? null : Array.Find(room.Roster(), p => p.Id == id);
-            int revision = Interlocked.Increment(ref rosterRevision);
-            RosterProfile = null; RosterPlayerId = player == null ? null : id;
-            rosterRoom = room; rosterAccount = Vrc.Api.UserId;
-            string account = rosterAccount;
-            if (player == null || account == null) { RosterStatus = account == null ? "Sign in to view profiles and use player actions." : ""; return; }
-            RosterStatus = "Loading player profile…";
+            string account = Vrc.Api.UserId;
+            string selection = player == null ? null : player.Id;
+            int revision;
+            lock (rosterGate)
+            {
+                if (RosterPlayerId == selection && rosterRoom == room && rosterAccount == account &&
+                    (RosterProfile != null || RosterStatus == "Loading player profile…")) return;
+                revision = Interlocked.Increment(ref rosterRevision);
+                RosterProfile = null;
+                RosterPlayerId = selection;
+                rosterFriendshipUpdate = null;
+                rosterRoom = room;
+                rosterAccount = account;
+                RosterStatus = player == null ? "" : account == null ?
+                    "Sign in to view profiles and use player actions." : "Loading player profile…";
+                Interlocked.Exchange(ref rosterDirty, 1);
+            }
+            if (player == null || account == null) return;
             ThreadPool.QueueUserWorkItem(delegate
             {
-                try
+                if (revision != Volatile.Read(ref rosterRevision)) return;
+                InstanceProfile profile = null;
+                string status = "";
+                try { profile = Vrc.Api.PlayerProfile(account, player); }
+                catch (Exception e) { status = e.Message; }
+                lock (rosterGate)
                 {
-                    var profile = Vrc.Api.PlayerProfile(account, player);
-                    if (revision == Volatile.Read(ref rosterRevision) && room == CurrentInstance && account == Vrc.Api.UserId)
-                    { RosterProfile = profile; RosterStatus = ""; }
+                    if (revision != rosterRevision || room != CurrentInstance || account != Vrc.Api.UserId) return;
+                    if (profile != null && rosterFriendshipUpdate.HasValue)
+                        profile = new InstanceProfile(profile.Id, profile.About, profile.AvatarId, rosterFriendshipUpdate);
+                    RosterProfile = profile;
+                    if (RosterStatus == "Loading player profile…") RosterStatus = status;
+                    Interlocked.Exchange(ref rosterDirty, 1);
                 }
-                catch (Exception e) { if (revision == Volatile.Read(ref rosterRevision)) RosterStatus = e.Message; }
             });
+        }
+
+        internal bool? RosterFriendship(string account, string id)
+        {
+            lock (rosterGate)
+            {
+                if (account == null || account != Vrc.Api.UserId || account != rosterAccount ||
+                    rosterRoom != CurrentInstance || id != RosterPlayerId) return null;
+                return rosterFriendshipUpdate ?? (RosterProfile == null ? null : RosterProfile.Friendship);
+            }
+        }
+
+        void UpdateRosterFriendship(string account, string id, bool isFriend)
+        {
+            lock (rosterGate)
+            {
+                if (account != rosterAccount || id != RosterPlayerId || rosterRoom != CurrentInstance) return;
+                rosterFriendshipUpdate = isFriend;
+                if (RosterProfile != null)
+                    RosterProfile = new InstanceProfile(id, RosterProfile.About, RosterProfile.AvatarId, isFriend);
+                Interlocked.Exchange(ref rosterDirty, 1);
+            }
         }
 
         internal void ApplyRosterAction(string id, string action)
         {
             InstanceInfo room = CurrentInstance;
             string account = Vrc.Api.UserId;
-            if (room == null || account == null || id != RosterPlayerId || rosterRoom != room || rosterAccount != account ||
-                !Array.Exists(room.Roster(), p => p.Id == id) || Interlocked.CompareExchange(ref rosterActionBusy, 1, 0) != 0) return;
-            int revision = Volatile.Read(ref rosterRevision);
-            RosterStatus = "Sending action…";
+            int revision;
+            lock (rosterGate)
+            {
+                if (id != RosterPlayerId) return;
+                if (room == null || rosterRoom != room || !Array.Exists(room.Roster(), p => p.Id == id))
+                {
+                    RosterStatus = "This player left the instance.";
+                    Interlocked.Exchange(ref rosterDirty, 1);
+                    return;
+                }
+                if (account == null || rosterAccount != account)
+                {
+                    RosterStatus = "Your VRChat login changed. Select the player again.";
+                    Interlocked.Exchange(ref rosterDirty, 1);
+                    return;
+                }
+                if (Interlocked.CompareExchange(ref rosterActionBusy, 1, 0) != 0) return;
+                revision = rosterRevision;
+                RosterStatus = "Sending action…";
+                Interlocked.Exchange(ref rosterDirty, 1);
+            }
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try
@@ -220,16 +294,28 @@ namespace OscStats
                     if (room != CurrentInstance || !Array.Exists(room.Roster(), p => p.Id == id))
                         throw new InvalidOperationException("This player left the instance.");
                     Vrc.Api.PlayerAction(account, id, action);
-                    if (revision == Volatile.Read(ref rosterRevision))
+                    lock (rosterGate)
                     {
-                        InstanceProfile profile = RosterProfile;
-                        if (action == "unfriend" && profile != null && profile.Id == id)
-                            RosterProfile = new InstanceProfile(id, profile.About, profile.AvatarId, false);
-                        RosterStatus = "Action sent.";
+                        if (revision != rosterRevision) return;
+                        if (action == "unfriend") UpdateRosterFriendship(account, id, false);
+                        RosterStatus = "VRChat accepted the action.";
+                        Interlocked.Exchange(ref rosterDirty, 1);
                     }
                 }
-                catch (Exception e) { if (revision == Volatile.Read(ref rosterRevision)) RosterStatus = e.Message; }
-                finally { Interlocked.Exchange(ref rosterActionBusy, 0); }
+                catch (Exception e)
+                {
+                    lock (rosterGate)
+                    {
+                        if (revision != rosterRevision) return;
+                        RosterStatus = e.Message;
+                        Interlocked.Exchange(ref rosterDirty, 1);
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref rosterActionBusy, 0);
+                    Interlocked.Exchange(ref rosterDirty, 1);
+                }
             });
         }
         DateTime nextFriendScan;
@@ -349,6 +435,7 @@ namespace OscStats
 
         public Engine(string baseDir)
         {
+            Vrc.Api.FriendshipChanged += UpdateRosterFriendship;
             BaseDir = baseDir;
             CfgPath = Path.Combine(baseDir, "config.json");
             Vrc.Notify = (title, text) => { try { PopupNote(title, text); } catch { } };
@@ -486,6 +573,7 @@ namespace OscStats
                                 vr.SetAutoLaunch(n.SteamVRAutoLaunch);
                             vr.Dash.Dirty = true;
                             cfg = n;
+                            osc.SetDestination(cfg.OscIp, cfg.OscPort);
                             vr.ApplyConfig(cfg);
                             Calibration.LoadProfile(cfg);
                             guard.Apply(cfg);
@@ -506,9 +594,22 @@ namespace OscStats
 
                     bool wasConnected = vr.Connected;
                     vr.TryConnect(); vr.Poll(); // always: SteamVR FPS works even when the overlay is off
+                    if (wasConnected != vr.Connected) sleepResolutionOverride.RetryNow();
                     vr.UpdateDesktop(Config.DesktopFpsLimit(Vrc.Api.UserId), CurrentDesktopBudgets(cfg));
-                    if (RosterPlayerId != null && (rosterRoom != CurrentInstance || rosterAccount != Vrc.Api.UserId))
-                        SelectRosterPlayer(rosterRoom != CurrentInstance ? null : RosterPlayerId);
+                    bool vrRosterVisible = vr.Dash.RosterOpen && (vr.DashboardOpen || vr.GameRosterVisible);
+                    vrcVideo.RosterVisible = DesktopRosterVisible || vrRosterVisible;
+                    InstanceInfo currentRoom = CurrentInstance;
+                    InstancePlayer[] currentPlayers = currentRoom == null ? emptyRoster : currentRoom.Roster();
+                    string rosterUser = Vrc.Api.UserId;
+                    string rosterSelection = RosterPlayerId;
+                    if (rosterSelection != null && (rosterRoom != currentRoom || rosterAccount != rosterUser ||
+                        (currentPlayers != seenRosterPlayers && !Array.Exists(currentPlayers, p => p.Id == rosterSelection))))
+                        SelectRosterPlayer(rosterRoom == currentRoom ? rosterSelection : null);
+                    if (vrRosterVisible && (seenRosterRoom != currentRoom || seenRosterPlayers != currentPlayers || seenRosterAccount != rosterUser))
+                        vr.Dash.Dirty = true;
+                    seenRosterRoom = currentRoom;
+                    seenRosterPlayers = currentPlayers;
+                    seenRosterAccount = rosterUser;
                     UpdateSleep(cfg, vr);
                     if (!wasConnected && vr.Connected) Interlocked.Increment(ref steamVrSession);
                     try { vr.UpdateBackface(); } catch { }
@@ -527,6 +628,7 @@ namespace OscStats
                         vr.CycleAttach();
                         SaveOverlayAttachment(vr);
                     }
+                    osc.SetDestination(cfg.OscIp, cfg.OscPort);
                     if (vr.ToggleChatboxPressed) { vr.ToggleChatboxPressed = false; ToggleChatboxPreference(); }
                     if (vr.ToggleBatteryPressed || batteryToggleRequest)
                     {
@@ -625,6 +727,13 @@ namespace OscStats
                             else if (act == "bindings") vr.OpenBindingUI(false);
                             else if (act == "desktop:view") vr.ShowDesktop();
                             else if (act == "roster:close") vr.CloseGameRoster();
+                            else if (act.StartsWith(VrDashboard.RosterSelectAction, StringComparison.Ordinal))
+                                SelectRosterPlayer(Uri.UnescapeDataString(act.Substring(VrDashboard.RosterSelectAction.Length)));
+                            else if (act.StartsWith(VrDashboard.RosterPlayerAction, StringComparison.Ordinal))
+                            {
+                                string[] action = act.Substring(VrDashboard.RosterPlayerAction.Length).Split(new[] { ':' }, 2);
+                                if (action.Length == 2) ApplyRosterAction(Uri.UnescapeDataString(action[0]), action[1]);
+                            }
                             else if (act.StartsWith("attach:")) { vr.SetAttach(act.Substring(7)); SaveOverlayAttachment(vr); }
                             else if (act == "discord:mute") Discord.ToggleMute();
                             else if (act == "discord:deafen") Discord.ToggleDeafen();
@@ -636,6 +745,8 @@ namespace OscStats
                             else if (act == "space:fixfloor" || act == "space:heightcal") UiRequests.Enqueue("dash:" + act);
                             else if (act == "space:bedmeasure") Space.RequestBedMeasure();
                             else if (act == "vrc:rejoin") Vrc.RequestRejoin();
+                            else if (act == "dash:vrc:sleepmanual:on" || act == "dash:vrc:sleepmanual:off")
+                                SetManualSleep(act.EndsWith(":on", StringComparison.Ordinal));
                             else if (act.StartsWith("games:", StringComparison.Ordinal)) Games.Request(act);
                             else if (act == "test-popup") Popups.Handle("{\"command\":\"SendNotification\",\"jsonData\":\"{\\\"title\\\":\\\"OSC Stats\\\",\\\"content\\\":\\\"This is how Discord messages will pop up in VR.\\\",\\\"timeout\\\":5}\"}", false);
                             else if (act == "cal:calibrate") UiRequests.Enqueue("dash:cal:calibrate");
@@ -645,6 +756,7 @@ namespace OscStats
                             else UiRequests.Enqueue(act); // mode:..., module:N, dash:... (settings: saved by the window)
                             vr.Dash.Dirty = true;
                         }
+                        if (Interlocked.Exchange(ref rosterDirty, 0) != 0 && vr.Dash.RosterOpen) vr.Dash.Dirty = true;
                         vr.Dash.Tick();
                         if ((vr.DashboardOpen || vr.DesktopActive || vr.GameRosterVisible) && (vr.Dash.Dirty || DateTime.Now >= nextDash))
                         {
@@ -761,6 +873,9 @@ namespace OscStats
                         double? hz = null; try { hz = vr.HmdHz(); } catch { }
                         values["hmdHz"] = F(hz, "0");
                         SteamVrFps = haveVr ? Math.Round(vfps) + " fps" : null;
+                        SteamVrResolution resolution = default(SteamVrResolution);
+                        try { resolution = vr.ReadResolution(); } catch { }
+                        lock (resolutionGate) vrResolution = resolution;
                         bool vdOn = cfg.VdEnabled && vd.HeadsetIp != null;
                         values["vdPing"] = vdOn ? F(vd.PingMs, "0") : null;
                         values["vdCodec"] = vdOn ? vd.Codec : null;
@@ -816,12 +931,16 @@ namespace OscStats
                     // switching to overlay-only (or pausing) leaves the chatbox as it is: no empty message, VRChat hides it on its own
 
                     if (vr.DesktopActive) vr.PaceDesktop(Config.DesktopFpsLimit(Vrc.Api.UserId));
-                    else Thread.Sleep(vr.KeyboardDragging || (cfg.OverlayLowLatency && vr.Dash.KeyboardFocused && vr.DashboardOpen) ? 16 : 50);
+                    else Thread.Sleep(vr.KeyboardDragging || (vr.Dash.RosterOpen && (vr.DashboardOpen || vr.GameRosterVisible)) ||
+                        (cfg.OverlayLowLatency && vr.Dash.KeyboardFocused && vr.DashboardOpen) ? 16 : 50);
                 }
             }
             finally
             {
                 try { Space.Stop(); } catch { }
+                sleepResolutionOverride.RetryNow();
+                UpdateSleepResolution(vr, 0);
+                if (SleepResolutionStatus.Length != 0) Log(SleepResolutionStatus);
                 // Clear the chatbox on the way out. VRChat drops chatbox messages sent too quickly after the
                 // previous one, so wait until ~1.6 s after the last stats message first.
                 if (cfg.ClearChatboxOnExit && (chatboxShowing || lastChatSend != DateTime.MinValue))
@@ -935,17 +1054,39 @@ namespace OscStats
         void UpdateSleep(Config cfg, VrOverlay vr)
         {
             DateTime now = DateTime.UtcNow;
+            int manual = Interlocked.Exchange(ref manualSleepRequest, -1);
+            if (!Vrc.Running) sleepMonitor.SetManual(false);
+            else if (manual >= 0) sleepMonitor.SetManual(manual == 1);
             if (now >= nextSleepSample)
             {
                 nextSleepSample = now.AddSeconds(1);
                 bool enabled = cfg.VrcSleepEnabled && Vrc.Running;
                 var pose = new Valve.VR.HmdMatrix34_t();
                 bool tracked = enabled && vr.Connected && vr.TryHeadPose(out pose);
-                sleepMonitor.Tick(now, enabled, tracked, pose, cfg.VrcSleepIdleMinutes, cfg.VrcSleepWakeSeconds);
+                sleepMonitor.Tick(now, enabled, tracked, pose, cfg.VrcSleepIdleSeconds, cfg.VrcSleepWakeSeconds);
             }
-            bool? answer = vr.UpdateIdlePrompt(sleepMonitor.Prompt);
-            if (answer.HasValue) sleepMonitor.Answer(answer.Value, now);
+            VrcInviteRequest invite = sleepMonitor.Prompt ? null : Vrc.Api.ActiveInviteRequest;
+            VrcInviteNotification notification = sleepMonitor.Prompt || invite != null ? null : Vrc.Api.ActiveInviteNotification;
+            bool? answer = sleepMonitor.Prompt || invite != null
+                ? vr.UpdateVrcPrompt(sleepMonitor.Prompt, invite)
+                : vr.UpdateVrcInvitePrompt(notification);
+            if (answer.HasValue)
+            {
+                if (invite != null) Vrc.Api.ResolveInviteRequest(invite, answer.Value);
+                else if (notification != null) Vrc.Api.ResolveInviteNotification(notification, answer.Value);
+                else sleepMonitor.Answer(answer.Value, now);
+            }
+            sleepMonitor.UpdatePromptTimeout(now, vr.SleepPromptVisible);
             Vrc.Sleeping = sleepMonitor.Sleeping;
+            UpdateSleepResolution(vr, Vrc.Sleeping && cfg.VrcSleepChangeResolution ? cfg.VrcSleepResolution : 0);
+        }
+
+        void UpdateSleepResolution(VrOverlay vr, int target)
+        {
+            string before = sleepResolutionOverride.Status;
+            sleepResolutionOverride.Update(target, DateTime.UtcNow, vr.ReadRenderSettings, vr.WriteRenderSettings);
+            SleepResolutionStatus = sleepResolutionOverride.Status;
+            if (before != SleepResolutionStatus) vr.Dash.Dirty = true;
         }
 
         DashState BuildDash(Config cfg, VrOverlay vr, ChatGuard guard, Dictionary<string, string> values)
@@ -963,10 +1104,16 @@ namespace OscStats
             s.DesktopBudgets = CurrentDesktopBudgets(cfg);
             s.DesktopAdmin = cfg.DesktopAdmin;
             s.SleepEnabled = cfg.VrcSleepEnabled; s.SleepStatusEnabled = cfg.VrcSleepAutoStatus; s.SleepMute = cfg.VrcSleepMute;
-            s.IdleMinutes = cfg.VrcSleepIdleMinutes; s.WakeSeconds = cfg.VrcSleepWakeSeconds;
+            s.Sleeping = Vrc.Sleeping; s.SleepGameRunning = Vrc.Running;
+            s.IdleSeconds = cfg.VrcSleepIdleSeconds; s.WakeSeconds = cfg.VrcSleepWakeSeconds;
+            s.VrResolution = VrResolution;
             s.SleepColor = VrcSleepMonitor.StatusIndex(cfg.VrcSleepStatus);
+            s.SleepText = cfg.VrcSleepText;
+            s.SleepChangeResolution = cfg.VrcSleepChangeResolution;
+            s.SleepResolution = cfg.VrcSleepResolution;
+            s.SleepResolutionStatus = SleepResolutionStatus ?? "";
             s.AutoAvatar = cfg.VrcAutoAvatar; s.ExitAvatar = cfg.VrcExitAvatar; s.VrcAutomationStatus = Vrc.AutomationStatus;
-            s.SafetyPresets = cfg.VrcSafetyPresets; s.SelectedSafetyPreset = cfg.VrcSelectedSafetyPreset; s.SafetyStatus = Vrc.SafetyStatus;
+            s.ExitAvatarStatus = Vrc.AvatarSwitchStatus;
             DateTime now = DateTime.UtcNow;
             if (now >= nextAppUsage)
             {
@@ -977,8 +1124,11 @@ namespace OscStats
             }
             s.AppCpu = appUsage.Cpu; s.AppGpu = appUsage.Gpu;
             s.AppVram = appUsage.VramGb; s.AppRam = appUsage.RamGb;
-            s.OscStatus = Vrc.Traffic.Status(ChatboxOn || cfg.VrcHeightOn,
+            AppCpu = appUsage.Cpu; AppGpu = appUsage.Gpu;
+            AppVram = appUsage.VramGb; AppRam = appUsage.RamGb;
+            OscStatus = Vrc.Traffic.Status(ChatboxOn || cfg.VrcHeightOn,
                 cfg.VrcAvatarOsc || cfg.VrcOscQuery || cfg.VrcHeightOn, Vrc.Avatar.Listening);
+            s.OscStatus = OscStatus;
             s.ChatboxOn = ChatboxOn; s.OverlayVisible = vr.Visible; s.Paused = guard.Paused;
             s.AutoLaunch = vr.AutoLaunch; s.AutoLaunchKnown = vr.AutoLaunchKnown;
             s.OutputMode = cfg.OutputMode; s.Attach = vr.Attach;
@@ -1047,22 +1197,32 @@ namespace OscStats
             s.VcRelaunch = cfg.VrcRelaunch; s.VcRelaunchStatus = Vrc.RelaunchStatus ?? ""; s.VcLastWorld = Vrc.LastWorld ?? "";
             s.GamesBusy = Games.Busy; s.GamesStatus = Games.Status;
             s.GameSteamVrRunning = Games.SteamVrRunning; s.GameVrChatRunning = Games.VrChatRunning; s.GameBeatSaberRunning = Games.BeatSaberRunning;
-            s.VcHeightOn = cfg.VrcHeightOn; s.VcHeightMeters = cfg.VrcHeightMeters;
+            s.VcHeightOn = cfg.VrcHeightOn; s.VcHeightMeters = cfg.VrcHeightMeters; s.VcHeightStatus = Vrc.HeightStatus;
             s.VcAvatar = cfg.VrcAvatarOsc; s.VcEye = Vrc.Avatar.EyeHeight; s.VcAvatarStatus = Vrc.Avatar.Status ?? "";
             s.VrcFaceStatus = Vrc.FaceTrackingStatus;
             s.VcAccount = Vrc.Api.Status ?? ""; s.VcLoggedIn = Vrc.Api.LoggedIn;
-            s.VcAutoInvite = cfg.VrcAutoInvite; s.VcReply = cfg.VrcReplyOthers; s.VcAccept = cfg.VrcAcceptInvites; s.VcInviteStatus = Vrc.Api.InviteStatus ?? "";
+            s.VcAutoInvite = cfg.VrcAutoInvite; s.VcPromptInviteRequests = cfg.VrcPromptInviteRequests; s.VcReply = cfg.VrcReplyOthers; s.VcAccept = cfg.VrcAcceptInvites; s.VcPromptInvites = cfg.VrcPromptInvites; s.VcInviteStatus = Vrc.Api.InviteStatus ?? "";
             string friendUser = Vrc.Api.UserId ?? "";
             s.VcUserId = friendUser;
             s.VcSavedAccounts = Vrc.Api.SavedAccounts;
             if (vr.Dash.RosterOpen)
             {
                 InstanceInfo room = CurrentInstance;
-                s.RosterPlayers = InstanceRoster();
+                s.RosterRoom = room;
+                s.RosterPlayers = room == null ? emptyRoster : room.Roster();
+                s.RosterAccountName = Vrc.Api.DisplayName ?? "";
+                s.RosterActionBusy = RosterActionBusy;
                 s.RosterWorld = room == null ? "" : room.WorldName ?? "";
-                s.RosterPlayerId = RosterPlayerId;
-                s.RosterPlayer = RosterProfile;
-                s.RosterStatus = RosterStatus;
+                lock (rosterGate)
+                {
+                    if (rosterRoom == room && rosterAccount == Vrc.Api.UserId)
+                    {
+                        s.RosterFriendship = rosterFriendshipUpdate ?? (RosterProfile == null ? null : RosterProfile.Friendship);
+                        s.RosterPlayerId = RosterPlayerId;
+                        s.RosterPlayer = RosterProfile;
+                        s.RosterStatus = RosterStatus;
+                    }
+                }
             }
             List<string> activeWhitelist = cfg.VrcWhitelistFor(Vrc.Api.UserId, Vrc.Api.LegacyWhitelistOwner);
             s.VcWhitelistCount = activeWhitelist.FindAll(w => w.Trim().Length > 0).Count;

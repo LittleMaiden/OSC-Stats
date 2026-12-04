@@ -104,15 +104,49 @@ namespace OscStats
     {
         internal readonly string Id, Name, Avatar;
         internal InstancePlayer(string id, string name, string avatar) { Id = id; Name = name; Avatar = avatar; }
+        internal bool Matches(string query)
+        {
+            return Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                Id.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
         public override string ToString() { return Name; }
+    }
+
+    internal sealed class PlayerActionConfirmation
+    {
+        string pending;
+        DateTime until;
+
+        internal bool IsPending(string action)
+        {
+            return pending != null && action == pending && DateTime.UtcNow < until;
+        }
+
+        internal bool Click(string action)
+        {
+            if (IsPending(action)) { Clear(); return true; }
+            pending = action;
+            until = DateTime.UtcNow.AddSeconds(4);
+            return false;
+        }
+
+        internal bool Expire()
+        {
+            if (pending == null || DateTime.UtcNow < until) return false;
+            Clear();
+            return true;
+        }
+
+        internal void Clear() { pending = null; }
     }
 
     internal sealed class InstanceProfile
     {
         internal readonly string Id, About, AvatarId;
-        internal readonly bool Friend;
-        internal InstanceProfile(string id, string about, string avatarId, bool friend)
-        { Id = id; About = about; AvatarId = avatarId; Friend = friend; }
+        internal readonly bool? Friendship;
+        internal bool Friend { get { return Friendship == true; } }
+        internal InstanceProfile(string id, string about, string avatarId, bool? friendship)
+        { Id = id; About = about; AvatarId = avatarId; Friendship = friendship; }
     }
 
     public class VrcVideo
@@ -121,6 +155,18 @@ namespace OscStats
         public volatile bool Enabled = true;            // video card
         public volatile InstanceInfo Instance;
         public volatile bool InstanceEnabled = true;    // instance card
+        readonly AutoResetEvent rosterVisibilityChanged = new AutoResetEvent(false);
+        volatile bool rosterVisible;
+        internal bool RosterVisible
+        {
+            get { return rosterVisible; }
+            set
+            {
+                if (rosterVisible == value) return;
+                rosterVisible = value;
+                rosterVisibilityChanged.Set();
+            }
+        }
 
         static readonly Regex Joining = new Regex(@"\[Behaviour\] Joining (wrld_[0-9a-fA-F-]+):([^\s]+)");
         static readonly Regex Entering = new Regex(@"\[Behaviour\] Entering Room: (.+?)\s*$");
@@ -259,7 +305,7 @@ namespace OscStats
                     if (v != null && v.Duration.HasValue && DateTime.Now > v.LoadedAt + v.Duration.Value + TimeSpan.FromMinutes(1)) Current = null;
                 }
                 catch { }
-                Thread.Sleep(2000);
+                rosterVisibilityChanged.WaitOne(RosterVisible ? 250 : 2000);
             }
         }
 

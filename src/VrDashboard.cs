@@ -21,11 +21,13 @@ namespace OscStats
         internal DesktopDisplay[] DesktopRenderDisplays = new DesktopDisplay[0];
         internal Dictionary<string, MonitorRenderSettings> DesktopMonitorRendering = new Dictionary<string, MonitorRenderSettings>();
         internal bool DesktopAdmin;
-        internal int IdleMinutes = 30, WakeSeconds = 30, SleepColor = 2;
-        internal bool SleepEnabled, SleepStatusEnabled, SleepMute, AutoAvatar;
-        internal string ExitAvatar = "", VrcAutomationStatus = "";
-        internal string[] SafetyPresets = new string[0];
-        internal string SelectedSafetyPreset = "", SafetyStatus = "";
+        internal int IdleSeconds = 1800, WakeSeconds = 30, SleepColor = 2;
+        internal SteamVrResolution VrResolution;
+        internal bool SleepEnabled, SleepStatusEnabled, SleepMute, SleepChangeResolution, AutoAvatar;
+        internal int SleepResolution = Config.DefaultSleepResolution;
+        internal bool Sleeping, SleepGameRunning;
+        internal string ExitAvatarStatus = "";
+        internal string SleepText = "", SleepResolutionStatus = "", ExitAvatar = "", VrcAutomationStatus = "";
         // colors
         public string ColAccent = Theme.DefAccent, ColBg = Theme.DefBg, ColCard = Theme.DefCard, ColText = Theme.DefText;
         public bool LightTheme = true;
@@ -79,17 +81,22 @@ namespace OscStats
         public bool SpCalActive, SpTriggerDetected, SpStandPhase, SpAutoHeight, SpBothFloor, SpCapturingBoth; public int SpCalProgress;
         public string SpStatus = "", SpFloor = ""; public double SpMeasuredHeight = double.NaN, SpHeightOffset;
         // VRChat
-        public bool VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcReply, VcAccept; public double VcEye = double.NaN; public int VcWhitelistCount;
+        public bool VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcPromptInviteRequests, VcReply, VcAccept, VcPromptInvites; public double VcEye = double.NaN; public int VcWhitelistCount;
         public string VcRelaunchStatus = "", VcLastWorld = "", VcAvatarStatus = "", VcAccount = "", VcInviteStatus = "";
         internal string VcUserId = "";
         internal KeyValuePair<string, string>[] VcSavedAccounts = new KeyValuePair<string, string>[0];
         internal InstancePlayer[] RosterPlayers = new InstancePlayer[0];
+        internal InstanceInfo RosterRoom;
+        internal bool RosterActionBusy;
+        internal bool? RosterFriendship;
+        internal string RosterAccountName = "";
         internal InstanceProfile RosterPlayer;
         internal string RosterWorld = "", RosterPlayerId, RosterStatus = "";
         public bool GamesBusy, GameSteamVrRunning, GameVrChatRunning, GameBeatSaberRunning;
         public string GamesStatus = "";
         public string VrcFaceStatus = "";
         public bool VcHeightOn; public double VcHeightMeters = 1.6;
+        internal string VcHeightStatus = "";
         public List<string> VcFriends = new List<string>();   // "usr_...|Display name"
         public List<string> VcWhitelist = new List<string>();
         public string VcFriendsStatus = "";
@@ -124,12 +131,11 @@ namespace OscStats
                 string.Join(",", KeyboardOffset), KeyboardSavedPin,
                 OverlayRenderScale, OverlayAntialiasing, OverlayLowLatency, DesktopFps, DesktopMaxFps, DesktopAdmin, DesktopRenderBoost, string.Join(",", OverlayProfiles), SpaceDragDriverInstalled, CalibrationDriverInstalled, ExternalCalibrationDriver, InstallingDriver, DriverInstallStatus,
                 StatusOn, StatusNow, string.Join("¦", ChatLines.ToArray()), StatusSeconds, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpStatus, SpFloor, SpMeasuredHeight, SpHeightOffset, SpBed, SpBedH, SpCalActive, SpTriggerDetected, SpStandPhase, SpAutoHeight, SpBothFloor, SpCapturingBoth, SpCalProgress,
-                VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcReply, VcAccept, VcEye, VcWhitelistCount, VcRelaunchStatus, VcLastWorld, VcAvatarStatus, VcAccount, VcInviteStatus, VcHeightOn, VcHeightMeters,
+                VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcPromptInviteRequests, VcReply, VcAccept, VcPromptInvites, VcEye, VcWhitelistCount, VcRelaunchStatus, VcLastWorld, VcAvatarStatus, VcAccount, VcInviteStatus, VcHeightOn, VcHeightMeters, VcHeightStatus,
                 VcUserId, string.Join("¦", Array.ConvertAll(VcSavedAccounts, a => a.Key + ":" + a.Value)),
                 string.Join("¦", Array.ConvertAll(RosterPlayers, p => p.Id + ":" + p.Name + ":" + p.Avatar)),
-                RosterWorld, RosterPlayerId, RosterStatus, RosterPlayer == null ? "" : RosterPlayer.About + RosterPlayer.AvatarId + RosterPlayer.Friend,
-                SleepEnabled, SleepStatusEnabled, SleepMute, IdleMinutes, WakeSeconds, SleepColor, AutoAvatar, ExitAvatar, VrcAutomationStatus,
-                string.Join("¦", SafetyPresets), SelectedSafetyPreset, SafetyStatus,
+                RosterWorld, RosterAccountName, RosterActionBusy, RosterFriendship, RosterPlayerId, RosterStatus, RosterPlayer == null ? "" : RosterPlayer.About + RosterPlayer.AvatarId + RosterPlayer.Friend,
+                SleepEnabled, SleepStatusEnabled, SleepMute, Sleeping, SleepGameRunning, IdleSeconds, WakeSeconds, SleepColor, SleepText, SleepChangeResolution, SleepResolution, SleepResolutionStatus, VrResolution.Label, AutoAvatar, ExitAvatar, ExitAvatarStatus, VrcAutomationStatus,
                 GamesBusy, GamesStatus, GameSteamVrRunning, GameVrChatRunning, GameBeatSaberRunning,
                 string.Join("¦", VcFriends.ToArray()), string.Join("¦", VcWhitelist.ToArray()), VcFriendsStatus, VrcFaceStatus })
                 b.Append(o).Append('|');
@@ -207,6 +213,8 @@ namespace OscStats
             new[] { "tracking", "TRACKING" }, new[] { "playspace", "PLAYSPACE" }, new[] { "chat", "CHAT" }, new[] { "vrchat", "VRCHAT" }, new[] { "games", "GAMES" }, new[] { "discord", "DISCORD" }, new[] { "streaming", "STREAM" },
             new[] { "rendering", "OVERLAY RENDERING" }, new[] { "input", "INPUT" } };
         public string Page = "stats";
+        internal const string RosterSelectAction = "dash:vrc:roster:select:";
+        internal const string RosterPlayerAction = "dash:vrc:roster:action:";
         internal bool RosterOpen { get { return Page == "vrchat" && openMenu == "roster"; } }
 
         internal void OpenRoster()
@@ -214,7 +222,8 @@ namespace OscStats
             BlurText();
             ResetPanelInput();
             optionsOpen = false;
-            Page = "vrchat"; openMenu = "roster"; menuOffset = 0;
+            Page = "vrchat"; openMenu = "roster"; menuOffset = 0; menuScrollRemainder = 0;
+            rosterConfirmation.Clear();
             Dirty = true;
         }
 
@@ -224,7 +233,7 @@ namespace OscStats
             bool armed = DateTime.Now < quitArmedUntil || DateTime.Now < clearArmedUntil;
             if (armed != wasArmed) { wasArmed = armed; Dirty = true; }
             if (gameRestartPending != null && DateTime.UtcNow >= gameRestartUntil) { gameRestartPending = null; Dirty = true; }
-            if (rosterConfirmation != null && DateTime.UtcNow >= rosterConfirmationUntil) { rosterConfirmation = null; Dirty = true; }
+            if (rosterConfirmation.Expire()) Dirty = true;
             RepeatKeyboard(DateTime.UtcNow);
         }
 
@@ -279,7 +288,7 @@ namespace OscStats
                 rotation ? rotationRange * 2 : dragSlider == "vrcheight" ? Config.VrcHeightSteps : dragSlider == "standingheight" ? 200 :
                 dragSlider == "flooroffset" ? 400 : dragSlider == "input:scale" ? VrKeyboard.MaxScale - VrKeyboard.MinScale :
                 dragSlider == "space:sens" ? Config.DragSensitivitySteps : dragSlider == "desktopfps" ? desktopFpsSteps :
-                dragSlider == "vrcidle" ? 45 : dragSlider == "vrcwake" ? 115 : desktopBudget ? 999 : 100;
+                dragSlider == "vrcidle" ? VrcIdleSteps : dragSlider == "vrcwake" ? 115 : dragSlider == "vrcresolution" ? SleepResolutionSteps : desktopBudget ? 999 : 100;
             int v = (int)Math.Round(Math.Max(0, Math.Min(1, (x - r.X) / r.Width)) * steps);
             KeyValuePair<int, DateTime> cur;
             if (sliderOverride.TryGetValue(dragSlider, out cur) && cur.Key == v) return;
@@ -292,8 +301,9 @@ namespace OscStats
                 dragSlider == "space:sens" ? "dash:number:space:sens:" + (Config.MinDragSensitivity + v * Config.DragSensitivityStep).ToString("0.00", CultureInfo.InvariantCulture) :
                 dragSlider == "desktopfps" ? "dash:render:desktopfps:" + (v + 30) :
                 desktopBudget ? "dash:render:" + dragSlider + ":" + v :
-                dragSlider == "vrcidle" ? "dash:vrc:automation:idle:" + (v + 15) :
+                dragSlider == "vrcidle" ? "dash:vrc:automation:idle:" + (Config.MinVrcIdleSeconds + v * Config.VrcIdleStepSeconds) :
                 dragSlider == "vrcwake" ? "dash:vrc:automation:wake:" + (v + 5) :
+                dragSlider == "vrcresolution" ? "dash:vrc:automation:resolution:" + (Config.MinSleepResolution + v) :
                 dragSlider == "vrcheight" ? "dash:vrc:heightset:" + v : dragSlider == "lossstr" ? "dash:loss:strset:" + v : "dash:smooth:" + dragSlider + ":" + v);
             Dirty = true;
         }
@@ -355,6 +365,9 @@ namespace OscStats
                 openMenu = null;
                 BlurText();
             }
+            else if (a == "roster:open" && a == pressed) OpenRoster();
+            else if (a == pressed && (a == "roster:bio-up" || a == "roster:bio-down"))
+                ScrollRosterBio(a == "roster:bio-up" ? -85 : 85);
             else if (a == "chat:submit" && a == pressed)
             {
                 if (chatDraft.Trim().Length != 0)
@@ -404,7 +417,7 @@ namespace OscStats
             else if (a != null && a == pressed && a.StartsWith("menu:"))
             {
                 string menu = a.Substring(5);
-                if (a == "menu:close" || openMenu == menu) openMenu = openMenu == "vrcsafety" ? "vrcautomation" : null;
+                if (a == "menu:close" || openMenu == menu) openMenu = null;
                 else
                 {
                     openMenu = menu;
@@ -422,16 +435,13 @@ namespace OscStats
             }
             else if (a == "menupage:prev" && a == pressed) menuOffset = Math.Max(0, menuOffset - MenuPageSize);
             else if (a == "menupage:next" && a == pressed) menuOffset += MenuPageSize;
-            else if (a != null && a == pressed && a.StartsWith("dash:vrc:safety:select:", StringComparison.Ordinal))
-            { openMenu = "vrcautomation"; lock (Actions) Actions.Enqueue(a); }
             else if (a != null && a == pressed && a.StartsWith("dash:vrc:account:use:", StringComparison.Ordinal))
             { openMenu = null; lock (Actions) Actions.Enqueue(a); }
-            else if (a != null && a == pressed && a.StartsWith("dash:vrc:roster:action:", StringComparison.Ordinal))
+            else if (a != null && a == pressed && a.StartsWith(RosterSelectAction, StringComparison.Ordinal))
+            { rosterConfirmation.Clear(); lock (Actions) Actions.Enqueue(a); }
+            else if (a != null && a == pressed && a.StartsWith(RosterPlayerAction, StringComparison.Ordinal))
             {
-                bool confirm = a.EndsWith(":block", StringComparison.Ordinal) || a.EndsWith(":unfriend", StringComparison.Ordinal);
-                if (!confirm || (a == rosterConfirmation && DateTime.UtcNow < rosterConfirmationUntil))
-                { rosterConfirmation = null; lock (Actions) Actions.Enqueue(a); }
-                else { rosterConfirmation = a; rosterConfirmationUntil = DateTime.UtcNow.AddSeconds(4); }
+                if (rosterConfirmation.Click(a)) lock (Actions) Actions.Enqueue(a);
             }
             else if (a != null && a == pressed && a.StartsWith("moduser:", StringComparison.Ordinal)) OpenModeration(a.Substring(8));
             else if (a != null && a == pressed && a.StartsWith("modmsg:", StringComparison.Ordinal)) OpenMessageModeration(a.Substring(7));
@@ -621,6 +631,7 @@ namespace OscStats
             DrawTextField(g, font, bounds, "number:" + key, "", original, 12, null, entry =>
             {
                 double number;
+                if (key == "vrc:sleepresolution") entry = entry.Trim().TrimEnd('%').TrimEnd();
                 if (entry == original ||
                     (!double.TryParse(entry, NumberStyles.Float, CultureInfo.InvariantCulture, out number) &&
                      !double.TryParse(entry, NumberStyles.Float, CultureInfo.CurrentCulture, out number)) ||
@@ -661,6 +672,11 @@ namespace OscStats
         public void MouseScroll(float delta, bool smooth)
         {
             if ((openMenu != "friends" && !RosterOpen && (openMenu != "moderation" || moderationTarget != null) && !CalibrationMenuOpen) || delta == 0) return;
+            if (RosterOpen && rosterBioScreen.Contains(mouse))
+            {
+                if (rosterBioMax > 0) ScrollRosterBio(-delta * (smooth ? 100 : 68));
+                return;
+            }
             int rows;
             if (smooth)
             {
@@ -720,6 +736,8 @@ namespace OscStats
         {
             UseColors(s);
             hits.Clear();
+            textFields.Clear();
+            if (!SpatialKeyboard) keyboardKeys.Clear();
             var bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
             using (var section = new Font("Segoe UI Semibold", 22f, GraphicsUnit.Pixel))
@@ -736,6 +754,7 @@ namespace OscStats
                 g.DrawString("VRChat", section, Brush(Text), 102, 48);
                 oy = 0;
                 RenderRoster(g, s, section, body, small, pill, true);
+                if (focusedText != null && !SpatialKeyboard) RenderKeyboard(g, s, small, pill);
                 g.DrawPath(edge, outline);
             }
             Dirty = false;
@@ -782,9 +801,8 @@ namespace OscStats
                 FillRound(g, discord, 8, Hover(discord) ? CardHover : Card, Hover(discord) ? Accent : Border);
                 g.DrawImage(discordSymbol, new RectangleF(discord.X + 9, discord.Y + 6, 22, 22f * discordSymbol.Height / discordSymbol.Width));
                 AddHit(discord, "dash:community");
-                Button(g, small, new RectangleF(155, 13, 127, 25), VrDesktop.Available ? "Desktop" : "Desktop paused",
-                    false, "desktop:view", VrDesktop.Available);
-                const float headerInfoX = 320;
+                Button(g, small, new RectangleF(155, 13, 153, 25), "Instance Players", RosterOpen, "roster:open");
+                const float headerInfoX = 326;
                 float headerInfoWidth = qr.Left - headerInfoX - 18;
                 using (var singleLine = new StringFormat { FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter })
                 {
@@ -1383,40 +1401,47 @@ namespace OscStats
             AddHitTop(new RectangleF(0, 0, W, H), "space-help-block"); AddHitTop(close, "space-help-close");
         }
 
+        void DecisionButton(Graphics g, Font font, RectangleF bounds, string label, string action, bool primary)
+        {
+            Color fill = primary ? DecisionColors.Accent : DecisionColors.Button;
+            if (Hover(bounds)) fill = Theme.Mix(fill, Color.White, .12);
+            FillRound(g, bounds, 12, fill, primary ? DecisionColors.Accent : DecisionColors.Border);
+            Center(g, label, font, DecisionColors.Text, bounds);
+            AddHitTop(bounds, action);
+        }
+
         void RenderMaintenancePrompt(Graphics g, Font section, Font body, Font pill, MaintenanceAction action)
         {
             using (SolidBrush shade = new SolidBrush(Color.FromArgb(210, 0, 0, 0))) g.FillRectangle(shade, 0, 0, W, H);
-            RectangleF panel = new RectangleF(270, 240, 740, 300);
-            FillRound(g, panel, 22, Card, Accent);
-            Center(g, action.ToString().ToUpperInvariant() + " OSC STATS", section, Accent, new RectangleF(panel.X + 30, panel.Y + 26, panel.Width - 60, 42));
-            g.DrawString(AppMaintenance.Description(action), body, Brush(Text), new RectangleF(panel.X + 42, panel.Y + 88, panel.Width - 84, 126));
+            RectangleF panel = new RectangleF(270, (H - 300) / 2, 740, 300);
+            VrOverlay.PaintPopupBackground(g, Rectangle.Round(panel), DecisionColors.Accent);
+            Center(g, action.ToString().ToUpperInvariant() + " OSC STATS", section, DecisionColors.Text, new RectangleF(panel.X + 30, panel.Y + 26, panel.Width - 60, 42));
+            g.DrawString(AppMaintenance.Description(action), body, Brush(DecisionColors.SecondaryText),
+                new RectangleF(panel.X + 42, panel.Y + 88, panel.Width - 84, 126));
             RectangleF cancel = new RectangleF(panel.X + 42, panel.Bottom - 76, 320, 50);
             RectangleF confirm = new RectangleF(panel.Right - 362, cancel.Y, cancel.Width, cancel.Height);
-            Button(g, pill, cancel, "CANCEL", true, "maintenance:cancel");
-            Button(g, pill, confirm, action.ToString().ToUpperInvariant(), false, "maintenance:confirm");
             AddHitTop(new RectangleF(0, 0, W, H), "modal-block");
-            AddHitTop(cancel, "maintenance:cancel");
-            AddHitTop(confirm, "maintenance:confirm");
+            DecisionButton(g, pill, cancel, "CANCEL", "maintenance:cancel", true);
+            DecisionButton(g, pill, confirm, action.ToString().ToUpperInvariant(), "maintenance:confirm", false);
         }
 
         void RenderUpdatePrompt(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
         {
             using (SolidBrush shade = new SolidBrush(Color.FromArgb(210, 0, 0, 0))) g.FillRectangle(shade, 0, 0, W, H);
-            RectangleF panel = new RectangleF(230, 150, 820, 510);
-            FillRound(g, panel, 22, Card, Accent);
-            Center(g, "UPDATE AVAILABLE", section, Accent, new RectangleF(panel.X + 30, panel.Y + 28, panel.Width - 60, 36));
-            Center(g, "OSC Stats " + s.UpdateTag + " is ready", body, Text, new RectangleF(panel.X + 30, panel.Y + 78, panel.Width - 60, 42));
+            RectangleF panel = new RectangleF(230, (H - 510) / 2, 820, 510);
+            VrOverlay.PaintPopupBackground(g, Rectangle.Round(panel), DecisionColors.Accent);
+            Center(g, "UPDATE AVAILABLE", section, DecisionColors.Text, new RectangleF(panel.X + 30, panel.Y + 28, panel.Width - 60, 36));
+            Center(g, "OSC Stats " + s.UpdateTag + " is ready", body, DecisionColors.Text, new RectangleF(panel.X + 30, panel.Y + 78, panel.Width - 60, 42));
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                g.DrawString(string.IsNullOrWhiteSpace(s.UpdateNotes) ? "A newer version is available." : s.UpdateNotes, small, Brush(Muted),
+                g.DrawString(string.IsNullOrWhiteSpace(s.UpdateNotes) ? "A newer version is available." : s.UpdateNotes, small, Brush(DecisionColors.SecondaryText),
                     new RectangleF(panel.X + 48, panel.Y + 140, panel.Width - 96, 205), wrap);
-            g.DrawString("Updating closes OSC Stats, installs the new version, and starts it again. Your settings are kept.", small, Brush(Text),
+            g.DrawString("Updating closes OSC Stats, installs the new version, and starts it again. Your settings are kept.", small, Brush(DecisionColors.SecondaryText),
                 new RectangleF(panel.X + 48, panel.Y + 356, panel.Width - 96, 58));
             RectangleF no = new RectangleF(panel.X + 48, panel.Bottom - 78, 300, 54);
             RectangleF yes = new RectangleF(panel.Right - 348, panel.Bottom - 78, 300, 54);
-            Button(g, pill, no, "DECLINE", false, "dash:update:decline");
-            Button(g, pill, yes, "UPDATE NOW", true, "dash:update:accept");
             AddHitTop(new RectangleF(0, 0, W, H), "dash:update:block");
-            AddHitTop(no, "dash:update:decline"); AddHitTop(yes, "dash:update:accept");
+            DecisionButton(g, pill, no, "DECLINE", "dash:update:decline", false);
+            DecisionButton(g, pill, yes, "UPDATE NOW", "dash:update:accept", true);
         }
 
         // ---- STATS: chatbox controls + preview (left), each stat on/off (right)
@@ -1875,6 +1900,7 @@ namespace OscStats
         {
             RectangleF track = new RectangleF(hit.X + 12, hit.Y + 10, hit.Width - 24, 8);
             FillRound(g, track, 4, Off, Off);
+            if (float.IsNaN(value)) return;
             float origin = track.X + track.Width * baseline, end = track.X + track.Width * value;
             Color color = enabled ? Accent : Muted;
             if (Math.Abs(end - origin) >= 2)
@@ -1975,7 +2001,7 @@ namespace OscStats
                 RenderRoster(g, s, section, body, small, pill);
                 return;
             }
-            if (openMenu == "vrcautomation" || openMenu == "vrcsafety")
+            if (openMenu == "vrcautomation")
             {
                 RenderVrcAutomation(g, s, section, body, small, pill);
                 return;
@@ -2016,8 +2042,12 @@ namespace OscStats
             sliderRects["vrcheight"] = track;
             AddHit(hit, "slider:vrcheight");
             y += 55;
-            Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 44), "OPEN VRCFACETRACKING", false, "dash:vrc:facetracking");
-            g.DrawString(s.VrcFaceStatus, small, Brush(Muted), new RectangleF(left.X + 24, y + 49, left.Width - 48, 48));
+            float heightActionWidth = (left.Width - 60) / 2;
+            Button(g, pill, new RectangleF(left.X + 24, y, heightActionWidth, 44), "APPLY AVATAR HEIGHT", true,
+                "dash:vrc:heightapply:" + shownMetres.ToString("0.00", CultureInfo.InvariantCulture));
+            Button(g, pill, new RectangleF(left.X + 36 + heightActionWidth, y, heightActionWidth, 44), "OPEN VRCFACETRACKING", false, "dash:vrc:facetracking");
+            g.DrawString(s.VcHeightStatus, small, Brush(Muted), new RectangleF(left.X + 24, y + 49, left.Width - 48, 28));
+            g.DrawString(s.VrcFaceStatus, small, Brush(Muted), new RectangleF(left.X + 24, y + 77, left.Width - 48, 42));
 
             RectangleF right = RightCard;
             FillRound(g, right, 18, Card, Border);
@@ -2027,8 +2057,8 @@ namespace OscStats
                 g.DrawString(s.VcAccount, small, Brush(s.VcLoggedIn ? Accent : Warn), new RectangleF(right.X + 24, ry, right.Width - 48, 28), one);
             ry += 34;
             ry = SwitchRow(g, body, right, ry, "Auto invite (" + s.VcWhitelistCount + " on the list)", s.VcAutoInvite, "dash:vrc:autoinvite", 58);
+            ry = SwitchRow(g, body, right, ry, "Ask for other invite requests", s.VcPromptInviteRequests, s.VcAutoInvite ? "dash:vrc:inviteprompt" : null, 48);
             ry = SwitchRow(g, body, right, ry, "Reply to others", s.VcReply, "dash:vrc:reply", 58);
-            ry = SwitchRow(g, body, right, ry, "Accept whitelist invites", s.VcAccept, "dash:vrc:accept", 58);
             RectangleF friendField = new RectangleF(right.X + 24, ry + 2, right.Width - 48, 48);
             bool friendsOpen = openMenu == "friends";
             FillRound(g, friendField, 10, Hover(friendField) || friendsOpen ? CardHover : Bg, friendsOpen ? Accent : Border);
@@ -2039,7 +2069,11 @@ namespace OscStats
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 g.DrawString(s.VcInviteStatus.Length > 0 ? s.VcInviteStatus : s.VcFriendsStatus, small, Brush(Muted),
                     new RectangleF(right.X + 24, ry, right.Width - 48, 48), wrap);
-            Button(g, pill, new RectangleF(right.X + 24, ry + 62, right.Width - 48, 44), "SLEEP AND EXIT AVATAR", false, "menu:vrcautomation");
+            float sleepButtonWidth = (right.Width - 60) / 2;
+            Button(g, pill, new RectangleF(right.X + 24, ry + 62, sleepButtonWidth, 44), s.Sleeping ? "WAKE NOW" : "SLEEP NOW",
+                true, "dash:vrc:sleepmanual:" + (s.Sleeping ? "off" : "on"), s.SleepGameRunning);
+            Button(g, pill, new RectangleF(right.X + 36 + sleepButtonWidth, ry + 62, sleepButtonWidth, 44),
+                "SLEEP AND EXIT AVATAR", false, "menu:vrcautomation");
             var accountMenu = new RectangleF(right.X + 24, ry + 118, right.Width - 48, 44);
             Button(g, pill, accountMenu, "SWITCH SAVED ACCOUNT", false, "menu:vrcaccounts", s.VcSavedAccounts.Length > 0);
             Button(g, pill, new RectangleF(right.X + 24, ry + 174, right.Width - 48, 44), "INSTANCE PLAYERS", true, "menu:roster");
@@ -2105,40 +2139,70 @@ namespace OscStats
         // ---- OPTIONS: app (left), colors (right)
         internal static readonly string[] PlayerActions = { "mute", "unmute", "hideAvatar", "showAvatar", "block", "unblock" };
         internal static readonly string[] PlayerActionLabels = { "Mute", "Unmute", "Hide avatar", "Show avatar", "Block", "Unblock" };
-        string rosterConfirmation;
-        DateTime rosterConfirmationUntil;
+        readonly PlayerActionConfirmation rosterConfirmation = new PlayerActionConfirmation();
+        InstanceInfo displayedRosterRoom;
+        string displayedRosterAccount, displayedRosterSelection;
+        string rosterQuery = "", filteredRosterQuery;
+        RectangleF rosterBioScreen;
+        float rosterBioScroll, rosterBioMax;
+        InstancePlayer[] unfilteredRoster, filteredRoster;
 
         void RenderRoster(Graphics g, DashState s, Font section, Font body, Font small, Font pill, bool inGame = false)
         {
+            if (displayedRosterRoom != s.RosterRoom || displayedRosterAccount != s.VcUserId || displayedRosterSelection != s.RosterPlayerId)
+            {
+                rosterConfirmation.Clear();
+                if (displayedRosterRoom != s.RosterRoom) menuOffset = 0;
+                displayedRosterRoom = s.RosterRoom;
+                displayedRosterAccount = s.VcUserId;
+                displayedRosterSelection = s.RosterPlayerId;
+                rosterBioScroll = 0;
+            }
+            string query = rosterQuery.Trim();
+            if (unfilteredRoster != s.RosterPlayers || filteredRosterQuery != query)
+            {
+                unfilteredRoster = s.RosterPlayers;
+                filteredRosterQuery = query;
+                filteredRoster = query.Length == 0 ? unfilteredRoster : Array.FindAll(unfilteredRoster, player => player.Matches(query));
+            }
+            InstancePlayer[] players = filteredRoster;
+            rosterBioScreen = RectangleF.Empty;
             RectangleF left = LeftCard, right = RightCard;
             FillRound(g, left, 18, Card, Border);
             FillRound(g, right, 18, Card, Border);
             float x = left.X + 24, width = left.Width - 48, y = left.Y + 20;
             g.DrawString("INSTANCE PLAYERS · " + s.RosterPlayers.Length, section, Brush(Text), x, y);
             g.DrawString(s.RosterWorld.Length == 0 ? "Current VRChat lobby" : s.RosterWorld, small, Brush(Muted), x, y + 34);
-            const int rows = 9;
-            int start = Math.Max(0, Math.Min(menuOffset, s.RosterPlayers.Length - rows));
+            DrawTextField(g, small, new RectangleF(x, y + 68, width, 40), "text:roster-search", "Search players", rosterQuery, 80,
+                value => { rosterQuery = value; menuOffset = 0; rosterConfirmation.Clear(); });
+            const int rows = 8;
+            int start = Math.Max(0, Math.Min(menuOffset, players.Length - rows));
             menuOffset = start;
-            y += 75;
-            if (s.RosterPlayers.Length == 0) g.DrawString("Join an instance to see its players.", body, Brush(Muted), x, y);
-            for (int i = start; i < Math.Min(s.RosterPlayers.Length, start + rows); i++)
+            y += 119;
+            if (players.Length == 0)
             {
-                InstancePlayer player = s.RosterPlayers[i];
+                string empty = query.Length > 0 ? "No matching players." :
+                    s.RosterRoom == null ? "Join an instance to see its players." : "Waiting for players…";
+                g.DrawString(empty, body, Brush(Muted), x, y);
+            }
+            for (int i = start; i < Math.Min(players.Length, start + rows); i++)
+            {
+                InstancePlayer player = players[i];
                 var row = new RectangleF(x, y + (i - start) * 46, width, 40);
                 bool selected = s.RosterPlayerId == player.Id;
                 FillRound(g, row, 8, selected ? AccentDim : Hover(row) ? CardHover : Bg, selected ? Accent : Border);
                 g.DrawString(player.Name, body, Brush(selected ? Accent : Text), row.X + 12, row.Y + 7);
-                AddHit(row, "dash:vrc:roster:select:" + Uri.EscapeDataString(player.Id));
+                AddHit(row, RosterSelectAction + Uri.EscapeDataString(player.Id));
             }
-            if (s.RosterPlayers.Length > rows)
+            if (players.Length > rows)
             {
                 var track = new RectangleF(left.Right - 17, y, 5, rows * 46 - 6);
-                float height = track.Height * rows / s.RosterPlayers.Length;
+                float height = track.Height * rows / players.Length;
                 FillRound(g, track, 2, Bg, Bg);
-                FillRound(g, new RectangleF(track.X, track.Y + (track.Height - height) * start / (s.RosterPlayers.Length - rows),
+                FillRound(g, new RectangleF(track.X, track.Y + (track.Height - height) * start / (players.Length - rows),
                     track.Width, height), 2, Accent, Accent);
                 Button(g, pill, new RectangleF(x, left.Bottom - 83, 120, 34), "Previous", false, "menupage:prev", start > 0);
-                Button(g, pill, new RectangleF(x + width - 120, left.Bottom - 83, 120, 34), "Next", false, "menupage:next", start + rows < s.RosterPlayers.Length);
+                Button(g, pill, new RectangleF(x + width - 120, left.Bottom - 83, 120, 34), "Next", false, "menupage:next", start + rows < players.Length);
             }
             Button(g, pill, new RectangleF(x, left.Bottom - 43, width, 32), inGame ? "CLOSE PLAYER LIST" : "BACK TO VRCHAT",
                 false, inGame ? "roster:close" : "menu:close");
@@ -2146,43 +2210,78 @@ namespace OscStats
             x = right.X + 24; width = right.Width - 48; y = right.Y + 20;
             InstancePlayer selectedPlayer = Array.Find(s.RosterPlayers, p => p.Id == s.RosterPlayerId);
             g.DrawString(selectedPlayer == null ? "PLAYER PROFILE" : selectedPlayer.Name, section, Brush(Text), x, y);
+            g.DrawString(s.VcLoggedIn ? "Signed in as " + s.RosterAccountName : "Sign in on the VRChat tab to use player actions.",
+                small, Brush(Muted), new RectangleF(x, y + (selectedPlayer == null ? 52 : 73), width, 24));
             if (selectedPlayer == null)
             {
-                g.DrawString("Select a player to view their profile.", body, Brush(Muted), x, y + 52);
+                g.DrawString("Select a player to view their profile.", body, Brush(Muted), x, y + 89);
                 return;
             }
             InstanceProfile profile = s.RosterPlayer;
             string avatar = selectedPlayer.Avatar.Length != 0 ? selectedPlayer.Avatar : profile == null ? "" : profile.AvatarId;
             g.DrawString("Avatar · " + (avatar.Length == 0 ? "Unavailable" : avatar), small, Brush(Muted),
                 new RectangleF(x, y + 41, width, 37));
-            g.DrawString("ABOUT", small, Brush(Muted), x, y + 93);
+            g.DrawString("ABOUT", small, Brush(Muted), x, y + 103);
             string about = profile == null ? s.RosterStatus : profile.About.Length == 0 ? "No bio shared." : profile.About;
-            using (var wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                g.DrawString(about, body, Brush(Text), new RectangleF(x, y + 123, width, 160), wrap);
+            DrawRosterBio(g, body, new RectangleF(x, y + 130, width, 160), about);
             bool canAct = s.VcLoggedIn && s.VcUserId != selectedPlayer.Id;
-            string prefix = "dash:vrc:roster:action:" + Uri.EscapeDataString(selectedPlayer.Id) + ":";
-            bool listed = s.VcWhitelist.Exists(e => e.Split('|')[0] == selectedPlayer.Id);
-            Button(g, pill, new RectangleF(x, y + 305, width, 40), listed ? "REMOVE FROM AUTO-ACCEPT LIST" : "ADD TO AUTO-ACCEPT LIST",
-                false, "dash:vrc:friend:" + s.VcUserId + ":" + Uri.EscapeDataString(selectedPlayer.Id + "|" + selectedPlayer.Name), canAct);
+            bool canSubmit = canAct && !s.RosterActionBusy;
+            string prefix = RosterPlayerAction + Uri.EscapeDataString(selectedPlayer.Id) + ":";
+            bool listed = s.VcWhitelist.Exists(e => EntryMatches(e, selectedPlayer.Id, selectedPlayer.Name));
+            string whitelistLabel = listed ? "REMOVE FROM AUTO-ACCEPT LIST" : s.RosterFriendship == true ? "ADD TO AUTO-ACCEPT LIST" :
+                s.RosterFriendship == false ? "ADD AS A FRIEND FIRST" : "FRIENDSHIP NOT VERIFIED";
+            Button(g, pill, new RectangleF(x, y + 305, width, 40), whitelistLabel,
+                false, "dash:vrc:roster:whitelist:" + s.VcUserId + ":" + Uri.EscapeDataString(selectedPlayer.Id + "|" + selectedPlayer.Name),
+                canAct && (listed || s.RosterFriendship == true));
             string friendAction = profile != null && profile.Friend ? "unfriend" : "friend";
             Button(g, pill, new RectangleF(x, y + 355, width, 40), ConfirmLabel(prefix + friendAction, friendAction == "unfriend" ? "UNFRIEND" : "SEND FRIEND REQUEST"),
-                false, prefix + friendAction, canAct);
+                false, prefix + friendAction, canSubmit && profile != null);
             float cellWidth = (width - 12) / 2;
             for (int i = 0; i < PlayerActions.Length; i++)
             {
                 string command = prefix + PlayerActions[i];
                 Button(g, pill, new RectangleF(x + (i % 2) * (cellWidth + 12), y + 407 + (i / 2) * 43, cellWidth, 36),
-                    ConfirmLabel(command, PlayerActionLabels[i]), false, command, canAct);
+                    ConfirmLabel(command, PlayerActionLabels[i]), false, command, canSubmit);
             }
             g.DrawString(s.RosterStatus, small, Brush(Muted), new RectangleF(x, y + 546, width, 48));
         }
 
-        string ConfirmLabel(string command, string label)
+        void ScrollRosterBio(float pixels)
         {
-            return rosterConfirmation == command && DateTime.UtcNow < rosterConfirmationUntil ? "Click again to confirm" : label;
+            rosterBioScroll = Math.Max(0, Math.Min(rosterBioMax, rosterBioScroll + pixels));
+            Dirty = true;
         }
 
-        string safetyPresetDraft = "";
+        void DrawRosterBio(Graphics g, Font font, RectangleF box, string bio)
+        {
+            rosterBioScreen = Screen(box);
+            FillRound(g, box, 8, Bg, Border);
+            var text = new RectangleF(box.X + 12, box.Y + 8, box.Width - 58, box.Height - 16);
+            float height = (float)Math.Ceiling(g.MeasureString(bio, font, (int)text.Width).Height);
+            rosterBioMax = Math.Max(0, height - text.Height);
+            rosterBioScroll = Math.Min(rosterBioScroll, rosterBioMax);
+            GraphicsState clip = g.Save();
+            g.SetClip(text, CombineMode.Intersect);
+            g.DrawString(bio, font, Brush(Text), new RectangleF(text.X, text.Y - rosterBioScroll, text.Width, height + font.Height));
+            g.Restore(clip);
+            if (rosterBioMax <= 0) return;
+            var track = new RectangleF(box.Right - 22, box.Y + 36, 5, box.Height - 72);
+            float thumb = Math.Max(12, track.Height * text.Height / height);
+            FillRound(g, track, 2, Off, Off);
+            FillRound(g, new RectangleF(track.X, track.Y + (track.Height - thumb) * rosterBioScroll / rosterBioMax,
+                track.Width, thumb), 2, Accent, Accent);
+            Button(g, font, new RectangleF(box.Right - 36, box.Y + 4, 32, 30), "▴", false, "roster:bio-up", rosterBioScroll > 0);
+            Button(g, font, new RectangleF(box.Right - 36, box.Bottom - 34, 32, 30), "▾", false, "roster:bio-down", rosterBioScroll < rosterBioMax);
+        }
+
+        string ConfirmLabel(string command, string label)
+        {
+            return rosterConfirmation.IsPending(command) ? "Click again to confirm" : label;
+        }
+
+        const int VrcIdleSteps = (Config.MaxVrcIdleSeconds - Config.MinVrcIdleSeconds) / Config.VrcIdleStepSeconds;
+        const int SleepResolutionSteps = Config.MaxSleepResolution - Config.MinSleepResolution;
+
         void RenderVrcAutomation(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
         {
             RectangleF left = LeftCard, right = RightCard;
@@ -2190,18 +2289,29 @@ namespace OscStats
             FillRound(g, right, 18, Card, Border);
             float x = left.X + 24, y = left.Y + 20, width = left.Width - 48;
             g.DrawString("SLEEP DETECTION", section, Brush(Text), x, y);
-            y = SwitchRow(g, body, left, y + 48, "Detect sleep", s.SleepEnabled, "dash:vrc:sleep", 51);
-            int idle = SliderValue("vrcidle", s.IdleMinutes - 15);
+            y = SwitchRow(g, body, left, y + 48, "Sleep mode now", s.Sleeping,
+                s.SleepGameRunning ? "dash:vrc:sleepmanual:" + (s.Sleeping ? "off" : "on") : null, 51);
+            y = SwitchRow(g, body, left, y, "Detect sleep", s.SleepEnabled, "dash:vrc:sleep", 51);
+            int idle = SliderValue("vrcidle", (s.IdleSeconds - Config.MinVrcIdleSeconds) / Config.VrcIdleStepSeconds);
             int wake = SliderValue("vrcwake", s.WakeSeconds - 5);
-            g.DrawString("Show silent prompt after " + (idle + 15) + " min", small, Brush(Text), x, y);
-            DrawHeightRail(g, new RectangleF(x, y + 26, width, 35), "vrcidle", idle / 45f, true, 0);
+            int idleSeconds = Config.MinVrcIdleSeconds + idle * Config.VrcIdleStepSeconds;
+            string idleLabel = idleSeconds < 60 ? idleSeconds + " sec" :
+                (idleSeconds / 60) + " min" + (idleSeconds % 60 == 0 ? "" : " " + (idleSeconds % 60) + " sec");
+            g.DrawString("Show silent prompt after " + idleLabel, small, Brush(Text), x, y);
+            DrawHeightRail(g, new RectangleF(x, y + 26, width, 35), "vrcidle", idle / (float)VrcIdleSteps, true, 0);
             y += 76;
             g.DrawString("Wake after " + (wake + 5) + " sec of movement", small, Brush(Text), x, y);
             DrawHeightRail(g, new RectangleF(x, y + 26, width, 35), "vrcwake", wake / 115f, true, 0);
             y = SwitchRow(g, body, left, y + 76, "Change VRChat status", s.SleepStatusEnabled, "dash:vrc:sleepstatus", 52);
             Button(g, pill, new RectangleF(x, y + 4, width, 42), VrcSleepMonitor.StatusNames[s.SleepColor], false, "dash:vrc:automation:color");
-            y = SwitchRow(g, body, left, y + 62, "Mute microphone while asleep", s.SleepMute, "dash:vrc:sleepmute", 54);
-            g.DrawString(s.VrcAutomationStatus, small, Brush(Muted), new RectangleF(x, y + 7, width, 62));
+            DrawTextField(g, small, new RectangleF(x, y + 56, width, 44), "text:sleepstatus", "Sleep status message", s.SleepText,
+                VrcSleepMonitor.StatusMessageLimit, null, value =>
+                {
+                    if (value != s.SleepText) lock (Actions)
+                        Actions.Enqueue("dash:vrc:automation:text:" + Uri.EscapeDataString(value));
+                });
+            y = SwitchRow(g, body, left, y + 116, "Mute microphone while asleep", s.SleepMute, "dash:vrc:sleepmute", 54);
+            g.DrawString(s.VrcAutomationStatus, small, Brush(Muted), new RectangleF(x, y + 8, width, 48));
 
             x = right.X + 24; y = right.Y + 20; width = right.Width - 48;
             g.DrawString("EXIT AVATAR", section, Brush(Text), x, y);
@@ -2209,36 +2319,20 @@ namespace OscStats
             DrawTextField(g, small, new RectangleF(x, y + 4, width, 45), "exit-avatar", "Avatar ID", s.ExitAvatar, 42, null,
                 value => { if (value != s.ExitAvatar) lock (Actions) Actions.Enqueue("dash:vrc:automation:avatar:" + Uri.EscapeDataString(value)); });
             Button(g, pill, new RectangleF(x, y + 67, width, 42), "USE CURRENT AVATAR", false, "dash:vrc:automation:current");
-            g.DrawString("VRChat sign-in is required for status and avatar changes.", small, Brush(Muted), new RectangleF(x, y + 117, width, 48));
-            y += 173;
-            g.DrawString("PLAYER SAFETY PRESETS", section, Brush(Text), x, y);
-            var safetyField = new RectangleF(x, y + 36, width, 40);
-            DrawTextField(g, small, new RectangleF(x, y + 87, width - 142, 42), "name-safety-preset", "New preset name",
-                safetyPresetDraft, 48, value => safetyPresetDraft = value);
-            Button(g, pill, new RectangleF(x + width - 130, y + 87, 130, 42), "SAVE CURRENT", false,
-                "dash:vrc:safety:save:" + Uri.EscapeDataString(safetyPresetDraft.Trim()));
-            Button(g, pill, new RectangleF(x, y + 140, width, 41), "APPLY PRESET · CLICK TWICE", false, "dash:vrc:safety:apply", s.SafetyPresets.Length > 0);
-            g.DrawString(s.SafetyStatus.Length == 0 ? "Close VRChat before applying a preset." : s.SafetyStatus, small, Brush(Muted),
-                new RectangleF(x, y + 189, width, 46));
-            string selected = s.SelectedSafetyPreset.Length == 0 ? "Choose a preset" : s.SelectedSafetyPreset;
-            Button(g, pill, safetyField, s.SafetyPresets.Length == 0 ? "No saved presets" : selected + " ▾", false, "menu:vrcsafety", s.SafetyPresets.Length > 0);
+            g.DrawString(s.ExitAvatarStatus.Length == 0 ? "VRChat sign-in is required for status and avatar changes." : s.ExitAvatarStatus,
+                small, Brush(Muted), new RectangleF(x, y + 117, width, 48));
+            y += 185;
+            g.DrawString("STEAMVR SLEEP RESOLUTION", section, Brush(Text), x, y);
+            g.DrawString("Current · " + s.VrResolution.Label, small, Brush(Muted), x, y + 37);
+            y = SwitchRow(g, body, right, y + 69, "Change resolution while asleep", s.SleepChangeResolution, "dash:vrc:sleepresolution", 54);
+            int resolution = SliderValue("vrcresolution", s.SleepResolution - Config.MinSleepResolution);
+            int percent = Config.MinSleepResolution + resolution;
+            g.DrawString("Sleep resolution", small, Brush(Text), x, y + 4);
+            DrawNumberField(g, small, new RectangleF(x + width - 116, y - 4, 116, 32), "vrc:sleepresolution", percent, percent + "%");
+            DrawHeightRail(g, new RectangleF(x, y + 30, width, 35), "vrcresolution", resolution / (float)SleepResolutionSteps, true, 0);
+            g.DrawString(s.SleepResolutionStatus.Length == 0 ? "Restores your previous resolution on wake." : s.SleepResolutionStatus,
+                small, Brush(Muted), new RectangleF(x, y + 70, width, 48));
             Button(g, pill, new RectangleF(x, right.Bottom - 59, width, 42), "BACK TO VRCHAT", false, "menu:close");
-            if (openMenu == "vrcsafety")
-            {
-                AddHitTop(new RectangleF(0, -ContentY, W, H), "menu:close");
-                var list = new RectangleF(safetyField.X, right.Y + 32, width, 338);
-                FillRound(g, list, 12, Card, Accent);
-                int start = Math.Min(menuOffset, Math.Max(0, ((s.SafetyPresets.Length - 1) / MenuPageSize) * MenuPageSize));
-                for (int i = 0; i < MenuPageSize && start + i < s.SafetyPresets.Length; i++)
-                {
-                    string name = s.SafetyPresets[start + i];
-                    MenuButton(g, pill, new RectangleF(x + 8, list.Y + 8 + i * 32, width - 16, 30),
-                        (name == s.SelectedSafetyPreset ? "✓  " : "") + name, "dash:vrc:safety:select:" + Uri.EscapeDataString(name));
-                }
-                if (start > 0) MenuButton(g, pill, new RectangleF(x + 10, list.Bottom - 45, 150, 36), "Previous", "menupage:prev");
-                if (start + MenuPageSize < s.SafetyPresets.Length)
-                    MenuButton(g, pill, new RectangleF(x + width - 160, list.Bottom - 45, 150, 36), "Next", "menupage:next");
-            }
         }
 
         void RenderOptions(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
@@ -2574,7 +2668,7 @@ namespace OscStats
             if (Hover(row)) FillRound(g, row, 10, CardHover, CardHover);
             g.DrawString(label, body, Brush(Text), row.X + 12, row.Y + (h - body.Height) / 2);
             DrawSwitch(g, new RectangleF(row.Right - 86, row.Y + (h - 36) / 2, 72, 36), on);
-            AddHit(row, action);
+            if (action != null) AddHit(row, action);
             return y + h + 6;
         }
 

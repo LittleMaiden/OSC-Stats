@@ -109,6 +109,8 @@ namespace OscStats
             };
             var avatar = new Dictionary<string, object> {
                 { "change", Endpoint("/avatar/change", "s") },
+                { "eyeheight", Endpoint("/avatar/eyeheight", "f") },
+                { "eyeheightscalingallowed", Endpoint("/avatar/eyeheightscalingallowed", "T") },
                 { "avatarfullfacetracking", Endpoint("/avatar/avatarfullfacetracking", "T") },
                 { "parameters", new { FULL_PATH = "/avatar/parameters", ACCESS = 0, CONTENTS = parameters } }
             };

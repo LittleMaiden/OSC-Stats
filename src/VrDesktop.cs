@@ -557,8 +557,9 @@ namespace OscStats
             {
                 g.DrawLine(Pens.DimGray, 22, ToolbarHeight - 3, VrDashboard.W - 22, ToolbarHeight - 3);
                 string resolution = frame == null ? "" : "   " + frame.Width + " × " + frame.Height;
-                g.DrawString("Desktop  " + measuredFps + " FPS" + resolution + "     ·     " + usageText,
-                    font, Brushes.Gainsboro, 24, ToolbarHeight);
+                using (var singleLine = new StringFormat { FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter })
+                    g.DrawString("Desktop  " + measuredFps + " FPS" + resolution + "     ·     " + usageText,
+                        font, Brushes.Gainsboro, new RectangleF(24, ToolbarHeight, VrDashboard.W - 48, PerformanceHeight), singleLine);
             }
         }
 

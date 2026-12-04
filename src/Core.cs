@@ -133,13 +133,24 @@ namespace OscStats
         public double BedHeight = 0.6;   // metres from the floor to the top of the bed
         public int CalibratedHeightCentimeters = -1;
         // VRChat tab
-        public bool VrcRelaunch = true, VrcAvatarOsc = true, VrcAutoInvite = false, VrcReplyOthers = false, VrcAcceptInvites = false;
+        public bool VrcRelaunch = true, VrcAvatarOsc = true, VrcAutoInvite = false, VrcPromptInviteRequests = false, VrcReplyOthers = false, VrcAcceptInvites = false, VrcPromptInvites = true;
         public bool VrcOscQuery = true;
-        internal bool VrcSleepEnabled, VrcSleepAutoStatus, VrcSleepMute, VrcAutoAvatar;
-        internal int VrcSleepIdleMinutes = 30, VrcSleepWakeSeconds = 30;
+        internal bool VrcSleepEnabled, VrcSleepAutoStatus, VrcSleepMute, VrcSleepChangeResolution, VrcAutoAvatar;
+        internal const int MinVrcIdleSeconds = 10, MaxVrcIdleSeconds = 3600, VrcIdleStepSeconds = 5;
+        internal static int VrcIdleSeconds(double value)
+        {
+            if (double.IsNaN(value)) return 1800;
+            double seconds = Math.Max(MinVrcIdleSeconds, Math.Min(MaxVrcIdleSeconds, value));
+            return (int)Math.Round(seconds / VrcIdleStepSeconds) * VrcIdleStepSeconds;
+        }
+        internal const int MinSleepResolution = 20, MaxSleepResolution = 500, DefaultSleepResolution = 50;
+        internal static int SleepResolutionPercent(double value)
+        {
+            if (double.IsNaN(value)) return DefaultSleepResolution;
+            return (int)Math.Round(Math.Max(MinSleepResolution, Math.Min(MaxSleepResolution, value)));
+        }
+        internal int VrcSleepIdleSeconds = 1800, VrcSleepWakeSeconds = 30, VrcSleepResolution = DefaultSleepResolution;
         internal string VrcSleepStatus = "ask me", VrcSleepText = "", VrcExitAvatar = "";
-        internal string[] VrcSafetyPresets = new string[0];
-        internal string VrcSelectedSafetyPreset = "";
         public int VrcRelaunchDelay = 5, VrcReplySlot = 0;
         // VRChat's native OSC avatar eye-height endpoint, in metres.
         public bool VrcHeightOn = false; public double VrcHeightMeters = 1.6;
@@ -359,9 +370,11 @@ namespace OscStats
                 c.VrcAvatarOsc = Bool(vc, "avatarHeight", c.VrcAvatarOsc);
                 c.VrcOscQuery = Bool(vc, "oscQuery", c.VrcOscQuery);
                 c.VrcAutoInvite = Bool(vc, "autoInvite", c.VrcAutoInvite);
+                c.VrcPromptInviteRequests = Bool(vc, "promptInviteRequests", c.VrcPromptInviteRequests);
                 c.VrcReplyOthers = Bool(vc, "replyOthers", c.VrcReplyOthers);
                 c.VrcReplySlot = Math.Max(0, Math.Min(11, (int)Num(vc, "replySlot", c.VrcReplySlot)));
                 c.VrcAcceptInvites = Bool(vc, "acceptInvites", c.VrcAcceptInvites);
+                c.VrcPromptInvites = Bool(vc, "promptInvites", c.VrcPromptInvites);
                 c.VrcWhitelist = Lines(vc, "whitelist");
                 object whitelists;
                 if (vc.TryGetValue("whitelists", out whitelists) && whitelists is Dictionary<string, object>)
@@ -372,13 +385,6 @@ namespace OscStats
                 c.VrcHeightOn = Bool(vc, "heightParamOn", c.VrcHeightOn);
                 c.VrcHeightMeters = Math.Max(MinVrcHeight, Math.Min(MaxVrcHeight, Num(vc, "heightValueMeters", c.VrcHeightMeters)));
                 c.VrcAutoAvatar = Bool(vc, "autoAvatar", false);
-                c.VrcSelectedSafetyPreset = Str(vc, "selectedSafetyPreset", "");
-                object safety;
-                if (vc.TryGetValue("safetyPresets", out safety) && safety is Dictionary<string, object>)
-                {
-                    c.VrcSafetyPresets = new List<string>(((Dictionary<string, object>)safety).Keys).ToArray();
-                    Array.Sort(c.VrcSafetyPresets, StringComparer.CurrentCultureIgnoreCase);
-                }
                 c.VrcExitAvatar = Str(vc, "exitAvatar", "");
                 object sleep;
                 if (vc.TryGetValue("sleep", out sleep) && sleep is Dictionary<string, object>)
@@ -387,10 +393,13 @@ namespace OscStats
                     c.VrcSleepEnabled = Bool(options, "enabled", false);
                     c.VrcSleepAutoStatus = Bool(options, "autoStatus", false);
                     c.VrcSleepMute = Bool(options, "muteMic", false);
-                    c.VrcSleepIdleMinutes = Math.Max(15, Math.Min(60, (int)Num(options, "idleMinutes", 30)));
+                    c.VrcSleepChangeResolution = Bool(options, "changeResolution", false);
+                    c.VrcSleepResolution = SleepResolutionPercent(Num(options, "resolutionPercent", DefaultSleepResolution));
+                    c.VrcSleepIdleSeconds = VrcIdleSeconds(Num(options, "idleSeconds",
+                        Math.Max(15, Math.Min(60, Num(options, "idleMinutes", 30))) * 60));
                     c.VrcSleepWakeSeconds = Math.Max(5, Math.Min(120, (int)Num(options, "wakeSeconds", 30)));
                     c.VrcSleepStatus = VrcSleepMonitor.StatusKeys[VrcSleepMonitor.StatusIndex(Str(options, "status", "ask me"))];
-                    c.VrcSleepText = Str(options, "text", "");
+                    c.VrcSleepText = VrcSleepMonitor.StatusMessage(Str(options, "text", ""));
                 }
             }
 
@@ -504,6 +513,7 @@ namespace OscStats
             {
                 c.ChatboxTemplate = new List<string>();
                 c.OverlayTemplate = new List<string>();
+                string firstChatboxFallback = null;
                 foreach (object mo in (IEnumerable)o)
                 {
                     Dictionary<string, object> m = mo as Dictionary<string, object>;
@@ -518,9 +528,12 @@ namespace OscStats
                     string fmt = Str(m, "format", "");
                     string ofmt = Str(m, "overlayFormat", "");
                     if (string.IsNullOrEmpty(ofmt)) ofmt = fmt;
+                    if (firstChatboxFallback == null && fmt.Length > 0) firstChatboxFallback = fmt;
                     if (Bool(m, "chatbox", Str(m, "id", "") == "status") && fmt.Length > 0) c.ChatboxTemplate.Add(fmt);
                     if (Bool(m, "overlay", true) && ofmt.Length > 0) c.OverlayTemplate.Add(ofmt);
                 }
+                if (c.ChatboxTemplate.Count == 0 && firstChatboxFallback != null)
+                    c.ChatboxTemplate.Add(firstChatboxFallback);
             }
 
             if (d.TryGetValue("streaming", out o) && o is Dictionary<string, object>)

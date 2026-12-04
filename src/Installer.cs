@@ -7,6 +7,7 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using OscStats;
 
 [assembly: AssemblyVersion(OscStatsSetup.Program.Version + ".0")]
 [assembly: AssemblyFileVersion(OscStatsSetup.Program.Version + ".0")]
@@ -81,7 +82,7 @@ namespace OscStatsSetup
                 if (desktop.Checked) CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "OSC Stats.lnk"), exe, target);
 
                 status.Text = "Installed successfully"; UseWaitCursor = false;
-                if (MessageBox.Show("OSC Stats " + Program.VersionText + " was installed to:\n\n" + target + "\n\nLaunch it now?", "OSC Stats installed", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                if (PromptDialog.Ask(this, "OSC Stats installed", "OSC Stats " + Program.VersionText + " was installed to:\n\n" + target + "\n\nLaunch it now?", "Yes", "No") == 0)
                     Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = target });
                 Close();
             }

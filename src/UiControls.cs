@@ -254,6 +254,7 @@ namespace OscStats
     public class FlatButton : ThemedControl
     {
         public bool Primary;
+        internal bool DecisionStyle;
         Image image;
         public Image Image { get { return image; } set { image = value; Invalidate(); } }
         public FlatButton(string text, bool primary)
@@ -266,10 +267,15 @@ namespace OscStats
             Graphics g = e.Graphics; Theme.Smooth(g);
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             Color fill = Primary ? (hover ? Theme.AccentHover : Theme.Accent) : (hover ? Theme.ButtonHover : Theme.CardAlt);
+            if (DecisionStyle)
+            {
+                fill = Primary ? DecisionColors.Accent : DecisionColors.Button;
+                if (hover) fill = Theme.Mix(fill, Color.White, .12);
+            }
             using (GraphicsPath p = Theme.Round(r, Theme.S(6)))
             {
                 using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, p);
-                if (!Primary) using (Pen pen = new Pen(Theme.Border)) g.DrawPath(pen, p);
+                if (!Primary) using (Pen pen = new Pen(DecisionStyle ? DecisionColors.Border : Theme.Border)) g.DrawPath(pen, p);
             }
             if (image != null)
             {
@@ -278,7 +284,7 @@ namespace OscStats
                 g.DrawImage(image, (Width - side) / 2, (Height - height) / 2, side, height);
                 return;
             }
-            TextRenderer.DrawText(g, Text, Font, ClientRectangle, Primary ? Theme.Bg : (Enabled ? ForeColor : Theme.Muted),
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle, DecisionStyle ? DecisionColors.Text : Primary ? Theme.Bg : (Enabled ? ForeColor : Theme.Muted),
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
     }

@@ -391,7 +391,7 @@ namespace OscStats
             catch { try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; } catch { } }
         }
 
-        static byte[] Download(string url, int maxBytes)
+        internal static byte[] Download(string url, int maxBytes)
         {
             EnableModernTls();
             try
