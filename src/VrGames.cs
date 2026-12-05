@@ -11,8 +11,7 @@ namespace OscStats
         internal const string SteamVrRestartUri = "vrmonitor://restartsystem";
         const string SteamVrUri = "steam://rungameid/250820";
         const string VrChatUri = "steam://rungameid/438100";
-        const string BeatSaberUri = "steam://rungameid/620980";
-        const string VrChatProcess = "VRChat", BeatSaberProcess = "Beat Saber", SteamVrProcess = "vrserver";
+        const string VrChatProcess = "VRChat", SteamVrProcess = "vrserver";
         readonly VrcFeatures vrchat;
         readonly Func<InstanceInfo> currentInstance;
         readonly Func<string> vrchatMode;
@@ -20,11 +19,14 @@ namespace OscStats
         int active;
         DateTime nextStatus;
         internal volatile string Status = "";
-        internal volatile bool VrChatRunning, BeatSaberRunning, SteamVrRunning;
+        internal volatile bool VrChatRunning, SteamVrRunning;
+        // Games tab: optional install folder (or .exe) for each game. When set, Launch starts that exe directly;
+        // when Steam can't open a game, the status asks for it.
+        internal volatile string VrChatPath = "", SteamVrPath = "";
+        const string VrChatExe = "VRChat.exe";
         internal bool Busy { get { return Volatile.Read(ref active) != 0; } }
         internal const string RestartSteamVr = "games:steamvr:restart";
         internal const string StartVrChat = "games:vrchat:start", RestartVrChat = "games:vrchat:restart";
-        internal const string StartBeatSaber = "games:beatsaber:start", RestartBeatSaber = "games:beatsaber:restart";
 
         internal VrGames(VrcFeatures vrchat, Func<InstanceInfo> currentInstance, Func<string> vrchatMode, Func<int> steamVrSession)
         {
@@ -40,18 +42,17 @@ namespace OscStats
             if (now < nextStatus) return;
             nextStatus = now.AddSeconds(1);
             VrChatRunning = ProcessUtil.IsRunning(VrChatProcess);
-            BeatSaberRunning = ProcessUtil.IsRunning(BeatSaberProcess);
             SteamVrRunning = ProcessUtil.IsRunning(SteamVrProcess);
         }
 
         internal static bool IsGameRestart(string action)
         {
-            return action == RestartSteamVr || action == RestartVrChat || action == RestartBeatSaber;
+            return action == RestartSteamVr || action == RestartVrChat;
         }
 
         internal bool Request(string action)
         {
-            if (action != StartVrChat && action != StartBeatSaber && !IsGameRestart(action)) return false;
+            if (action != StartVrChat && !IsGameRestart(action)) return false;
             if (Interlocked.CompareExchange(ref active, 1, 0) != 0) return true;
             Status = "Starting requested action…";
             ThreadPool.QueueUserWorkItem(delegate
@@ -61,8 +62,7 @@ namespace OscStats
                     switch (action)
                     {
                         case RestartSteamVr: RestartRuntime(); break;
-                        case StartVrChat: case RestartVrChat: RunGame(true, action == RestartVrChat); break;
-                        default: RunGame(false, action == RestartBeatSaber); break;
+                        default: RunVrChat(action == RestartVrChat); break;
                     }
                 }
                 catch (Exception e) { Status = e.Message; }
@@ -75,11 +75,11 @@ namespace OscStats
             return true;
         }
 
-        void RunGame(bool isVrChat, bool restart)
+        void RunVrChat(bool restart)
         {
-            string name = isVrChat ? VrChatProcess : BeatSaberProcess;
+            string name = VrChatProcess;
             Process[] original = Process.GetProcessesByName(name);
-            bool controlledVrChat = isVrChat && restart && original.Length > 0;
+            bool controlledVrChat = restart && original.Length > 0;
             if (controlledVrChat) vrchat.ManagedRestart = true;
             try
             {
@@ -87,8 +87,7 @@ namespace OscStats
                 InstanceInfo instance = controlledVrChat ? currentInstance() : null;
                 bool desktop = controlledVrChat && vrchatMode() == "Running · Desktop";
                 if (original.Length > 0) CloseGame(original, name);
-                if (isVrChat) LaunchVrChat(instance, desktop);
-                else LaunchGame(BeatSaberUri, BeatSaberProcess);
+                LaunchVrChat(instance, desktop);
             }
             finally
             {
@@ -109,16 +108,47 @@ namespace OscStats
             {
                 bool running = servers.Any(p => !HasExited(p));
                 int previousSession = steamVrSession();
-                Status = running ? "Restarting SteamVR. Confirm any prompt from SteamVR." : "Starting SteamVR…";
-                LaunchUri(running ? SteamVrRestartUri : SteamVrUri);
+                const string ask = " Set the SteamVR install folder under Games so OSC Stats can open vrstartup.exe directly.";
+                // An install folder set on the Games tab: close SteamVR and open its exe directly.
+                string exe = ResolveSteamVr(SteamVrPath);
+                if (exe == null && !string.IsNullOrWhiteSpace(SteamVrPath))
+                    throw new InvalidOperationException("vrstartup.exe wasn't found in \"" + SteamVrPath.Trim() + "\"." + ask);
+                bool direct = exe != null;
+                if (direct)
+                {
+                    if (running) StopSteamVr();
+                    StartSteamVr(exe);
+                }
+                else
+                {
+                    Status = running ? "Restarting SteamVR. Confirm any prompt from SteamVR." : "Starting SteamVR…";
+                    try { LaunchUri(running ? SteamVrRestartUri : SteamVrUri); }
+                    catch (Exception e)
+                    {
+                        // Steam / SteamVR's link handler is missing: fall back to the SteamVR install OpenVR knows about.
+                        exe = DetectSteamVr();
+                        if (exe == null) throw new InvalidOperationException("Couldn't open SteamVR (" + e.Message + ")." + ask);
+                        if (running) StopSteamVr();
+                        StartSteamVr(exe);
+                        direct = true;
+                    }
+                }
                 if (!WaitUntil(() => servers.All(HasExited), 45))
                     throw new InvalidOperationException("SteamVR did not finish closing. Check SteamVR for a restart prompt.");
                 Status = "Waiting for SteamVR to connect…";
-                if (!WaitUntil(() =>
+                Func<bool> connected = () =>
                 {
                     int session = steamVrSession();
                     return session >= 0 && session != previousSession && ProcessUtil.IsRunning(SteamVrProcess);
-                }, 75))
+                };
+                if (!direct && !WaitUntil(connected, 25) && !ProcessUtil.IsRunning(SteamVrProcess))
+                {
+                    // SteamVR closed but didn't come back on its own: open it directly.
+                    exe = DetectSteamVr();
+                    if (exe == null) throw new InvalidOperationException("SteamVR closed but didn't start again." + ask);
+                    StartSteamVr(exe);
+                }
+                if (!WaitUntil(connected, 75))
                     throw new InvalidOperationException("SteamVR did not reconnect. Check the headset and SteamVR status.");
                 if (!restore) { Status = "SteamVR is running."; return; }
 
@@ -144,15 +174,102 @@ namespace OscStats
                 WaitForGame(VrChatProcess, "VRChat is running. Rejoin requested for " + destination + ".");
                 return;
             }
-            LaunchGame(VrChatUri, VrChatProcess, instance == null ? null : "VRChat is running. The instance rejoin could not be requested.");
+            LaunchGame(VrChatUri, VrChatProcess, VrChatPath, VrChatExe, "VRChat",
+                instance == null ? null : "VRChat is running. The instance rejoin could not be requested.", desktop ? "--no-vr" : "");
         }
 
-        void LaunchGame(string uri, string process, string success = null)
+        static readonly string[] SteamVrProcesses = { "vrmonitor", "vrdashboard", "vrwebhelper", "vrcompositor", "vrserver", "vrstartup" };
+
+        // The SteamVR folder (steamapps\common\SteamVR), its bin\win64 folder, or vrstartup.exe itself.
+        internal static string ResolveSteamVr(string path)
         {
-            if (ProcessUtil.IsRunning(process)) { Status = process + " is already running."; return; }
-            Status = "Launching " + process + " through Steam…";
-            LaunchUri(uri);
-            WaitForGame(process, success ?? process + " is running.");
+            if (string.IsNullOrWhiteSpace(path)) return null;
+            path = path.Trim().Trim('"');
+            try
+            {
+                foreach (string candidate in new[] { path, System.IO.Path.Combine(path, @"bin\win64\vrstartup.exe"), System.IO.Path.Combine(path, "vrstartup.exe") })
+                    if (candidate.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(candidate)) return candidate;
+            }
+            catch (ArgumentException) { }
+            return null;
+        }
+
+        // The SteamVR install OpenVR has registered (%LOCALAPPDATA%\openvr\openvrpaths.vrpath).
+        static string DetectSteamVr()
+        {
+            try
+            {
+                string file = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"openvr\openvrpaths.vrpath");
+                if (!System.IO.File.Exists(file)) return null;
+                var paths = new System.Web.Script.Serialization.JavaScriptSerializer()
+                    .Deserialize<System.Collections.Generic.Dictionary<string, object>>(System.IO.File.ReadAllText(file));
+                object runtimes;
+                if (paths == null || !paths.TryGetValue("runtime", out runtimes) || !(runtimes is System.Collections.ArrayList)) return null;
+                foreach (object runtime in (System.Collections.ArrayList)runtimes)
+                {
+                    string exe = ResolveSteamVr(Convert.ToString(runtime));
+                    if (exe != null) return exe;
+                }
+            }
+            catch (Exception e) { Engine.Log("Couldn't read the SteamVR install path: " + e.Message); }
+            return null;
+        }
+
+        void StopSteamVr()
+        {
+            Status = "Closing SteamVR…";
+            foreach (string name in SteamVrProcesses)
+            {
+                Process[] list = Process.GetProcessesByName(name);
+                foreach (Process process in list)
+                    try { if (!process.HasExited) process.Kill(); } catch (Exception) { }
+                DisposeProcesses(list);
+            }
+            if (!WaitUntil(() => !ProcessUtil.IsRunning(SteamVrProcess) && !ProcessUtil.IsRunning("vrmonitor"), 20))
+                throw new InvalidOperationException("SteamVR did not close. Close it from its window and try again.");
+            Thread.Sleep(1500);   // let the headset driver release the device before starting again
+        }
+
+        void StartSteamVr(string exe)
+        {
+            Status = "Starting SteamVR from " + System.IO.Path.GetDirectoryName(exe) + "…";
+            using (Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = System.IO.Path.GetDirectoryName(exe) })) { }
+        }
+
+        // A folder (with the game's exe in it) or the exe itself; null when not set or not found.
+        internal static string ResolveExe(string path, string exeName)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return null;
+            path = path.Trim().Trim('"');
+            try
+            {
+                if (System.IO.Directory.Exists(path)) path = System.IO.Path.Combine(path, exeName);
+                return System.IO.File.Exists(path) && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? path : null;
+            }
+            catch (ArgumentException) { return null; }
+        }
+
+        void LaunchGame(string uri, string process, string installPath, string exeName, string title, string success = null, string arguments = "")
+        {
+            if (ProcessUtil.IsRunning(process)) { Status = title + " is already running."; return; }
+            string exe = ResolveExe(installPath, exeName);
+            if (exe != null)
+            {
+                Status = "Launching " + title + " from " + System.IO.Path.GetDirectoryName(exe) + "…";
+                using (Process.Start(new ProcessStartInfo(exe, arguments ?? "")
+                    { UseShellExecute = true, WorkingDirectory = System.IO.Path.GetDirectoryName(exe) })) { }
+                WaitForGame(process, success ?? title + " is running.");
+                return;
+            }
+            string ask = " Set its install folder under Games so OSC Stats can open " + exeName + " directly.";
+            if (!string.IsNullOrWhiteSpace(installPath))
+                throw new InvalidOperationException(exeName + " wasn't found in \"" + installPath.Trim() + "\"." + ask);
+            Status = "Launching " + title + " through Steam…";
+            try { LaunchUri(uri); }
+            catch (Exception e) { throw new InvalidOperationException("Couldn't open " + title + " through Steam (" + e.Message + ")." + ask); }
+            if (!WaitUntil(() => ProcessUtil.IsRunning(process), 60))
+                throw new InvalidOperationException(title + " didn't start through Steam." + ask);
+            Status = success ?? title + " is running.";
         }
 
         void WaitForGame(string process, string success)
@@ -196,7 +313,7 @@ namespace OscStats
         static void LaunchUri(string uri)
         {
             string protocol = uri.StartsWith("vrmonitor:", StringComparison.Ordinal) ? "vrmonitor" : "steam";
-            using (RegistryKey handler = Registry.ClassesRoot.OpenSubKey(protocol + @"shellopencommand"))
+            using (RegistryKey handler = Registry.ClassesRoot.OpenSubKey(protocol + @"\shell\open\command"))
                 if (handler == null) throw new InvalidOperationException(protocol == "vrmonitor"
                     ? "Windows could not find SteamVR’s restart handler. Start SteamVR from Steam first."
                     : "Windows could not find Steam’s launch handler.");

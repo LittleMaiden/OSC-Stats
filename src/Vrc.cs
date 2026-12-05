@@ -313,7 +313,7 @@ namespace OscStats
             if (!running && DateTime.Now >= relaunchAt)
             {
                 relaunchAt = DateTime.MaxValue;
-                if (c.VrcRelaunch) Launch(LastLocation, LastType, lastMode == "Desktop", "crash");
+                if (c.VrcRelaunch) Launch(LastLocation, LastType, CrashRelaunchUsesDesktop(lastMode, ProcessUtil.IsRunning("vrserver")), "crash");
             }
             if (rejoinRequest)
             {
@@ -342,36 +342,7 @@ namespace OscStats
 
             // ---- avatar height (VRChat's OSC output)
             Avatar.Enable(c.VrcAvatarOsc || c.VrcOscQuery || c.VrcHeightOn, c.VrcOscQuery, c.VrcAvatarOsc || c.VrcHeightOn);
-            // ---- native VRChat avatar scaling: target eye height in metres
-            if (avatarScaleWorld != nextInstance)
-            {
-                avatarScaleWorld = nextInstance;
-                Avatar.HeightScalingAllowed = -1;
-                lastHeightSent = null;
-            }
-            if (Avatar.AvatarChanged) { Avatar.AvatarChanged = false; lastHeightSent = null; }
-            int heightRequest = Interlocked.Exchange(ref pendingAvatarHeight, -1);
-            if ((c.VrcHeightOn || heightRequest >= 0) && running && Avatar.HeightScalingAllowed == 0)
-            {
-                lastHeightSent = null;
-                HeightStatus = "This VRChat world disables avatar scaling.";
-            }
-            else if ((c.VrcHeightOn || heightRequest >= 0) && running)
-            {
-                double metres = heightRequest >= 0 ? heightRequest / 100.0 : Math.Max(Config.MinVrcHeight, Math.Min(Config.MaxVrcHeight, c.VrcHeightMeters));
-                int oscPort = AvatarScalePort(c, Volatile.Read(ref discoveredOscPort));
-                string want = c.OscIp + ":" + oscPort + "=" + metres.ToString("0.00");
-                DateTime now = DateTime.UtcNow;
-                if (heightRequest >= 0 || HeightEnforcementDue(want != lastHeightSent, (now - lastHeightSentAt).TotalSeconds, Avatar.EyeHeight, metres))
-                {
-                    lastHeightSentAt = now;
-                    lastHeightSent = SendFloat(c.OscIp, oscPort, "/avatar/eyeheight", (float)metres) ? want : null;
-                }
-                HeightStatus = lastHeightSent == null ? "Could not send avatar height to OSC port " + oscPort + "." :
-                    Math.Abs(Avatar.EyeHeight - metres) < 0.005 ? "VRChat eye height · " + metres.ToString("0.00") + " m" :
-                    "Sent " + metres.ToString("0.00") + " m to OSC port " + oscPort + " · waiting for VRChat.";
-            }
-            else { lastHeightSent = null; HeightStatus = !c.VrcHeightOn ? "Off" : "Waiting for VRChat"; }
+            UpdateAvatarHeight(c, running, nextInstance);
 
             // ---- account: invites
             Api.Tick(c, nextInstance, this);
@@ -490,6 +461,47 @@ namespace OscStats
             }
         }
 
+        void UpdateAvatarHeight(Config c, bool running, string world)
+        {
+            // ---- native VRChat avatar scaling: target eye height in metres
+            if (avatarScaleWorld != world)
+            {
+                avatarScaleWorld = world;
+                Avatar.HeightScalingAllowed = -1;
+                lastHeightSent = null;
+            }
+            if (Avatar.AvatarChanged) { Avatar.AvatarChanged = false; lastHeightSent = null; }
+            int heightRequest = Interlocked.Exchange(ref pendingAvatarHeight, -1);
+            double irl = c.VrcIrlHeight ? c.IrlAvatarHeight() : double.NaN;
+            if (c.VrcIrlHeight)
+            {
+                heightRequest = -1;   // the slider is off while IRL height is used
+                if (double.IsNaN(irl)) { lastHeightSent = null; HeightStatus = "Use IRL height: calibrate your height on the Playspace tab first."; return; }
+            }
+            bool enforce = c.VrcHeightOn || c.VrcIrlHeight;
+            if ((enforce || heightRequest >= 0) && running && Avatar.HeightScalingAllowed == 0)
+            {
+                lastHeightSent = null;
+                HeightStatus = "This VRChat world disables avatar scaling.";
+            }
+            else if ((enforce || heightRequest >= 0) && running)
+            {
+                double metres = c.VrcIrlHeight ? irl : heightRequest >= 0 ? heightRequest / 100.0 : Math.Max(Config.MinVrcHeight, Math.Min(Config.MaxVrcHeight, c.VrcHeightMeters));
+                int oscPort = AvatarScalePort(c, Volatile.Read(ref discoveredOscPort));
+                string want = c.OscIp + ":" + oscPort + "=" + metres.ToString("0.00");
+                DateTime now = DateTime.UtcNow;
+                if (heightRequest >= 0 || HeightEnforcementDue(want != lastHeightSent, (now - lastHeightSentAt).TotalSeconds, Avatar.EyeHeight, metres))
+                {
+                    lastHeightSentAt = now;
+                    lastHeightSent = SendFloat(c.OscIp, oscPort, "/avatar/eyeheight", (float)metres) ? want : null;
+                }
+                HeightStatus = lastHeightSent == null ? "Could not send avatar height to OSC port " + oscPort + "." :
+                    Math.Abs(Avatar.EyeHeight - metres) < 0.005 ? "VRChat eye height · " + metres.ToString("0.00") + " m" :
+                    "Sent " + metres.ToString("0.00") + " m to OSC port " + oscPort + " · waiting for VRChat.";
+            }
+            else { lastHeightSent = null; HeightStatus = !enforce ? "Off" : "Waiting for VRChat"; }
+        }
+
         internal static bool HeightEnforcementDue(bool targetChanged, double elapsed, double current, double target)
         {
             return targetChanged || elapsed >= 5 || (elapsed >= 1 && Math.Abs(current - target) >= 0.005);
@@ -531,6 +543,12 @@ namespace OscStats
                 }
             }
             catch { return true; }   // can't tell: don't relaunch
+        }
+
+        internal static bool CrashRelaunchUsesDesktop(string lastMode, bool steamVrRunning)
+        {
+            // Missing frame timings during a crash cannot tell us how VRChat was launched.
+            return !steamVrRunning && lastMode == "Desktop";
         }
 
         // VRChat's own launcher (the vrchat:// handler): launch.exe "<vrchat://launch?...>" [--no-vr]
@@ -580,6 +598,20 @@ namespace OscStats
             if (url == null) { RelaunchStatus = "VRChat’s instance address is unavailable."; return false; }
             try
             {
+                if (VrchatRunning())
+                {
+                    // VRChat already open: hand the link to the running client over its URL pipe (what VRCX does).
+                    // Opening vrchat:// through the shell goes to the launcher, which starts a second client.
+                    if (!SendToRunningClient(url))
+                    {
+                        RelaunchStatus = "VRChat didn't open the invite. Be in a world (not loading) and try again.";
+                        Engine.Log("VRChat: " + RelaunchStatus);
+                        return false;
+                    }
+                    RelaunchStatus = "Opened the invited instance (" + type + ") in VRChat at " + DateTime.Now.ToString("HH:mm");
+                    Engine.Log("VRChat: " + RelaunchStatus);
+                    return true;
+                }
                 using (Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })) { }
                 RelaunchStatus = "Joining invited instance (" + type + ") at " + DateTime.Now.ToString("HH:mm");
                 Engine.Log("VRChat: " + RelaunchStatus);
@@ -593,7 +625,39 @@ namespace OscStats
             }
         }
 
-        static string InstanceLaunchUrl(string location)
+        // VRChat listens on \\.\pipe\VRChatURLLaunchPipe while running ("VRCNP" in its log) for vrchat:// launch links.
+        static bool SendToRunningClient(string url)
+        {
+            try
+            {
+                using (var pipe = new System.IO.Pipes.NamedPipeClientStream(".", "VRChatURLLaunchPipe", System.IO.Pipes.PipeDirection.InOut))
+                {
+                    pipe.Connect(1500);
+                    byte[] data = System.Text.Encoding.UTF8.GetBytes(url);
+                    pipe.Write(data, 0, data.Length);
+                    pipe.Flush();
+                    // VRChat answers with one byte after it takes the link. Closing before that breaks its
+                    // write ("VRCNP connection error: Pipe is broken") and the link is dropped, so wait for it.
+                    var reply = new byte[1];
+                    var read = pipe.ReadAsync(reply, 0, 1);
+                    if (!read.Wait(3000) || read.Result != 1)
+                    {
+                        Engine.Log("VRChat: no answer from the URL pipe.");
+                        return false;
+                    }
+                    // same as VRCX (Dotnet/IPC/VRCIPC.cs): 1 = VRChat took the link, anything else = refused
+                    Engine.Log("VRChat: URL pipe answered " + reply[0] + ".");
+                    return reply[0] == 1;
+                }
+            }
+            catch (Exception e)
+            {
+                Engine.Log("VRChat: URL pipe failed (" + e.GetType().Name + "): " + e.Message);
+                return false;
+            }
+        }
+
+        internal static string InstanceLaunchUrl(string location)
         {
             return !string.IsNullOrEmpty(location) && Regex.IsMatch(location, @"\Awrld_[0-9a-fA-F-]+:[A-Za-z0-9_().,:~+/=-]+\z")
                 ? "vrchat://launch?ref=vrchat.com&id=" + location : null;
@@ -843,15 +907,15 @@ namespace OscStats
     // ------------------------------------------------------------ VRChat account (api.vrchat.cloud)
     // The password is only used for the login request and never saved; the session cookies are saved encrypted
     // for this Windows user (DPAPI) in %LOCALAPPDATA%\OSC Stats\vrchat_session.bin.
-    internal sealed class VrcInviteNotification
+    internal sealed class VrcInviteNotification : VrcInviteRequest
     {
-        internal readonly string Id, Account, SenderId, DisplayName, Location, WorldName;
-        internal readonly DateTime Expires = DateTime.UtcNow.AddSeconds(10);
+        internal readonly string WorldName;
+
         internal VrcInviteNotification(string id, string account, string senderId, string displayName, string location, string worldName)
-        { Id = id; Account = account; SenderId = senderId; DisplayName = displayName; Location = location; WorldName = worldName; }
+            : base(id, account, senderId, displayName, location) { WorldName = worldName; }
     }
 
-    internal sealed class VrcInviteRequest
+    internal class VrcInviteRequest
     {
         internal readonly string Id, Account, SenderId, DisplayName, Location;
         internal readonly DateTime Expires = DateTime.UtcNow.AddSeconds(10);
@@ -951,9 +1015,14 @@ namespace OscStats
             while (inviteRequests.Count > 0)
             {
                 VrcInviteRequest request = inviteRequests.Peek();
-                if (request.Expires > DateTime.UtcNow && request.Account == UserId && request.Location == location)
-                    return request;
+                if (request.Expires <= DateTime.UtcNow || request.Account != UserId || request.Location != location)
+                {
+                    inviteRequests.Dequeue();
+                    continue;
+                }
+                if (!Whitelisted(request.SenderId, request.DisplayName)) return request;
                 inviteRequests.Dequeue();
+                RespondToInviteRequest(request, true, true);
             }
             return null;
         }
@@ -961,6 +1030,7 @@ namespace OscStats
         internal VrcInviteRequest ActiveInviteRequest { get { lock (inviteGate) return PeekInviteRequest(); } }
         VrcInviteNotification PeekInviteNotification()
         {
+            if (cfg == null || !cfg.VrcPromptInvites) { inviteNotifications.Clear(); return null; }
             while (inviteNotifications.Count > 0)
             {
                 VrcInviteNotification invite = inviteNotifications.Peek();
@@ -978,6 +1048,11 @@ namespace OscStats
                 if (request == null || request != PeekInviteRequest()) return;
                 inviteRequests.Dequeue();
             }
+            RespondToInviteRequest(request, accept, false);
+        }
+
+        void RespondToInviteRequest(VrcInviteRequest request, bool accept, bool auto)
+        {
             CookieContainer session = jar;
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -985,8 +1060,10 @@ namespace OscStats
                 {
                     lock (authGate)
                     {
-                        if (session != jar || request.Account != UserId || request.Location != location || !CanPromptInvite) return;
-                        if (accept) SendRequestedInvite(request.Id, request.SenderId, request.DisplayName, request.Location, false);
+                        if (session != jar || request.Account != UserId || request.Location != location || cfg == null || !cfg.VrcAutoInvite) return;
+                        bool listed = Whitelisted(request.SenderId, request.DisplayName);
+                        if (auto ? !listed : !CanPromptInvite) return;
+                        if (accept || listed) SendRequestedInvite(request.Id, request.SenderId, request.DisplayName, request.Location, listed);
                         else
                         {
                             int code;
@@ -1007,19 +1084,27 @@ namespace OscStats
                 if (invite == null || invite != PeekInviteNotification()) return;
                 inviteNotifications.Dequeue();
             }
-            if (join)
-            {
-                string type = invite.Location.Contains("~group(") ? "Group" : invite.Location.Contains("~hidden(") ? "Friends+" :
-                    invite.Location.Contains("~friends(") ? "Friends" : invite.Location.Contains("~private(") ?
-                    (invite.Location.Contains("~canRequestInvite") ? "Invite+" : "Invite") : "Public";
-                if (!owner.TryJoinInvite(invite.Location, type))
-                    Note("Couldn't join " + invite.DisplayName + "'s invite to " + invite.WorldName, true);
-            }
+            CookieContainer session = jar;
             ThreadPool.QueueUserWorkItem(delegate
             {
-                int code;
-                Call("PUT", "/auth/user/notifications/" + Uri.EscapeDataString(invite.Id) + "/hide", null, null, out code);
-                if (!join) Note("Declined " + invite.DisplayName + "'s invite", true);
+                try
+                {
+                    lock (authGate)
+                    {
+                        if (session != jar || invite.Account != UserId) return;
+                        if (join && (owner == null || !owner.TryJoinInvite(invite.Location, InviteInstanceType(invite.Location))))
+                        {
+                            Note("Couldn't open " + invite.DisplayName + "'s invite to " + invite.WorldName, true);
+                            return;
+                        }
+                        int code;
+                        string result = Call("PUT", "/auth/user/notifications/" + Uri.EscapeDataString(invite.Id) + "/hide", null, null, out code, session);
+                        if (join) Note("Opening " + invite.DisplayName + "'s invite to " + invite.WorldName);
+                        else Note(code >= 200 && code < 300 ? "Declined " + invite.DisplayName + "'s invite" :
+                            "Couldn't decline " + invite.DisplayName + "'s invite: " + ErrorOf(result, code));
+                    }
+                }
+                catch (Exception e) { if (invite.Account == UserId) Note("Couldn't respond to the invite: " + e.Message); }
             });
         }
 
@@ -1042,11 +1127,11 @@ namespace OscStats
             }
         }
 
-        void QueueInviteNotification(string id, string sender, string displayName, string location, string worldName)
+        void QueueInviteNotification(string id, string sender, string displayName, string location, string worldName, string iconUrl)
         {
             if (cfg == null || !cfg.VrcPromptInvites) return;
             if (!AllowInvitePrompt(sender)) return;
-            if (UserId == null || string.IsNullOrEmpty(location)) return;
+            if (UserId == null || VrcFeatures.InstanceLaunchUrl(location) == null) return;
             VrcInviteNotification invite = new VrcInviteNotification(id, UserId, sender, displayName, location, worldName);
             lock (inviteGate)
             {
@@ -1054,11 +1139,12 @@ namespace OscStats
                 if (inviteNotifications.Count >= 8) return;
                 inviteNotifications.Enqueue(invite);
             }
+            LoadInviteIcon(invite, iconUrl);
         }
 
         void QueueInviteRequest(string id, string sender, string displayName, string iconUrl)
         {
-            if (cfg == null || !cfg.VrcPromptInvites) return;
+            if (!CanPromptInvite || Whitelisted(sender, displayName)) return;
             if (!AllowInvitePrompt(sender)) return;
             VrcInviteRequest request;
             lock (inviteGate)
@@ -1069,6 +1155,11 @@ namespace OscStats
                 request = new VrcInviteRequest(id, account, sender, displayName, instance);
                 inviteRequests.Enqueue(request);
             }
+            LoadInviteIcon(request, iconUrl);
+        }
+
+        static void LoadInviteIcon(VrcInviteRequest request, string iconUrl)
+        {
             Uri icon;
             if (Uri.TryCreate(iconUrl, UriKind.Absolute, out icon) && icon.Scheme == Uri.UriSchemeHttps &&
                 (icon.Host.EndsWith(".vrchat.cloud", StringComparison.OrdinalIgnoreCase) ||
@@ -1149,18 +1240,24 @@ namespace OscStats
         {
             CookieContainer session = SessionFor(account);
             int code;
-            string response = Call("GET", "/users/" + Uri.EscapeDataString(player.Id), null, null, out code, session);
+            string userId = Uri.EscapeDataString(player.Id);
+            string response = Call("GET", "/users/" + userId, null, null, out code, session);
             if (code != 200) throw new InvalidOperationException(ErrorOf(response, code));
-            var profile = Obj(response);
+            var user = Obj(response);
             bool isFriend;
-            bool? friendship = bool.TryParse(S(profile, "isFriend"), out isFriend) ? (bool?)isFriend : null;
+            bool? friendship = bool.TryParse(S(user, "isFriend"), out isFriend) ? (bool?)isFriend : null;
             if (!friendship.HasValue)
             {
                 string status = Call("GET", "/user/" + Uri.EscapeDataString(player.Id) + "/friendStatus", null, null, out code, session);
                 if (code == 200 && bool.TryParse(S(Obj(status), "isFriend"), out isFriend)) friendship = isFriend;
             }
+            response = Call("GET", "/profile/" + userId, null, null, out code, session);
+            if (code != 200) throw new InvalidOperationException(ErrorOf(response, code));
+            var profile = Obj(response);
+            if (profile == null || S(profile, "id") != player.Id)
+                throw new InvalidOperationException("VRChat returned an invalid public profile.");
             if (session != jar || account != UserId) throw new InvalidOperationException("The active VRChat account changed.");
-            return new InstanceProfile(player.Id, S(profile, "bio") ?? "", S(profile, "currentAvatar") ?? "", friendship);
+            return new InstanceProfile(player.Id, NormalizeBio(S(profile, "bio")), S(user, "currentAvatar") ?? "", friendship);
         }
 
         void RequireAccount(string account)
@@ -1538,7 +1635,7 @@ namespace OscStats
         {
             cfg = c; owner = f; location = currentLocation;
             if (!LoggedIn) return;
-            bool wanted = c.VrcAutoInvite || c.VrcReplyOthers || c.VrcAcceptInvites;
+            bool wanted = c.VrcAutoInvite || c.VrcReplyOthers || c.VrcPromptInvites;
             // the pipeline can't connect: check notifications every 20 s instead
             if (wanted && !pipeConnected && DateTime.Now >= nextPoll)
             {
@@ -1588,6 +1685,22 @@ namespace OscStats
 
         static string S(Dictionary<string, object> d, string k) { object o; return d != null && d.TryGetValue(k, out o) && o != null ? Convert.ToString(o) : null; }
 
+        static string NormalizeBio(string bio)
+        {
+            if (string.IsNullOrEmpty(bio)) return bio ?? "";
+            string[][] symbols = {
+                new[] { "＠", "@" }, new[] { "＃", "#" }, new[] { "＄", "$" }, new[] { "％", "%" },
+                new[] { "＆", "&" }, new[] { "＝", "=" }, new[] { "＋", "+" }, new[] { "⁄", "/" },
+                new[] { "＼", "\\" }, new[] { "˸", ":" }, new[] { "‚", "," }, new[] { "？", "?" },
+                new[] { "ǃ", "!" }, new[] { "＂", "\"" }, new[] { "≺", "<" }, new[] { "≻", ">" },
+                new[] { "․", "." }, new[] { "＾", "^" }, new[] { "｛", "{" }, new[] { "｝", "}" },
+                new[] { "［", "[" }, new[] { "］", "]" }, new[] { "（", "(" }, new[] { "）", ")" },
+                new[] { "｜", "|" }, new[] { "∗", "*" }
+            };
+            foreach (string[] symbol in symbols) bio = bio.Replace(symbol[0], symbol[1]);
+            return Regex.Replace(bio, " +", " ").TrimEnd();
+        }
+
         string NameOf(string userId, string fallback, bool includeIcon, out string iconUrl)
         {
             iconUrl = null;
@@ -1612,15 +1725,18 @@ namespace OscStats
 
         bool Whitelisted(string userId, string displayName)
         {
-            // entries are "usr_...|Display name" (from the picker), or a bare ID or display name
-            foreach (string w in cfg.VrcWhitelistFor(UserId, LegacyWhitelistOwner))
-                foreach (string part in w.Split('|'))
-                {
-                    string e = part.Trim();
-                    if (e.Length == 0) continue;
-                    if (string.Equals(e, userId, StringComparison.OrdinalIgnoreCase) || string.Equals(e, displayName, StringComparison.OrdinalIgnoreCase)) return true;
-                }
-            return false;
+            return cfg.VrcWhitelistFor(UserId, LegacyWhitelistOwner).Exists(entry => WhitelistEntryAllows(entry, userId, displayName));
+        }
+
+        internal static bool WhitelistEntryAllows(string entry, string userId, string displayName)
+        {
+            string[] fields = entry.Split(new[] { '|' }, 2);
+            string identity = fields[0].Trim();
+            if (identity.Length == 0) return false;
+            if (fields.Length > 1 || identity.StartsWith("usr_", StringComparison.OrdinalIgnoreCase))
+                return string.Equals(identity, userId, StringComparison.OrdinalIgnoreCase);
+            return string.Equals(identity, userId, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(identity, displayName, StringComparison.OrdinalIgnoreCase);
         }
 
         void SendRequestedInvite(string id, string sender, string name, string instance, bool listed)
@@ -1630,8 +1746,8 @@ namespace OscStats
                 new Dictionary<string, object> { { "instanceId", instance } }, null, out code);
             if (code >= 200 && code < 300)
             {
+                Note("Sent an invite to " + name + (listed ? " (whitelist)." : "."), true);
                 Call("PUT", "/auth/user/notifications/" + Uri.EscapeDataString(id) + "/hide", null, null, out code);
-                Note("Invited " + name + (listed ? " (whitelist)" : ""), true);
             }
             else Note("Couldn't invite " + name + ": " + ErrorOf(result, code));
         }
@@ -1640,11 +1756,13 @@ namespace OscStats
         {
             string id = S(n, "id"), type = S(n, "type"), from = S(n, "senderUserId");
             if (id == null || from == null || cfg == null) return;
+            if (type != "requestInvite" && type != "invite") return;
+            if (type == "invite" && !cfg.VrcPromptInvites) return;
             lock (seen) { if (!seen.Add(id)) return; }
-            // Incoming "invite" notifications are disabled for now; only invite requests are handled.
-            if (type != "requestInvite") return;
             string iconUrl;
-            string who = NameOf(from, S(n, "senderUsername"), type == "requestInvite" && CanPromptInvite, out iconUrl);
+            bool knownEntry = Whitelisted(from, null);
+            bool includeIcon = type == "invite" ? cfg.VrcPromptInvites : CanPromptInvite && !knownEntry;
+            string who = NameOf(from, S(n, "senderUsername"), includeIcon, out iconUrl);
             bool listed = Whitelisted(from, who);
             int code; string r;
 
@@ -1670,19 +1788,19 @@ namespace OscStats
                 Dictionary<string, object> dd = det as Dictionary<string, object> ?? Obj(Convert.ToString(det));
                 string loc = S(dd, "worldId"), world = S(dd, "worldName") ?? "a world";
                 string instanceId = S(dd, "instanceId");
-                if (!string.IsNullOrEmpty(instanceId))
-                    loc = loc != null && loc.Contains(":") ? loc : loc + ":" + instanceId;
-                if (loc == null) return;
-                if (listed && cfg.VrcAcceptInvites)
-                {
-                    string instanceType = loc.Contains("~group(") ? "Group" : loc.Contains("~hidden(") ? "Friends+" : loc.Contains("~friends(") ? "Friends" :
-                        loc.Contains("~private(") ? (loc.Contains("~canRequestInvite") ? "Invite+" : "Invite") : "Public";
-                    if (owner.TryJoinInvite(loc, instanceType))
-                        Note("Accepted " + who + "'s invite to " + world, true);
-                    else Note("Couldn't join " + who + "'s invite to " + world, true);
-                }
-                else if (cfg.VrcPromptInvites) QueueInviteNotification(id, from, who, loc, world);
+                if (loc != null && !loc.Contains(":") && !string.IsNullOrEmpty(instanceId)) loc += ":" + instanceId;
+                if (VrcFeatures.InstanceLaunchUrl(loc) == null) return;
+                QueueInviteNotification(id, from, who, loc, world, iconUrl);
             }
+        }
+
+        static string InviteInstanceType(string location)
+        {
+            if (location.Contains("~group(")) return "Group";
+            if (location.Contains("~hidden(")) return "Friends+";
+            if (location.Contains("~friends(")) return "Friends";
+            if (location.Contains("~private(")) return location.Contains("~canRequestInvite") ? "Invite+" : "Invite";
+            return "Public";
         }
 
         void Note(string s, bool popup = false)

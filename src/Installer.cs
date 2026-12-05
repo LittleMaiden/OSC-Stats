@@ -6,6 +6,9 @@ using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Collections.Generic;
+using System.Threading;
 using System.Windows.Forms;
 using OscStats;
 
@@ -16,7 +19,7 @@ namespace OscStatsSetup
 {
     static class Program
     {
-        internal const string Version = "1.3.6";
+        internal const string Version = "1.3.8";
 
         [STAThread]
         static void Main()
@@ -67,12 +70,15 @@ namespace OscStatsSetup
 
         void Install()
         {
-            install.Enabled = cancel.Enabled = false; UseWaitCursor = true; status.Text = "Installing…"; Application.DoEvents();
+            install.Enabled = cancel.Enabled = false;
+            if (!CloseRunningApp()) { install.Enabled = cancel.Enabled = true; status.Text = "Ready to install"; return; }
+            UseWaitCursor = true; status.Text = "Installing…"; Application.DoEvents();
             try
             {
                 string target = Program.InstallDir;
                 Directory.CreateDirectory(target);
-                ExtractPayload(target);
+                int verified = ExtractPayload(target, SetStatus);
+                status.Text = "Verified " + verified + " files"; Application.DoEvents();
                 string exe = Path.Combine(target, "OscStats.exe");
                 if (!File.Exists(exe)) throw new IOException("The application executable was not present in the installer payload.");
 
@@ -93,36 +99,152 @@ namespace OscStatsSetup
             }
         }
 
-        static void ExtractPayload(string target)
+        void SetStatus(string text) { status.Text = text; Application.DoEvents(); }
+
+        // OSC Stats must not be running while its files are replaced. Asks first; false = the user said no
+        // (or it couldn't be closed), and nothing is installed.
+        bool CloseRunningApp()
+        {
+            Process[] running = Process.GetProcessesByName("OscStats");
+            try
+            {
+                if (running.Length == 0) return true;
+                if (PromptDialog.Ask(this, "OSC Stats is running",
+                    "OSC Stats is open right now. It has to be closed before its files can be updated.\n\n" +
+                    "Close OSC Stats and continue? Your settings and keybinds are kept.", "Close and install", "Cancel") != 0)
+                    return false;
+                UseWaitCursor = true; SetStatus("Closing OSC Stats…");
+                // politely first (it saves its settings on exit), then end it
+                foreach (Process p in running) try { p.CloseMainWindow(); } catch { }
+                foreach (Process p in running)
+                {
+                    try
+                    {
+                        if (!p.WaitForExit(6000)) { p.Kill(); p.WaitForExit(5000); }
+                    }
+                    catch (InvalidOperationException) { }   // already gone
+                    catch (System.ComponentModel.Win32Exception) { }
+                }
+                UseWaitCursor = false;
+                foreach (Process p in running)
+                {
+                    bool exited;
+                    try { exited = p.HasExited; } catch { exited = true; }
+                    if (!exited)
+                    {
+                        MessageBox.Show(this, "OSC Stats couldn't be closed. Close it yourself (including from the system tray) and run Setup again.",
+                            "OSC Stats is still running", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return false;
+                    }
+                }
+                Thread.Sleep(500);   // let Windows release its files
+                return true;
+            }
+            finally { foreach (Process p in running) p.Dispose(); }
+        }
+
+        // User files that are never replaced: settings always, keybinds once they exist.
+        static bool IsUserConfig(string name)
+        {
+            return string.Equals(name, "config.json", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "config.json.bak", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool IsBinding(string name)
+        {
+            return string.Equals(name, "actions.json", StringComparison.OrdinalIgnoreCase) ||
+                name.StartsWith(@"bindings\", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Unpacks the app. Each file is written next to its place, checked against the installer's SHA-256 and only
+        // then moved in, so a failed copy never leaves a broken file. All files are checked once more at the end.
+        // Returns the number of verified files.
+        static int ExtractPayload(string target, Action<string> progress)
         {
             Assembly asm = Assembly.GetExecutingAssembly();
+            var expected = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
             using (Stream payload = asm.GetManifestResourceStream("OscStats.Payload.zip"))
             {
                 if (payload == null) throw new IOException("Installer payload is missing.");
                 using (ZipArchive zip = new ZipArchive(payload, ZipArchiveMode.Read))
                 {
                     string root = Path.GetFullPath(target).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    int done = 0, total = zip.Entries.Count;
                     foreach (ZipArchiveEntry entry in zip.Entries)
                     {
+                        done++;
                         string name = entry.FullName.Replace('/', '\\');
                         int slash = name.IndexOf('\\');
                         if (slash >= 0) name = name.Substring(slash + 1); // strip the portable zip's "OSC Stats" folder
-                        if (string.IsNullOrEmpty(name)) continue;
-                        if (string.Equals(name, "config.json", StringComparison.OrdinalIgnoreCase) ||
-                            string.Equals(name, "config.json.bak", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (string.IsNullOrEmpty(name) || IsUserConfig(name)) continue;
                         string output = Path.GetFullPath(Path.Combine(target, name));
                         if (!output.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new IOException("Unsafe path in installer payload.");
-                        bool binding = string.Equals(name, "actions.json", StringComparison.OrdinalIgnoreCase) ||
-                            name.StartsWith(@"bindings\", StringComparison.OrdinalIgnoreCase);
-                        if (binding && File.Exists(output)) continue;
+                        if (IsBinding(name) && File.Exists(output)) continue;   // your keybinds stay
                         if (entry.FullName.EndsWith("/")) { Directory.CreateDirectory(output); continue; }
                         Directory.CreateDirectory(Path.GetDirectoryName(output));
+                        progress("Installing " + done + " of " + total + "…");
+                        byte[] hash;
                         using (Stream input = entry.Open())
-                        using (FileStream file = new FileStream(output, binding ? FileMode.CreateNew : FileMode.Create, FileAccess.Write, FileShare.None))
-                            input.CopyTo(file);
+                        using (var sha = SHA256.Create())
+                        using (var buffer = new MemoryStream())
+                        {
+                            input.CopyTo(buffer);
+                            byte[] data = buffer.ToArray();
+                            hash = sha.ComputeHash(data);
+                            WriteVerified(output, data, hash, name);
+                        }
+                        expected[output] = hash;
                     }
                 }
             }
+            // final check of everything that was installed
+            progress("Checking files…");
+            var bad = new List<string>();
+            foreach (KeyValuePair<string, byte[]> file in expected)
+                if (!File.Exists(file.Key) || !Same(HashFile(file.Key), file.Value)) bad.Add(file.Key.Substring(target.Length).TrimStart('\\'));
+            if (bad.Count > 0)
+                throw new IOException("These files didn't match after installing (another program may have changed them):\n" +
+                    string.Join("\n", bad.ToArray()) + "\n\nRun Setup again.");
+            return expected.Count;
+        }
+
+        // Write to a temporary file beside the target, check its hash, then swap it in. Retries while the old file is
+        // still locked (an app that is just closing).
+        static void WriteVerified(string output, byte[] data, byte[] hash, string name)
+        {
+            string temp = output + ".oscstats-new";
+            Exception last = null;
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    File.WriteAllBytes(temp, data);
+                    if (!Same(HashFile(temp), hash)) throw new IOException(name + " was not written correctly.");
+                    if (File.Exists(output)) File.Delete(output);
+                    File.Move(temp, output);
+                    if (!Same(HashFile(output), hash)) throw new IOException(name + " doesn't match after installing.");
+                    return;
+                }
+                catch (IOException e) { last = e; }
+                catch (UnauthorizedAccessException e) { last = e; }
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+                Thread.Sleep(400 * (attempt + 1));
+            }
+            throw new IOException("Couldn't install " + name + ": " + (last == null ? "unknown error" : last.Message));
+        }
+
+        static byte[] HashFile(string path)
+        {
+            using (var sha = SHA256.Create())
+            using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                return sha.ComputeHash(file);
+        }
+
+        static bool Same(byte[] a, byte[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            return true;
         }
 
         static void CreateShortcut(string shortcutPath, string exe, string workingDirectory)

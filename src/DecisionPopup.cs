@@ -17,8 +17,12 @@ namespace OscStats
     public class PromptDialog : Form
     {
         public int Choice = -1;
+        public bool[] Checked = new bool[0];
 
-        public PromptDialog(string title, string message, string[] buttons)
+        public PromptDialog(string title, string message, string[] buttons) : this(title, message, buttons, null, null) { }
+
+        // options: tick boxes shown under the message (read them back from Checked after the dialog closes)
+        public PromptDialog(string title, string message, string[] buttons, string[] options, bool[] defaults)
         {
             Text = "OSC Stats";
             FormBorderStyle = FormBorderStyle.None;
@@ -48,6 +52,24 @@ namespace OscStats
             Controls.Add(detail);
 
             int y = detail.Bottom + 20;
+            if (options != null && options.Length > 0)
+            {
+                Checked = new bool[options.Length];
+                for (int o = 0; o < options.Length; o++)
+                {
+                    int index = o;
+                    Checked[o] = defaults != null && o < defaults.Length && defaults[o];
+                    var box = new CheckBox
+                    {
+                        Text = options[o], Checked = Checked[o], AutoSize = true, MaximumSize = new Size(width - padding * 2, 0),
+                        ForeColor = DecisionColors.Text, FlatStyle = FlatStyle.Flat, Location = new Point(padding, y)
+                    };
+                    box.CheckedChanged += delegate { Checked[index] = box.Checked; };
+                    Controls.Add(box);
+                    y = box.Bottom + 8;
+                }
+                y += 12;
+            }
             int right = width - padding;
             for (int i = buttons.Length - 1; i >= 0; i--)
             {
@@ -77,7 +99,14 @@ namespace OscStats
 
         public static int Ask(IWin32Window owner, string title, string message, params string[] buttons)
         {
-            using (var dialog = new PromptDialog(title, message, buttons))
+            bool[] ignored;
+            return AskWithOptions(owner, title, message, null, null, out ignored, buttons);
+        }
+
+        public static int AskWithOptions(IWin32Window owner, string title, string message, string[] options, bool[] defaults,
+            out bool[] chosen, params string[] buttons)
+        {
+            using (var dialog = new PromptDialog(title, message, buttons, options, defaults))
             {
                 var parent = owner as Control;
                 if (parent != null && parent.Visible)
@@ -86,6 +115,7 @@ namespace OscStats
                     dialog.ShowDialog(owner);
                 }
                 else dialog.ShowDialog();
+                chosen = dialog.Checked;
                 return dialog.Choice;
             }
         }

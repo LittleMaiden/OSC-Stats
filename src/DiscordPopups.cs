@@ -25,6 +25,7 @@ namespace OscStats
         public byte[] Icon;          // PNG/JPEG bytes (Discord avatar), may be null
         public bool Music;           // now-playing card: square album art and music styling
         public double Seconds = 4;
+        internal bool Preview;
         // decoded once and reused for every animation frame
         internal PopupMedia.Anim PreviewAnim; internal bool PreviewDone;
         internal System.Drawing.Bitmap AvatarBmp; internal bool AvatarDone;
@@ -112,6 +113,21 @@ namespace OscStats
         }
 
         void Add(Popup p) { lock (Incoming) { Incoming.Enqueue(p); while (Incoming.Count > 10) Incoming.Dequeue(); } }
+
+        // A notification from the normal Discord app (DiscordRpcPopups): same clean-up and avatar memory as the add-on's.
+        internal void AddFromDiscordApp(Popup p)
+        {
+            p.Title = Clean(p.Title); p.Content = Clean(p.Content);
+            SentWhat(p);
+            PopupMedia.Prefetch(p.Content); PopupMedia.Prefetch(p.Where);
+            if (p.User != null)
+            {
+                string key = p.User.TrimStart('@').ToLowerInvariant();
+                if (p.Icon != null) RememberAvatar(key, p.Icon);
+                else p.Icon = RecallAvatar(key);
+            }
+            if (p.Title.Length > 0 || p.Content.Length > 0) Add(p);
+        }
 
         // ---- XSOverlay-API message -> popup
         public void Handle(string message, bool forward)

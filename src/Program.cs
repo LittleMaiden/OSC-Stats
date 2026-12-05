@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 // The app version. Bump it for every GitHub release (the release tag is "v" + this, e.g. v1.0.0).
-[assembly: System.Reflection.AssemblyVersion("1.3.7.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.3.7.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.8.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.8.0")]
 [assembly: System.Reflection.AssemblyTitle("OSC Stats")]
 [assembly: System.Reflection.AssemblyProduct("OSC Stats")]
 
@@ -109,7 +109,8 @@ namespace OscStats
                 var additions = new Dictionary<string, string>
                 {
                     { "/actions/oscstats/in/InstancePlayers", "VRChat: open the instance player list" },
-                    { "/actions/oscstats/in/OpenDesktop", "Open Desktop" }
+                    { "/actions/oscstats/in/OpenDesktop", "Open Desktop" },
+                    { "/actions/oscstats/in/OpenMenu", "Open / close the OSC Stats menu" }
                 };
                 foreach (var addition in additions)
                 {

@@ -24,10 +24,7 @@ namespace OscStats
 
     public class NowPlaying
     {
-        public volatile Track Spotify, YouTube, SoundCloud, Other, ScoreSaberReplay;
-        static readonly Regex ScoreSaberTitle = new Regex(
-            @"^Replay - (?<player>.+?) \((?<accuracy>\d{1,3}(?:[.,]\d+)?%)\) \[(?<song>.+)\](?:\s+[-–—]\s+[^\[\]]+)?$",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        public volatile Track Spotify, YouTube, SoundCloud, Other;
 
         // Music apps / sites for the "Other music" card: id or window-title text -> display name
         static readonly string[,] Known = {
@@ -101,7 +98,7 @@ namespace OscStats
         {
             while (true)
             {
-                try { if (Enabled) Sample(); else Spotify = YouTube = SoundCloud = Other = ScoreSaberReplay = null; }
+                try { if (Enabled) Sample(); else Spotify = YouTube = SoundCloud = Other = null; }
                 catch (Exception e) { LastError = e.Message; Spotify = YouTube = SoundCloud = Other = null; manager = null; }
                 Thread.Sleep(1500);
             }
@@ -130,8 +127,6 @@ namespace OscStats
         void Sample()
         {
             List<string> titles = BrowserTitles();
-            Track replay = FindScoreSaberReplay(titles);
-            ScoreSaberReplay = replay;
             if (manager == null) manager = Wait(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
             Track sp = null, yt = null, sc = null, other = null;
             foreach (GlobalSystemMediaTransportControlsSession s in manager.GetSessions())
@@ -163,8 +158,6 @@ namespace OscStats
                 if (app.Contains("youtube")) { if (yt == null) { CleanYouTube(t); t.Art = Artwork(t, YouTube, p); yt = t; } continue; }   // e.g. a YouTube Music app
                 if (app.Contains("soundcloud")) { if (sc == null) { t.Art = Artwork(t, SoundCloud, p); sc = t; } continue; }
                 string player = AppName(sourceApp);
-                if (replay != null && (app.Contains("scoresaber") || ((browser || player == null) &&
-                    (string.Equals(t.Title, replay.Title, StringComparison.OrdinalIgnoreCase) || ScoreSaberTitle.IsMatch(t.Title))))) continue;
                 if (!browser && player != null)
                 {
                     // any other media app (TIDAL, Apple Music, Deezer, MusicBee...) -> "Other music"
@@ -185,21 +178,6 @@ namespace OscStats
             }
             Spotify = sp; YouTube = yt; SoundCloud = sc; Other = other;
             LastError = null;
-        }
-
-        // ChroViewer sets this caption for shared replays, including when the
-        // replay audio doesn't expose a Windows media session.
-        static Track FindScoreSaberReplay(List<string> windowTitles)
-        {
-            foreach (string title in windowTitles)
-            {
-                Match replay = ScoreSaberTitle.Match(title);
-                if (!replay.Success) continue;
-                string song = replay.Groups["song"].Value.Trim(), player = replay.Groups["player"].Value.Trim();
-                if (song.Length > 0 && player.Length > 0)
-                    return new Track { Title = song, Artist = player + " (" + replay.Groups["accuracy"].Value + ")", App = "ScoreSaber" };
-            }
-            return null;
         }
 
         static byte[] Artwork(Track t, Track previous, GlobalSystemMediaTransportControlsSessionMediaProperties properties)

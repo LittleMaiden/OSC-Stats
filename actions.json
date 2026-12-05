@@ -35,7 +35,8 @@
     { "name": "/actions/oscstats/in/CalibrationClick", "type": "boolean", "requirement": "optional" },
     { "name": "/actions/oscstats/in/SpaceReset", "type": "boolean", "requirement": "optional" },
     { "name": "/actions/oscstats/in/InstancePlayers", "type": "boolean", "requirement": "optional" },
-    { "name": "/actions/oscstats/in/OpenDesktop", "type": "boolean", "requirement": "optional" }
+    { "name": "/actions/oscstats/in/OpenDesktop", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/oscstats/in/OpenMenu", "type": "boolean", "requirement": "optional" }
   ],
   "localization": [
     {
@@ -62,8 +63,9 @@
       "/actions/oscstats/in/KeyboardGripRight": "Keyboard: grip the popup (right hand)",
       "/actions/oscstats/in/CalibrationClick": "Playspace calibration: trigger click",
       "/actions/oscstats/in/SpaceReset": "Playspace: reset the space",
-      "/actions/oscstats/in/InstancePlayers": "VRChat: open the instance player list",
-      "/actions/oscstats/in/OpenDesktop": "Open Desktop"
+      "/actions/oscstats/in/InstancePlayers": "VRChat: open / close the instance player list",
+      "/actions/oscstats/in/OpenDesktop": "Open / close the desktop",
+      "/actions/oscstats/in/OpenMenu": "Open / close the OSC Stats menu"
     }
   ]
 }

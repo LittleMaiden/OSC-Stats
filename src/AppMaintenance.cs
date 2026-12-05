@@ -10,6 +10,10 @@ namespace OscStats
 {
     enum MaintenanceAction { Reinstall, Repair, Uninstall }
 
+    // Extra things Uninstall can remove (passed to the helper as a comma list).
+    [Flags]
+    enum UninstallExtras { None = 0, Everything = 1, Drivers = 2, HardwareMonitor = 4 }
+
     static class AppMaintenance
     {
         const string HelperName = "OscStatsMaintenance.exe";
@@ -33,11 +37,11 @@ namespace OscStats
                 case MaintenanceAction.Repair:
                     return "Restore missing application files and refresh the executable and OpenVR library. Your settings and existing bindings are kept. OSC Stats will restart.";
                 default:
-                    return "Close OSC Stats and remove this copy of the app. Your settings, logs and separately installed tracking drivers are kept.";
+                    return "Close OSC Stats and remove this copy of the app. Tick what else to remove; anything left unticked is kept.";
             }
         }
 
-        public static void Start(MaintenanceAction action)
+        public static void Start(MaintenanceAction action, UninstallExtras extras = UninstallExtras.None)
         {
             string exe = Application.ExecutablePath;
             string work = Path.Combine(Path.GetTempPath(), HelperPrefix + Guid.NewGuid().ToString("N"));
@@ -48,7 +52,7 @@ namespace OscStats
                 File.Copy(exe, helper);
                 using (Process parent = Process.GetCurrentProcess())
                 using (Process.Start(new ProcessStartInfo(helper,
-                    "--maintenance " + action + " " + parent.Id + " \"" + exe + "\"")
+                    "--maintenance " + action + " " + parent.Id + " \"" + exe + "\" " + ((int)extras).ToString())
                     { UseShellExecute = false, WorkingDirectory = work })) { }
             }
             catch
@@ -63,7 +67,10 @@ namespace OscStats
         {
             MaintenanceAction action;
             int parentId;
-            if (args.Length != 4 || !Enum.TryParse(args[1], out action) || !Enum.IsDefined(typeof(MaintenanceAction), action) ||
+            int extraBits = 0;
+            if (args.Length == 5 && !int.TryParse(args[4], out extraBits)) return 1;
+            UninstallExtras extras = (UninstallExtras)extraBits;
+            if ((args.Length != 4 && args.Length != 5) || !Enum.TryParse(args[1], out action) || !Enum.IsDefined(typeof(MaintenanceAction), action) ||
                 !int.TryParse(args[2], out parentId) || !IsHelper()) return 1;
 
             try
@@ -75,8 +82,16 @@ namespace OscStats
                 bool installed = string.Equals(exe, Path.Combine(InstallDir, AppName), StringComparison.OrdinalIgnoreCase);
                 if (action == MaintenanceAction.Uninstall)
                 {
+                    var notes = new System.Collections.Generic.List<string>();
+                    // drivers first: they live in the install folder, and SteamVR must forget them before the files go
+                    if ((extras & (UninstallExtras.Drivers | UninstallExtras.Everything)) != 0) notes.Add(RemoveDrivers());
+                    if ((extras & UninstallExtras.HardwareMonitor) != 0) notes.Add(RemoveHardwareMonitor(target));
                     Uninstall(target, exe, installed);
-                    MessageBox.Show("OSC Stats was uninstalled. Your settings were kept.", "OSC Stats", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    if ((extras & UninstallExtras.Everything) != 0) notes.Add(RemoveEverything(target, installed));
+                    notes.RemoveAll(string.IsNullOrEmpty);
+                    MessageBox.Show(((extras & UninstallExtras.Everything) != 0 ? "OSC Stats was uninstalled and its settings were deleted." :
+                        "OSC Stats was uninstalled. Your settings were kept.") + (notes.Count == 0 ? "" : "\n\n" + string.Join("\n", notes)),
+                        "OSC Stats", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 else
                 {
@@ -98,25 +113,25 @@ namespace OscStats
             return LoadSetup(path, false).Version;
         }
 
+        // Install from a setup file: OSC Stats closes, uninstalls itself (settings kept) and then runs the chosen
+        // setup exactly as if you had opened it yourself.
         internal static void StartSetup(string setup, Version version)
         {
             string executable = Application.ExecutablePath;
+            setup = Path.GetFullPath(setup);
+            if (SetupVersion(setup) != version) throw new IOException("The selected setup file changed. Select it again.");
             string work = Path.Combine(Path.GetTempPath(), HelperPrefix + Guid.NewGuid().ToString("N"));
             string helper = Path.Combine(work, HelperName);
-            string staged = Path.Combine(work, StagedSetup);
             Directory.CreateDirectory(work);
             try
             {
                 File.Copy(executable, helper);
-                File.Copy(setup, staged);
-                if (SetupVersion(staged) != version) throw new IOException("The selected setup file changed. Select it again.");
                 using (Process parent = Process.GetCurrentProcess())
-                using (Process.Start(new ProcessStartInfo(helper, "--install-setup " + parent.Id + " \"" + executable + "\"")
+                using (Process.Start(new ProcessStartInfo(helper, "--install-setup " + parent.Id + " \"" + executable + "\" \"" + setup + "\"")
                     { UseShellExecute = false, WorkingDirectory = work })) { }
             }
             catch
             {
-                File.Delete(staged);
                 File.Delete(helper);
                 Directory.Delete(work);
                 throw;
@@ -126,15 +141,18 @@ namespace OscStats
         internal static int RunSetup(string[] args)
         {
             int parent;
-            if (args.Length != 3 || !int.TryParse(args[1], out parent) || !IsHelper()) return 1;
+            if (args.Length != 4 || !int.TryParse(args[1], out parent) || !IsHelper()) return 1;
             try
             {
                 string executable = Path.GetFullPath(args[2]);
+                string setup = Path.GetFullPath(args[3]);
                 if (!File.Exists(executable)) throw new IOException("The current OSC Stats executable was not found.");
+                if (!File.Exists(setup)) throw new IOException("The selected setup file was not found.");
                 WaitForExit(parent);
-                string setup = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), StagedSetup);
-                ApplySetup(setup, executable);
-                using (Process.Start(new ProcessStartInfo(executable, "--wait") { WorkingDirectory = Path.GetDirectoryName(executable) })) { }
+                string target = Path.GetDirectoryName(executable);
+                bool installed = string.Equals(executable, Path.Combine(InstallDir, AppName), StringComparison.OrdinalIgnoreCase);
+                Uninstall(target, executable, installed);   // settings (config.json) are kept for the new install
+                using (Process.Start(new ProcessStartInfo(setup) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(setup) })) { }
                 return 0;
             }
             catch (Exception e)
@@ -300,6 +318,72 @@ namespace OscStats
             }
             File.Delete(exe);
             if (Directory.GetFileSystemEntries(target).Length == 0) Directory.Delete(target);
+        }
+
+        static string RemoveDrivers()
+        {
+            try
+            {
+                Restore(Path.GetDirectoryName(Application.ExecutablePath), "openvr_api.dll", "OscStats.openvr_api.dll", true);
+                string runtime = null;
+                try { runtime = OpenVR.RuntimePath(); } catch { }
+                int removed;
+                string error = SteamVrDriverInstall.UninstallAll(runtime, out removed);
+                if (error != null) return "Drivers: " + error;
+                return removed == 0 ? "Drivers: none were installed." : "Drivers: removed " + removed + " from SteamVR.";
+            }
+            catch (Exception e) { return "Drivers: " + e.Message; }
+        }
+
+        // Closes LibreHardwareMonitor, removes its startup task and uninstalls it (winget, or the copy next to OSC Stats).
+        static string RemoveHardwareMonitor(string target)
+        {
+            try
+            {
+                foreach (Process p in Process.GetProcessesByName("LibreHardwareMonitor"))
+                    using (p) { try { p.Kill(); p.WaitForExit(5000); } catch { } }
+                RunQuiet(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), "/Delete /F /TN \\LibreHardwareMonitor", 10000);
+                string exe = LhmSetup.FindExe(target);
+                bool wingetOk = RunQuiet("winget", "uninstall --id " + LhmSetup.WingetId + " -e --silent --disable-interactivity --accept-source-agreements", 180000) == 0;
+                string local = Path.Combine(target, "LibreHardwareMonitor");
+                if (Directory.Exists(local)) Directory.Delete(local, true);
+                string left = LhmSetup.FindExe(target);
+                if (left != null) return "LibreHardwareMonitor: couldn't remove " + Path.GetDirectoryName(left) + ". Uninstall it from Windows Settings > Apps.";
+                return exe == null && !wingetOk ? "LibreHardwareMonitor: it wasn't installed." : "LibreHardwareMonitor: uninstalled.";
+            }
+            catch (Exception e) { return "LibreHardwareMonitor: " + e.Message; }
+        }
+
+        static int RunQuiet(string file, string arguments, int timeout)
+        {
+            try
+            {
+                using (Process p = Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = false, CreateNoWindow = true }))
+                {
+                    if (!p.WaitForExit(timeout)) return -1;
+                    return p.ExitCode;
+                }
+            }
+            catch { return -1; }
+        }
+
+        // Settings, logs, caches and the install folder itself. A portable copy's folder is never deleted whole
+        // (it may hold other files), only OSC Stats' own files in it.
+        static string RemoveEverything(string target, bool installed)
+        {
+            var failed = new System.Collections.Generic.List<string>();
+            Action<string> deleteDir = dir =>
+            {
+                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+                catch { failed.Add(dir); }
+            };
+            if (installed) deleteDir(target);
+            else
+                foreach (string file in Directory.Exists(target) ? Directory.GetFiles(target, "config.json*") : new string[0])
+                    try { File.Delete(file); } catch { failed.Add(file); }
+            deleteDir(InstallDir);   // drivers, caches, tokens (also used by portable copies)
+            deleteDir(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OSCStats"));   // logs
+            return failed.Count == 0 ? null : "Couldn't delete: " + string.Join(", ", failed) + ". Delete it by hand.";
         }
 
         static void RemoveSteamVrManifest(string target)

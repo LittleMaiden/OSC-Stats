@@ -16,10 +16,10 @@ namespace OscStats
     {
         internal string[] PreferredTabs = new string[0];
         internal int DesktopFps = 60, DesktopMaxFps = 144;
-        internal bool DesktopRenderBoost;
+        internal bool DesktopRenderBoost, DesktopOpenOnStartup = true;
         internal DesktopResourceBudgets DesktopBudgets = DesktopResourceBudgets.Unlimited;
-        internal DesktopDisplay[] DesktopRenderDisplays = new DesktopDisplay[0];
-        internal Dictionary<string, MonitorRenderSettings> DesktopMonitorRendering = new Dictionary<string, MonitorRenderSettings>();
+        internal double DesktopWidth = VrDesktop.DefaultWidth, DesktopCurvature, DesktopOpacity = 100;
+        internal int DesktopOrigin;
         internal bool DesktopAdmin;
         internal int IdleSeconds = 1800, WakeSeconds = 30, SleepColor = 2;
         internal SteamVrResolution VrResolution;
@@ -71,6 +71,7 @@ namespace OscStats
         // Discord
         public bool DcVoiceEnabled, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcEmotes, DcRpc;
         public string DcPopupStatus = "", DcVoiceStatus = "";
+        public int DcPopupSource;   // index into PopupSources
         // Chat
         public bool StatusOn;
         public string StatusNow = "";
@@ -81,7 +82,7 @@ namespace OscStats
         public bool SpCalActive, SpTriggerDetected, SpStandPhase, SpAutoHeight, SpBothFloor, SpCapturingBoth; public int SpCalProgress;
         public string SpStatus = "", SpFloor = ""; public double SpMeasuredHeight = double.NaN, SpHeightOffset;
         // VRChat
-        public bool VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcPromptInviteRequests, VcReply, VcAccept, VcPromptInvites; public double VcEye = double.NaN; public int VcWhitelistCount;
+        public bool VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcPromptInviteRequests, VcReply, VcPromptInvites; public double VcEye = double.NaN; public int VcWhitelistCount;
         public string VcRelaunchStatus = "", VcLastWorld = "", VcAvatarStatus = "", VcAccount = "", VcInviteStatus = "";
         internal string VcUserId = "";
         internal KeyValuePair<string, string>[] VcSavedAccounts = new KeyValuePair<string, string>[0];
@@ -92,10 +93,13 @@ namespace OscStats
         internal string RosterAccountName = "";
         internal InstanceProfile RosterPlayer;
         internal string RosterWorld = "", RosterPlayerId, RosterStatus = "";
-        public bool GamesBusy, GameSteamVrRunning, GameVrChatRunning, GameBeatSaberRunning;
+        public bool GamesBusy, GameSteamVrRunning, GameVrChatRunning;
+        internal string GamesVrChatPath = "", GamesSteamVrPath = "";
+        internal bool QuestLhSync;
         public string GamesStatus = "";
         public string VrcFaceStatus = "";
         public bool VcHeightOn; public double VcHeightMeters = 1.6;
+        public bool VcIrlHeight; public double VcIrlMeters = double.NaN;
         internal string VcHeightStatus = "";
         public List<string> VcFriends = new List<string>();   // "usr_...|Display name"
         public List<string> VcWhitelist = new List<string>();
@@ -107,7 +111,7 @@ namespace OscStats
         internal bool KeyboardSavedPin;
         public string KeyboardColor = "";
         internal int OverlayRenderScale = 200, OverlayAntialiasing;
-        internal bool OverlayLowLatency;
+        internal bool OverlayLowLatency, MenuPanels60Fps;
         internal OverlayRenderProfile[] OverlayProfiles = OverlayRenderProfile.Defaults();
         internal VrKeyboard.Rotation KeyboardRotation;
         public bool SpaceDragDriverInstalled, CalibrationDriverInstalled, ExternalCalibrationDriver;
@@ -126,17 +130,17 @@ namespace OscStats
                 StreamChannel, StreamModerationStatus, StreamRoleAccess, StreamRedeemAuthorization, StreamHeight, StreamAlertPopups, Twitch.Chatters.Length, Twitch.Revision,
                 StreamPlacement.X, StreamPlacement.Y, StreamPlacement.Z, StreamPlacement.Pitch, StreamPlacement.Yaw, StreamPlacement.Roll, StreamPlacement.Width,
                 SmoothOn, SmoothHmd, SmoothCtrl, SmoothTrk, SmoothStatus, CalStatus, CalRef, CalTarget, CalRefSerial, CalTargetSerial, CalBusy, CalQuick, CalEnabled, CalContinuous, CalHide,
-                CalCheck, CalMm, CalQuickContactCm, CalOffsetSystem, string.Join(",", CalOffset), LossOn, LossStatus, LossStrength, DcVoiceEnabled, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcEmotes, DcRpc, DcPopupStatus, DcVoiceStatus,
+                CalCheck, CalMm, CalQuickContactCm, CalOffsetSystem, string.Join(",", CalOffset), LossOn, LossStatus, LossStrength, DcVoiceEnabled, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcPopupSource, DcEmotes, DcRpc, DcPopupStatus, DcVoiceStatus,
                 CheckUpdates, Version, UpdateStatus, UpdatePrompt, UpdateTag, UpdateNotes, KeyboardLayout, KeyboardScale, KeyboardColor, KeyboardRotation,
                 string.Join(",", KeyboardOffset), KeyboardSavedPin,
-                OverlayRenderScale, OverlayAntialiasing, OverlayLowLatency, DesktopFps, DesktopMaxFps, DesktopAdmin, DesktopRenderBoost, string.Join(",", OverlayProfiles), SpaceDragDriverInstalled, CalibrationDriverInstalled, ExternalCalibrationDriver, InstallingDriver, DriverInstallStatus,
+                OverlayRenderScale, OverlayAntialiasing, OverlayLowLatency, MenuPanels60Fps, DesktopFps, DesktopMaxFps, DesktopAdmin, DesktopRenderBoost, string.Join(",", OverlayProfiles), SpaceDragDriverInstalled, CalibrationDriverInstalled, ExternalCalibrationDriver, InstallingDriver, DriverInstallStatus,
                 StatusOn, StatusNow, string.Join("¦", ChatLines.ToArray()), StatusSeconds, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpStatus, SpFloor, SpMeasuredHeight, SpHeightOffset, SpBed, SpBedH, SpCalActive, SpTriggerDetected, SpStandPhase, SpAutoHeight, SpBothFloor, SpCapturingBoth, SpCalProgress,
-                VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcPromptInviteRequests, VcReply, VcAccept, VcPromptInvites, VcEye, VcWhitelistCount, VcRelaunchStatus, VcLastWorld, VcAvatarStatus, VcAccount, VcInviteStatus, VcHeightOn, VcHeightMeters, VcHeightStatus,
+                VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcPromptInviteRequests, VcReply, VcPromptInvites, VcEye, VcWhitelistCount, VcRelaunchStatus, VcLastWorld, VcAvatarStatus, VcAccount, VcInviteStatus, VcHeightOn, VcHeightMeters, VcHeightStatus, VcIrlHeight, VcIrlMeters,
                 VcUserId, string.Join("¦", Array.ConvertAll(VcSavedAccounts, a => a.Key + ":" + a.Value)),
                 string.Join("¦", Array.ConvertAll(RosterPlayers, p => p.Id + ":" + p.Name + ":" + p.Avatar)),
                 RosterWorld, RosterAccountName, RosterActionBusy, RosterFriendship, RosterPlayerId, RosterStatus, RosterPlayer == null ? "" : RosterPlayer.About + RosterPlayer.AvatarId + RosterPlayer.Friend,
                 SleepEnabled, SleepStatusEnabled, SleepMute, Sleeping, SleepGameRunning, IdleSeconds, WakeSeconds, SleepColor, SleepText, SleepChangeResolution, SleepResolution, SleepResolutionStatus, VrResolution.Label, AutoAvatar, ExitAvatar, ExitAvatarStatus, VrcAutomationStatus,
-                GamesBusy, GamesStatus, GameSteamVrRunning, GameVrChatRunning, GameBeatSaberRunning,
+                GamesBusy, GamesStatus, GameSteamVrRunning, GameVrChatRunning, GamesVrChatPath, GamesSteamVrPath, QuestLhSync,
                 string.Join("¦", VcFriends.ToArray()), string.Join("¦", VcWhitelist.ToArray()), VcFriendsStatus, VrcFaceStatus })
                 b.Append(o).Append('|');
             foreach (VrDevice d in Devices) b.Append(d.Serial).Append('|').Append(d.Name).Append(d.Percent).Append(d.Charging).Append(d.Show).Append(d.CanPowerOff).Append(';');
@@ -144,10 +148,9 @@ namespace OscStats
             b.Append('|');
             foreach (CalDevice d in CalTargets) b.Append('|').Append(d.Serial).Append(':').Append(d.DisplayName);
             foreach (CalDevice d in CalTrackers) b.Append('|').Append(d.Serial).Append(':').Append(d.DisplayName);
-            foreach (DesktopDisplay d in DesktopRenderDisplays) b.Append('|').Append(d.Id).Append(':').Append(d.Name);
             for (int i = 0; i < DesktopResourceBudgets.Keys.Length; i++) b.Append('|').Append(DesktopBudgets[i]);
-            foreach (var profile in DesktopMonitorRendering)
-                b.Append('|').Append(profile.Key).Append(':').Append(profile.Value.Capture).Append(':').Append(profile.Value.Output);
+            b.Append('|').Append(DesktopWidth).Append('|').Append(DesktopCurvature).Append('|').Append(DesktopOpacity).Append('|').Append(DesktopOrigin);
+            b.Append('|').Append(DesktopOpenOnStartup);
             return b.ToString();
         }
 
@@ -201,21 +204,32 @@ namespace OscStats
         public bool Dirty = true;
         DateTime quitArmedUntil = DateTime.MinValue, clearArmedUntil = DateTime.MinValue;
         bool wasArmed;
-        bool spaceHelpOpen;
+        bool spaceHelpOpen, questLhHelpOpen;
         bool optionsOpen;
         int renderTarget;
-        string renderMonitorId;
         string gameRestartPending;
         DateTime gameRestartUntil;
 
         public static readonly string[][] Pages = {
             new[] { "stats", "STATS" }, new[] { "overlay", "OVERLAY" }, new[] { "devices", "DEVICES" },
-            new[] { "tracking", "TRACKING" }, new[] { "playspace", "PLAYSPACE" }, new[] { "chat", "CHAT" }, new[] { "vrchat", "VRCHAT" }, new[] { "games", "GAMES" }, new[] { "discord", "DISCORD" }, new[] { "streaming", "STREAM" },
+            new[] { "tracking", "TRACKING" }, new[] { "playspace", "PLAYSPACE" }, new[] { "chat", "CHAT" }, new[] { "vrchat", "VRCHAT" }, new[] { "games", "GAMES" }, new[] { "discord", "DISCORD" }, new[] { "streaming", "STREAM" }, new[] { "desktop", "DESKTOP" },
             new[] { "rendering", "OVERLAY RENDERING" }, new[] { "input", "INPUT" } };
+        static readonly string[] AllPageKeys = Array.ConvertAll(Pages, page => page[0]);
         public string Page = "stats";
         internal const string RosterSelectAction = "dash:vrc:roster:select:";
         internal const string RosterPlayerAction = "dash:vrc:roster:action:";
         internal bool RosterOpen { get { return Page == "vrchat" && openMenu == "roster"; } }
+        internal const string GameMenuCloseAction = "gamemenu:close";
+
+        internal void CloseRoster()
+        {
+            if (!RosterOpen) return;
+            BlurText();
+            ResetPanelInput();
+            openMenu = null; menuOffset = 0; menuScrollRemainder = 0;
+            rosterConfirmation.Clear();
+            Dirty = true;
+        }
 
         internal void OpenRoster()
         {
@@ -282,13 +296,13 @@ namespace OscStats
             if (dragSlider == null || !sliderRects.TryGetValue(dragSlider, out r)) return;
             bool streaming = dragSlider.StartsWith("stream:", StringComparison.Ordinal);
             bool rotation = dragSlider.StartsWith(RotationSliderPrefix, StringComparison.Ordinal);
-            bool desktopBudget = dragSlider.StartsWith("desktopbudget:", StringComparison.Ordinal);
             int rotationRange = rotation ? VrKeyboard.RotationRange(dragSlider[RotationSliderPrefix.Length] - '0') : 0;
             int steps = streaming ? StreamSteps(Array.IndexOf(StreamAxes, dragSlider.Substring(7))) :
                 rotation ? rotationRange * 2 : dragSlider == "vrcheight" ? Config.VrcHeightSteps : dragSlider == "standingheight" ? 200 :
                 dragSlider == "flooroffset" ? 400 : dragSlider == "input:scale" ? VrKeyboard.MaxScale - VrKeyboard.MinScale :
                 dragSlider == "space:sens" ? Config.DragSensitivitySteps : dragSlider == "desktopfps" ? desktopFpsSteps :
-                dragSlider == "vrcidle" ? VrcIdleSteps : dragSlider == "vrcwake" ? 115 : dragSlider == "vrcresolution" ? SleepResolutionSteps : desktopBudget ? 999 : 100;
+                dragSlider == "vrcidle" ? VrcIdleSteps : dragSlider == "vrcwake" ? 115 : dragSlider == "vrcresolution" ? SleepResolutionSteps :
+                dragSlider == "desktopwidth" ? DesktopWidthSteps : dragSlider == "desktopopacity" || dragSlider == "desktoptransparency" ? 80 : 100;
             int v = (int)Math.Round(Math.Max(0, Math.Min(1, (x - r.X) / r.Width)) * steps);
             KeyValuePair<int, DateTime> cur;
             if (sliderOverride.TryGetValue(dragSlider, out cur) && cur.Key == v) return;
@@ -300,7 +314,10 @@ namespace OscStats
                 dragSlider == "input:scale" ? "dash:input:scaleset:" + (VrKeyboard.MinScale + v) :
                 dragSlider == "space:sens" ? "dash:number:space:sens:" + (Config.MinDragSensitivity + v * Config.DragSensitivityStep).ToString("0.00", CultureInfo.InvariantCulture) :
                 dragSlider == "desktopfps" ? "dash:render:desktopfps:" + (v + 30) :
-                desktopBudget ? "dash:render:" + dragSlider + ":" + v :
+                dragSlider == "desktopwidth" ? "dash:render:desktop:width:" + DesktopWidthAt(v).ToString("0.00", CultureInfo.InvariantCulture) :
+                dragSlider == "desktopcurve" ? "dash:render:desktop:curve:" + v :
+                dragSlider == "desktopopacity" ? "dash:render:desktop:opacity:" + (v + 20) :
+                dragSlider == "desktoptransparency" ? "dash:render:desktop:opacity:" + (100 - v) :
                 dragSlider == "vrcidle" ? "dash:vrc:automation:idle:" + (Config.MinVrcIdleSeconds + v * Config.VrcIdleStepSeconds) :
                 dragSlider == "vrcwake" ? "dash:vrc:automation:wake:" + (v + 5) :
                 dragSlider == "vrcresolution" ? "dash:vrc:automation:resolution:" + (Config.MinSleepResolution + v) :
@@ -384,9 +401,14 @@ namespace OscStats
                 openMenu = null;
                 lock (Actions) Actions.Enqueue(a);
             }
-            else if (a != null && a == pressed && a.StartsWith("page:")) { Page = a.Substring(5); openMenu = null; gameRestartPending = null; }
+            else if (a != null && a == pressed && a.StartsWith("page:", StringComparison.Ordinal))
+            {
+                Page = a.Substring(5);
+                openMenu = null;
+                gameRestartPending = null;
+            }
             else if (a != null && a == pressed && (a.StartsWith("dash:render:select:", StringComparison.Ordinal) ||
-                a.StartsWith("dash:render:monitor:", StringComparison.Ordinal)))
+                a.StartsWith("dash:render:desktop:origin:", StringComparison.Ordinal)))
             {
                 openMenu = null;
                 lock (Actions) Actions.Enqueue(a);
@@ -394,11 +416,6 @@ namespace OscStats
             else if (a != null && a == pressed && a.StartsWith("renderTarget:", StringComparison.Ordinal))
             {
                 renderTarget = int.Parse(a.Substring("renderTarget:".Length), CultureInfo.InvariantCulture);
-                openMenu = null;
-            }
-            else if (a != null && a == pressed && a.StartsWith("renderMonitor:", StringComparison.Ordinal))
-            {
-                renderMonitorId = Uri.UnescapeDataString(a.Substring("renderMonitor:".Length));
                 openMenu = null;
             }
             else if (a != null && a == pressed && VrGames.IsGameRestart(a))
@@ -472,6 +489,8 @@ namespace OscStats
             }
             else if (a == "space-help" && a == pressed) spaceHelpOpen = true;
             else if (a == "space-help-close" && a == pressed) spaceHelpOpen = false;
+            else if (a == "lhsync-help" && a == pressed) questLhHelpOpen = true;
+            else if (a == "lhsync-help-close" && a == pressed) questLhHelpOpen = false;
             else if (a != null && a == pressed && a.StartsWith("maintenance:", StringComparison.Ordinal))
             {
                 string choice = a.Substring(12);
@@ -541,6 +560,7 @@ namespace OscStats
                     if (focusedText.SelectExisting) focusedText.Commit = null;
                     BlurText(); return;
                 case "enter": BlurText(); return;
+                case "win": return;   // only types into Windows (the VR desktop)
                 case "tab":
                     TextField next = null, first = null;
                     foreach (TextField field in textFields.Values)
@@ -567,7 +587,29 @@ namespace OscStats
                 default:
                     if (repeatText == null && (keyboardCtrl || KeyboardModifierDown("ctrl")))
                     {
-                        if (key.Label == "a") selectAll = true;
+                        string shortcut = (key.Label ?? "").ToLowerInvariant();
+                        if (shortcut == "a") selectAll = true;
+                        // Windows clipboard: copy / cut the whole field (there's no partial selection), paste at the caret
+                        else if (shortcut == "c" || shortcut == "x")
+                        {
+                            if (text.Length > 0 && WindowsClipboard.SetText(text) && shortcut == "x")
+                                SetKeyboardValue("", 0);
+                            selectAll = false;
+                        }
+                        else if (shortcut == "v")
+                        {
+                            string pasted = WindowsClipboard.GetText();
+                            if (!string.IsNullOrEmpty(pasted))
+                            {
+                                pasted = pasted.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ');
+                                int at = selectAll ? 0 : caret;
+                                string before = selectAll ? "" : text.Substring(0, caret), after = selectAll ? "" : text.Substring(caret);
+                                int room = Math.Max(0, focusedText.Limit - before.Length - after.Length);
+                                if (pasted.Length > room) pasted = pasted.Substring(0, room);
+                                SetKeyboardValue(before + pasted + after, at + pasted.Length);
+                                selectAll = false;
+                            }
+                        }
                         keyboardCtrl = false;
                         break;
                     }
@@ -738,8 +780,17 @@ namespace OscStats
             hits.Clear();
             textFields.Clear();
             if (!SpatialKeyboard) keyboardKeys.Clear();
-            var bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(bmp))
+            // Overlay rendering → "Instance players menu": resolution scale and antialiasing.
+            // Hit areas stay in W × H units (the overlay's mouse scale), only the texture changes size.
+            OverlayRenderProfile rendering = s.OverlayProfiles != null && s.OverlayProfiles.Length > OverlayRenderProfile.InstancePlayers
+                ? s.OverlayProfiles[OverlayRenderProfile.InstancePlayers] : new OverlayRenderProfile(100, 0);
+            Bitmap bmp = OverlayTexture.RenderRaster(W, H, rendering.Resolution, rendering.Samples, g => PaintInGameRoster(g, s));
+            Dirty = false;
+            return bmp;
+        }
+
+        void PaintInGameRoster(Graphics g, DashState s)
+        {
             using (var section = new Font("Segoe UI Semibold", 22f, GraphicsUnit.Pixel))
             using (var body = new Font("Segoe UI", 24f, GraphicsUnit.Pixel))
             using (var small = new Font("Segoe UI", 19f, GraphicsUnit.Pixel))
@@ -757,18 +808,33 @@ namespace OscStats
                 if (focusedText != null && !SpatialKeyboard) RenderKeyboard(g, s, small, pill);
                 g.DrawPath(edge, outline);
             }
-            Dirty = false;
-            return bmp;
         }
 
-        public Bitmap Render(DashState s)
+        internal Bitmap Render(DashState s, OverlayRenderProfile? profile = null)
         {
             UseColors(s);
             hits.Clear();
             textFields.Clear();
             if (!SpatialKeyboard) keyboardKeys.Clear();
+            // A render profile (Overlay rendering → "OSC Stats menu panel") scales the texture and adds antialiasing.
+            // Hit areas stay in W × H units, which is the overlay's mouse scale.
+            Bitmap bmp = profile.HasValue && (profile.Value.Resolution != 100 || profile.Value.Samples > 1)
+                ? OverlayTexture.RenderRaster(W, H, profile.Value.Resolution, profile.Value.Samples, g => PaintDashboard(g, s))
+                : PaintNative(s);
+            Dirty = false;
+            return bmp;
+        }
+
+        Bitmap PaintNative(DashState s)
+        {
             Bitmap bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb);
-            using (Graphics g = Graphics.FromImage(bmp))
+            using (Graphics g = Graphics.FromImage(bmp)) PaintDashboard(g, s);
+            return bmp;
+        }
+
+        void PaintDashboard(Graphics g, DashState s)
+        {
+            Matrix baseTransform = g.Transform;   // keeps the render scale when sections reset their offset
             using (Font title = new Font("Segoe UI Semibold", 30f, GraphicsUnit.Pixel))
             using (Font section = new Font("Segoe UI Semibold", 22f, GraphicsUnit.Pixel))
             using (Font body = new Font("Segoe UI", 24f, GraphicsUnit.Pixel))
@@ -796,14 +862,34 @@ namespace OscStats
                 FillRound(g, qr, 12, armed ? Danger : (qh ? CardHover : Bg), armed || qh ? Danger : Border);
                 Center(g, qt, pill, armed ? Text : Danger, qr);
                 AddHit(qr, armed ? "quit" : "arm-quit");
+                float headerRight = qr.Left;
                 DrawOptionsGear(g, gear);
                 var discord = new RectangleF(107, 11, 40, 29);
                 FillRound(g, discord, 8, Hover(discord) ? CardHover : Card, Hover(discord) ? Accent : Border);
                 g.DrawImage(discordSymbol, new RectangleF(discord.X + 9, discord.Y + 6, 22, 22f * discordSymbol.Height / discordSymbol.Width));
                 AddHit(discord, "dash:community");
-                Button(g, small, new RectangleF(155, 13, 153, 25), "Instance Players", RosterOpen, "roster:open");
+                var world = new RectangleF(155, 11, 40, 29);
+                FillRound(g, world, 8, RosterOpen ? AccentDim : Hover(world) ? CardHover : Card, Hover(world) || RosterOpen ? Accent : Border);
+                var globe = new RectangleF(world.X + 11, world.Y + 5, 18, 18);
+                using (var outlinePen = new Pen(Accent, 1.6f))
+                {
+                    g.DrawEllipse(outlinePen, globe);
+                    g.DrawEllipse(outlinePen, globe.X + 5, globe.Y, globe.Width - 10, globe.Height);
+                    g.DrawLine(outlinePen, globe.Left + 1, globe.Y + globe.Height / 2, globe.Right - 1, globe.Y + globe.Height / 2);
+                }
+                AddHit(world, "roster:open");
+                if (VrDesktop.Available)
+                {
+                    // Monitor icon next to Instance Players: swaps this panel to the VR desktop and back
+                    // (the desktop toolbar shows the same icon, lit, as its "Menu" button).
+                    var screenButton = new RectangleF(world.Right + 8, world.Y, 40, 29);
+                    bool screenHover = Hover(screenButton);
+                    FillRound(g, screenButton, 8, screenHover ? CardHover : Card, screenHover ? Accent : Border);
+                    VrDesktop.DrawMonitorGlyph(g, new RectangleF(screenButton.X + 10, screenButton.Y + 5, 20, 18), Accent);
+                    AddHit(screenButton, "desktop:view");
+                }
                 const float headerInfoX = 326;
-                float headerInfoWidth = qr.Left - headerInfoX - 18;
+                float headerInfoWidth = headerRight - headerInfoX - 18;
                 using (var singleLine = new StringFormat { FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter })
                 {
                     string usage = "CPU " + DashState.ResourceValue(s.AppCpu, false) + "   ·   GPU " + DashState.ResourceValue(s.AppGpu, false) +
@@ -814,26 +900,32 @@ namespace OscStats
                     g.DrawString(status, small, Brush(Muted), new RectangleF(headerInfoX, 51, headerInfoWidth, 25), singleLine);
                 }
 
-                // tab row: one per tab of the window
-                string[] keys = TabOrder.Resolve(s.PreferredTabs, Array.ConvertAll(Pages, page => page[0]));
+                // Keep the saved order as game-specific tabs appear or disappear.
+                string[] keys = TabOrder.Resolve(s.PreferredTabs, AllPageKeys);
                 string[][] pages = Array.ConvertAll(keys, key => Array.Find(Pages, page => page[0] == key));
-                float[] tabWidths = new float[pages.Length];
-                float extraWidth = W - 72 - 10 * (pages.Length - 1);
-                for (int i = 0; i < Pages.Length; i++)
+                const float tabGap = 6;
+                using (var tabFont = new Font(pill.FontFamily, 14, pill.Style, GraphicsUnit.Pixel))
+                using (var tabFormat = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center,
+                    FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter })
                 {
-                    tabWidths[i] = g.MeasureString(pages[i][1], pill).Width;
-                    extraWidth -= tabWidths[i];
-                }
-                float tabX = 36;
-                for (int i = 0; i < Pages.Length; i++)
-                {
-                    float width = tabWidths[i] + extraWidth / Pages.Length;
-                    RectangleF tr = new RectangleF(tabX, 92, width, 46);
-                    bool on = Page == pages[i][0];
-                    FillRound(g, tr, 12, on ? AccentDim : (Hover(tr) ? CardHover : Bg), on ? Accent : Border);
-                    Center(g, pages[i][1], pill, on ? Accent : Muted, tr);
-                    AddHit(tr, "page:" + pages[i][0]);
-                    tabX += width + 10;
+                    float[] tabWidths = new float[pages.Length];
+                    float extraWidth = W - 72 - tabGap * (pages.Length - 1);
+                    for (int i = 0; i < pages.Length; i++)
+                    {
+                        tabWidths[i] = g.MeasureString(pages[i][1], tabFont).Width;
+                        extraWidth -= tabWidths[i];
+                    }
+                    float tabX = 36;
+                    for (int i = 0; i < pages.Length; i++)
+                    {
+                        float width = tabWidths[i] + extraWidth / pages.Length;
+                        RectangleF tr = new RectangleF(tabX, 92, width, 46);
+                        bool on = Page == pages[i][0];
+                        FillRound(g, tr, 12, on ? AccentDim : (Hover(tr) ? CardHover : Bg), on ? Accent : Border);
+                        g.DrawString(pages[i][1], tabFont, Brush(on ? Accent : Muted), tr, tabFormat);
+                        AddHit(tr, "page:" + pages[i][0]);
+                        tabX += width + tabGap;
+                    }
                 }
 
                 // The Options popup covers the page content.
@@ -854,17 +946,20 @@ namespace OscStats
                         case "discord": RenderDiscord(g, s, section, body, small, pill); break;
                         case "input": RenderInput(g, s, section, body, small, pill); break;
                         case "streaming": RenderStreaming(g, s, section, body, small, pill); break;
+                        case "desktop": RenderDesktopTab(g, s, section, body, small, pill); break;
                         default: RenderStats(g, s, section, body, small, pill); break;
                     }
-                    g.ResetTransform();
+                    g.Transform = baseTransform;
                     oy = 0;
                 }
                 if (focusedText != null)
                 {
-                    if (!textFields.ContainsKey(focusedText.Id) || optionsOpen || spaceHelpOpen || maintenancePrompt.HasValue || s.UpdatePrompt) BlurText();
+                    if (!textFields.ContainsKey(focusedText.Id) || optionsOpen || spaceHelpOpen || questLhHelpOpen || maintenancePrompt.HasValue || s.UpdatePrompt) BlurText();
                     else if (!SpatialKeyboard) RenderKeyboard(g, s, small, pill);
                 }
                 if (spaceHelpOpen) RenderSpaceHelp(g, section, body, small, pill);
+                if (questLhHelpOpen && s.QuestLhSync) RenderQuestLhHelp(g, section, small, pill);
+                else questLhHelpOpen = false;
                 if (optionsOpen)
                 {
                     hits.Clear();
@@ -877,7 +972,7 @@ namespace OscStats
                     oy = ContentY;
                     g.TranslateTransform(0, ContentY);
                     RenderOptions(g, s, section, body, small, pill);
-                    g.ResetTransform();
+                    g.Transform = baseTransform;
                     oy = 0;
                     AddHit(dialog, "options:panel");
                     AddHit(new RectangleF(0, 0, W, H), "options:close");
@@ -888,8 +983,7 @@ namespace OscStats
                 using (var edge = new Pen(Theme.Mix(Card, Accent, 0.70), 4))
                     g.DrawPath(edge, outline);
             }
-            Dirty = false;
-            return bmp;
+            baseTransform.Dispose();
         }
 
         static RectangleF LeftCard { get { return new RectangleF(36, 104, 600, 620); } }
@@ -908,21 +1002,35 @@ namespace OscStats
             bool keyboard = renderTarget == OverlayRenderProfile.Keyboard;
             bool desktop = renderTarget == OverlayRenderProfile.Desktop;
             OverlayRenderProfile profile = s.OverlayProfiles[renderTarget];
-            string[] resolutions = keyboard ? VrKeyboard.ResolutionLabels(s.KeyboardLayout) :
-                desktop ? Array.ConvertAll(VrKeyboard.RenderScales, pct => MonitorRenderSettings.ScaleLabel(new Size(W, H), pct)) : OverlayRenderProfile.PercentNames;
+            string[] resolutions = keyboard ? VrKeyboard.ResolutionLabels(s.KeyboardLayout) : OverlayRenderProfile.PercentNames;
             int resolution = Array.IndexOf(VrKeyboard.RenderScales, keyboard ? s.OverlayRenderScale : profile.Resolution);
             int samples = Array.IndexOf(VrKeyboard.AntialiasingLevels, keyboard ? s.OverlayAntialiasing : profile.Samples);
             RectangleF resolutionField = new RectangleF(x, y + 129, width, 42);
             RectangleF aaField = new RectangleF(x, y + 213, width, 42);
-            g.DrawString(desktop ? "DEFAULT VR OUTPUT · 100% = 1280 × 812" :
+            g.DrawString(desktop ? "RESOLUTION" :
                 keyboard ? "RENDER RESOLUTION · CURRENT KEYBOARD LAYOUT" : "RESOLUTION SCALE · % OF BASE TEXTURE", small, Brush(Muted), x, y + 105);
-            Button(g, pill, resolutionField, resolutions[resolution] + " ▾", false, "menu:renderresolution");
             g.DrawString("ANTIALIASING", small, Brush(Muted), x, y + 189);
-            Button(g, pill, aaField, VrKeyboard.AntialiasingNames[samples] + " ▾", false, "menu:renderaa");
+            if (desktop)
+            {
+                // the desktop goes to SteamVR as captured: each monitor at its own resolution, no rescaling
+                Button(g, pill, resolutionField, "NATIVE · CAPTURED ON THE GPU", false, "", false);
+                Button(g, pill, aaField, "OFF · NOT NEEDED AT NATIVE SIZE", false, "", false);
+            }
+            else
+            {
+                Button(g, pill, resolutionField, resolutions[resolution] + " ▾", false, "menu:renderresolution");
+                Button(g, pill, aaField, VrKeyboard.AntialiasingNames[samples] + " ▾", false, "menu:renderaa");
+            }
             if (keyboard)
             {
                 SwitchRow(g, body, card, y + 269, "Latency reduction", s.OverlayLowLatency, "dash:render:latency", 54);
                 g.DrawString("Polls keyboard input more often while it is open.", small, Brush(Muted), x, y + 327);
+            }
+            bool keybindMenu = renderTarget == OverlayRenderProfile.Menu || renderTarget == OverlayRenderProfile.InstancePlayers;
+            if (keybindMenu)
+            {
+                SwitchRow(g, body, card, y + 269, "Keybind menus at 60 FPS", s.MenuPanels60Fps, "dash:render:menu60", 54);
+                g.DrawString(s.MenuPanels60Fps ? "Menus opened by keybinds run at 60 FPS." : "Menus opened by keybinds run at 30 FPS.", small, Brush(Muted), x, y + 327);
             }
             if (desktop)
             {
@@ -931,23 +1039,19 @@ namespace OscStats
                 g.DrawString("DESKTOP REFRESH RATE · " + (fps + 30) + " FPS", small, Brush(Text), x, y + 276);
                 DrawHeightRail(g, new RectangleF(x, y + 306, width, 34), "desktopfps", fps / (float)desktopFpsSteps, true, 0);
                 SwitchRow(g, body, card, y + 354, "Prioritize desktop rendering", s.DesktopRenderBoost, "dash:render:desktopboost", 52);
-                Button(g, pill, new RectangleF(x, y + 420, width, 42), openMenu == "renderbudgets" ? "MONITOR AND UPSCALER SETTINGS" :
-                    "CPU, GPU, VRAM AND RAM BUDGETS", false, "menu:renderbudgets");
             }
-            float frameGenY = y + (desktop ? 478 : keyboard ? 381 : 280);
+            float frameGenY = y + (desktop ? 420 : keyboard || keybindMenu ? 381 : 280);
             g.DrawString("FRAME GEN", small, Brush(Muted), x, frameGenY);
             Button(g, pill, new RectangleF(x, frameGenY + 24, width, 42), "OFF · UNAVAILABLE ON THIS OVERLAY", false, "", false);
-            if (desktop && !VrDesktop.Available)
-                g.DrawString("Desktop capture is temporarily disabled.", small, Brush(Muted), x, y + 553);
-
             x = reference.X + 24;
             float referenceWidth = reference.Width - 48;
-            if (desktop && openMenu == "renderbudgets")
+            if (desktop)
             {
-                RenderDesktopBudgets(g, s, title, small, x, y, referenceWidth);
+                RenderDesktopLook(g, s, title, small, pill, x, y, referenceWidth);
+                if (openMenu == "rendertarget") RenderOverlayChoices(g, pill, targetField, OverlayRenderProfile.Labels, renderTarget, "renderTarget:");
                 return;
             }
-            float providerY = desktop ? y + 305 : y;
+            float providerY = y;
             g.DrawString("UPSCALER PREFERENCE", title, Brush(Text), x, providerY);
             RectangleF providerField = new RectangleF(x, providerY + 42, referenceWidth, 42);
             RectangleF versionField = new RectangleF(x, providerY + 125, referenceWidth, 42);
@@ -963,8 +1067,6 @@ namespace OscStats
                 : "DLSS and FSR require game frame data. The overlay saves your choice for future support.";
             g.DrawString(rendererNote, small, Brush(Muted), new RectangleF(x, providerY + 214, referenceWidth, 67));
 
-            if (desktop) RenderMonitorResolution(g, s, title, small, pill, x, y, referenceWidth, profile.Resolution);
-            else
             {
                 g.DrawString("OPTISCALER RENDER TYPES", title, Brush(Text), x, y + 291);
                 string[] headings = { "SUPER RESOLUTION", "FRAME GEN", "LATENCY REDUCTION" };
@@ -984,74 +1086,62 @@ namespace OscStats
                 "dash:render:select:version:" + renderTarget + ":" + profile.Upscaler + ":");
         }
 
-        void RenderDesktopBudgets(Graphics g, DashState s, Font title, Font small, float x, float y, float width)
+        internal const int DesktopWidthSteps = 72;   // 0.40 m to 4.00 m in 5 cm steps
+        internal static double DesktopWidthAt(int step) { return VrDesktop.MinWidth + step * 0.05; }
+
+        // Rendering > Desktop environment: how the desktop looks in game (size, curve, opacity, position).
+        void RenderDesktopLook(Graphics g, DashState s, Font title, Font small, Font pill, float x, float y, float width)
         {
-            g.DrawString("DESKTOP RESOURCE BUDGETS", title, Brush(Text), x, y);
-            g.DrawString("100% keeps the normal rendering behavior.", small, Brush(Muted), x, y + 38);
-            string[] detail = { "Target share of one logical CPU core", "Uses OSC Stats’ GPU usage to pace capture",
-                "Share of video memory for desktop textures", "Share of system RAM for desktop buffers" };
-            for (int i = 0; i < DesktopResourceBudgets.Keys.Length; i++)
-            {
-                float row = y + 84 + i * 111;
-                string key = "desktopbudget:" + DesktopResourceBudgets.Keys[i];
-                int amount = SliderValue(key, (int)Math.Round(s.DesktopBudgets[i] * 10) - 1);
-                g.DrawString(DesktopResourceBudgets.Labels[i] + " · " + ((amount + 1) / 10.0).ToString("0.#") + "%", title, Brush(Text), x, row);
-                g.DrawString(detail[i], small, Brush(Muted), x, row + 33);
-                DrawHeightRail(g, new RectangleF(x, row + 57, width, 38), key, amount / 999f, true, 0);
-            }
+            g.DrawString("LOOK", title, Brush(Text), x, y);
+            int widthStep = SliderValue("desktopwidth", (int)Math.Round((s.DesktopWidth - VrDesktop.MinWidth) / 0.05));
+            int curve = SliderValue("desktopcurve", (int)Math.Round(s.DesktopCurvature));
+            int transparency = SliderValue("desktoptransparency", 100 - (int)Math.Round(s.DesktopOpacity));
+            g.DrawString("SIZE · " + DesktopWidthAt(widthStep).ToString("0.00", CultureInfo.InvariantCulture) + " M WIDE", small, Brush(Text), x, y + 46);
+            DrawHeightRail(g, new RectangleF(x, y + 72, width, 34), "desktopwidth", widthStep / (float)DesktopWidthSteps, true, 0);
+            g.DrawString("CURVATURE · " + curve + "%", small, Brush(Text), x, y + 126);
+            DrawHeightRail(g, new RectangleF(x, y + 152, width, 34), "desktopcurve", curve / 100f, true, 0);
+            g.DrawString("TRANSPARENCY · " + transparency + "%", small, Brush(Text), x, y + 206);
+            DrawHeightRail(g, new RectangleF(x, y + 232, width, 34), "desktoptransparency", transparency / 80f, true, 0);
+            g.DrawString("POSITION", small, Brush(Muted), x, y + 290);
+            var originField = new RectangleF(x, y + 314, width, 42);
+            int origin = Math.Max(0, Math.Min(DesktopOrigins.Names.Length - 1, s.DesktopOrigin));
+            Button(g, pill, originField, DesktopOrigins.Names[origin] + " ▾", false, "menu:desktoporigin");
+            g.DrawString("Open it in game with the Open desktop keybind. Here in the dashboard, the monitor icon next to " +
+                "the instance button swaps this tab between the menu and the desktop. Point and pull the trigger to click; " +
+                "the toolbar switches monitors, opens the keyboard and moves or resizes the desktop.",
+                small, Brush(Muted), new RectangleF(x, y + 376, width, 140));
+            if (openMenu == "desktoporigin")
+                RenderOverlayChoices(g, pill, originField, DesktopOrigins.Names, origin, "dash:render:desktop:origin:");
         }
 
-        void RenderMonitorResolution(Graphics g, DashState s, Font title, Font small, Font pill, float x, float y, float width, int outputDefault)
+        // Desktop tab: everything about the VR desktop in one place.
+        void RenderDesktopTab(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
         {
-            g.DrawString("MONITOR", title, Brush(Text), x, y);
-            if (s.DesktopRenderDisplays.Length == 0)
-            {
-                g.DrawString("No displays detected", small, Brush(Muted), x, y + 44);
-                return;
-            }
-            DesktopDisplay display = Array.Find(s.DesktopRenderDisplays, d => d.Id == renderMonitorId) ?? s.DesktopRenderDisplays[0];
-            MonitorRenderSettings settings;
-            s.DesktopMonitorRendering.TryGetValue(display.Id, out settings);
-            bool all = display.Id == MonitorRenderSettings.All;
-            string[] captures = MonitorRenderSettings.CaptureLabels(display.Size, all);
-            string[] outputs = MonitorRenderSettings.OutputLabels(outputDefault);
-            int capture = Array.IndexOf(MonitorRenderSettings.Inputs, settings.Capture);
-            int output = Array.IndexOf(MonitorRenderSettings.Outputs, settings.Output);
-            var monitorField = new RectangleF(x, y + 41, width, 42);
-            var captureField = new RectangleF(x, y + 125, width, 42);
-            var outputField = new RectangleF(x, y + 209, width, 42);
-            Button(g, pill, monitorField, display.Name + " ▾", false, "menu:renderdisplay");
-            g.DrawString(all ? "DEFAULT CAPTURE RESOLUTION PER DISPLAY" : "CAPTURE RESOLUTION · % OF MONITOR", small, Brush(Muted), x, y + 101);
-            Button(g, pill, captureField, captures[capture] + " ▾", false, "menu:rendercapture");
-            g.DrawString("VR OUTPUT RESOLUTION · % OF 1280 × 812", small, Brush(Muted), x, y + 185);
-            Button(g, pill, outputField, outputs[output] + " ▾", false, "menu:renderoutput");
-            string id = Uri.EscapeDataString(display.Id);
-            if (openMenu == "renderdisplay")
-                RenderMonitorDropdown(g, pill, monitorField, s.DesktopRenderDisplays, display.Id);
-            else if (openMenu == "rendercapture")
-                RenderOverlayChoices(g, pill, captureField, captures, capture, "dash:render:monitor:capture:" + id + ":", MonitorRenderSettings.Inputs);
-            else if (openMenu == "renderoutput")
-                RenderOverlayChoices(g, pill, outputField, outputs, output, "dash:render:monitor:output:" + id + ":", MonitorRenderSettings.Outputs);
+            sliderRects.Clear();
+            RectangleF card = LeftCard, right = RightCard;
+            FillRound(g, card, 18, Card, Border);
+            FillRound(g, right, 18, Card, Border);
+            float x = card.X + 24, y = card.Y + 22, width = card.Width - 48;
+            g.DrawString("DESKTOP", section, Brush(Text), x, y);
+            y += 48;
+            Button(g, pill, new RectangleF(x, y, width, 48), "SHOW THE DESKTOP HERE", true, "desktop:view");
+            y += 66;
+            desktopFpsSteps = DesktopTabMaxFps - 30;
+            int fps = Math.Min(desktopFpsSteps, SliderValue("desktopfps", Math.Max(0, Math.Min(DesktopTabMaxFps, s.DesktopFps) - 30)));
+            g.DrawString("FRAME RATE · " + (fps + 30) + " FPS", small, Brush(Text), x, y);
+            DrawHeightRail(g, new RectangleF(x, y + 26, width, 34), "desktopfps", fps / (float)desktopFpsSteps, true, 0);
+            g.DrawString("Most frames per second (30 to " + DesktopTabMaxFps + "); a frame is only sent when the screen changes.",
+                small, Brush(Muted), new RectangleF(x, y + 66, width, 44));
+            y += 118;
+            y = SwitchRow(g, body, card, y, "Open on desktop on startup", s.DesktopOpenOnStartup, "dash:desktop:startup", 52);
+            g.DrawString("The OSC Stats dashboard tab starts on the desktop instead of this menu.", small, Brush(Muted),
+                new RectangleF(x, y, width, 44));
+            y += 50;
+            SwitchRow(g, body, card, y, "Prioritize desktop rendering", s.DesktopRenderBoost, "dash:render:desktopboost", 52);
+            RenderDesktopLook(g, s, section, small, pill, right.X + 24, right.Y + 22, right.Width - 48);
         }
 
-        void RenderMonitorDropdown(Graphics g, Font font, RectangleF field, DesktopDisplay[] displays, string selected)
-        {
-            AddHitTop(new RectangleF(0, -ContentY, W, H), "menu:close");
-            int start = Math.Max(0, Math.Min(menuOffset, displays.Length - 1));
-            int visible = Math.Min(MenuPageSize, displays.Length - start);
-            bool paged = displays.Length > MenuPageSize;
-            var list = new RectangleF(field.X, field.Bottom + 4, field.Width, 12 + 44 * visible + (paged ? 43 : 0));
-            FillRound(g, list, 12, Card, Accent);
-            for (int i = 0; i < visible; i++)
-            {
-                DesktopDisplay display = displays[start + i];
-                MenuButton(g, font, new RectangleF(list.X + 6, list.Y + 6 + 44 * i, list.Width - 12, 40),
-                    (display.Id == selected ? "✓  " : "") + display.Name, "renderMonitor:" + Uri.EscapeDataString(display.Id));
-            }
-            if (start > 0) MenuButton(g, font, new RectangleF(list.X + 8, list.Bottom - 41, 140, 33), "Previous", "menupage:prev");
-            if (start + visible < displays.Length)
-                MenuButton(g, font, new RectangleF(list.Right - 148, list.Bottom - 41, 140, 33), "Next", "menupage:next");
-        }
+        const int DesktopTabMaxFps = 240;
 
         void RenderOverlayChoices(Graphics g, Font font, RectangleF field, string[] choices, int selected, string actionPrefix, int[] values = null)
         {
@@ -1075,10 +1165,17 @@ namespace OscStats
             g.DrawString(state.GameSteamVrRunning ? "Running" : "Stopped", small, Brush(Muted), lx, y + 34);
             GameRestartButton(g, pill, new RectangleF(lx, y + 70, left.Width - 48, 50), "RESTART STEAMVR",
                 VrGames.RestartSteamVr, !state.GamesBusy);
-            g.DrawString("If VRChat is open, OSC Stats reopens it and requests a rejoin to the current instance when available.",
-                small, Brush(Muted), new RectangleF(lx, y + 137, left.Width - 48, 78));
+            RectangleF steamVrInfo = new RectangleF(left.Right - 24 - 32, y + 222, 32, 32);
+            bool steamVrTip = Hover(steamVrInfo);
+            g.DrawString(steamVrTip
+                    ? "Located in SteamVR/bin/win64 (the folder with vrstartup.exe)."
+                    : "If VRChat is open, OSC Stats reopens it and requests a rejoin to the current instance when available.",
+                small, Brush(steamVrTip ? Text : Muted), new RectangleF(lx, y + 137, left.Width - 48, 78));
+            GamePathField(g, small, new RectangleF(lx, y + 218, left.Width - 48 - 44, 40), "steamvr", "SteamVR install folder (only if Restart can't open it)", state.GamesSteamVrPath);
+            using (Pen ip = new Pen(steamVrTip ? Accent : Muted, 2)) g.DrawEllipse(ip, steamVrInfo);
+            Center(g, "?", pill, steamVrTip ? Accent : Muted, steamVrInfo);
             g.DrawString(state.GamesStatus, body, Brush(state.GamesBusy ? Accent : Text),
-                new RectangleF(lx, y + 228, left.Width - 48, 160));
+                new RectangleF(lx, y + 278, left.Width - 48, 160));
 
             float width = (right.Width - 60) / 2;
             g.DrawString("VRCHAT", section, Brush(Text), rx, y);
@@ -1086,12 +1183,15 @@ namespace OscStats
             Button(g, pill, new RectangleF(rx, y + 70, width, 50), "LAUNCH", true, VrGames.StartVrChat, !state.GamesBusy && !state.GameVrChatRunning);
             GameRestartButton(g, pill, new RectangleF(rx + width + 12, y + 70, width, 50), "RESTART", VrGames.RestartVrChat,
                 !state.GamesBusy && state.GameVrChatRunning);
-            y += 180;
-            g.DrawString("BEAT SABER", section, Brush(Text), rx, y);
-            g.DrawString(state.GameBeatSaberRunning ? "Running" : "Stopped", small, Brush(Muted), rx, y + 34);
-            Button(g, pill, new RectangleF(rx, y + 70, width, 50), "LAUNCH", true, VrGames.StartBeatSaber, !state.GamesBusy && !state.GameBeatSaberRunning);
-            GameRestartButton(g, pill, new RectangleF(rx + width + 12, y + 70, width, 50), "RESTART", VrGames.RestartBeatSaber,
-                !state.GamesBusy && state.GameBeatSaberRunning);
+            GamePathField(g, small, new RectangleF(rx, y + 130, right.Width - 48, 40), "vrchat", "VRChat install folder (only if Launch can't open it)", state.GamesVrChatPath);
+        }
+
+        void GamePathField(Graphics g, Font font, RectangleF bounds, string game, string label, string value)
+        {
+            DrawTextField(g, font, bounds, "text:gamepath-" + game, label, value, 260, null, typed =>
+            {
+                lock (Actions) Actions.Enqueue("dash:games:path:" + game + ":" + Uri.EscapeDataString(typed.Trim()));
+            });
         }
 
         void GameRestartButton(Graphics g, Font font, RectangleF bounds, string caption, string action, bool enabled)
@@ -1372,7 +1472,7 @@ namespace OscStats
                     RectangleF rect = new RectangleF(panel.X + 12 + b.X * unit, panel.Y + 55 + header + b.Y * row,
                         b.Width * unit - 4 * scale, b.Height * row - 4 * scale);
                     string id = "keyboard:key:" + i++;
-                    bool enabled = key.Input != null;
+                    bool enabled = key.Input != null && (key.Input != "win" || desktopTyping != null);
                     bool active = (key.Input == "shift" && shift) || (key.Input == "caps" && keyboardCaps) || (key.Input == "ctrl" && ctrl);
                     Color fill = active ? Accent : enabled ? keyColor : CardHover;
                     FillRound(g, rect, 5 * scale, fill, enabled && (spatial ?
@@ -1399,6 +1499,24 @@ namespace OscStats
             RectangleF close = new RectangleF(panel.X + 210, panel.Bottom - 78, panel.Width - 420, 54);
             Button(g, pill, close, "GOT IT", true, "space-help-close");
             AddHitTop(new RectangleF(0, 0, W, H), "space-help-block"); AddHitTop(close, "space-help-close");
+        }
+
+        void RenderQuestLhHelp(Graphics g, Font section, Font small, Font pill)
+        {
+            using (SolidBrush shade = new SolidBrush(Color.FromArgb(210, 0, 0, 0))) g.FillRectangle(shade, 0, 0, W, H);
+            RectangleF panel = new RectangleF(230, 150, 820, 510);
+            FillRound(g, panel, 22, Card, Warn);
+            Center(g, "QUESTLHSYNC IS RUNNING", section, Warn, new RectangleF(panel.X + 30, panel.Y + 28, panel.Width - 60, 36));
+            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+                g.DrawString(Engine.QuestLhSyncNote, small, Brush(Text), new RectangleF(panel.X + 48, panel.Y + 92, panel.Width - 96, 315), wrap);
+            RectangleF close = new RectangleF(panel.X + 210, panel.Bottom - 78, panel.Width - 420, 54);
+            Button(g, pill, close, "GOT IT", true, "lhsync-help-close");
+            AddHitTop(new RectangleF(0, 0, W, H), "lhsync-help-block"); AddHitTop(close, "lhsync-help-close");
+        }
+
+        void QuestLhSyncHelpButton(Graphics g, Font pill, RectangleF card, float y)
+        {
+            Button(g, pill, new RectangleF(card.Right - 66, y - 5, 42, 38), "?", true, "lhsync-help");
         }
 
         void DecisionButton(Graphics g, Font font, RectangleF bounds, string label, string action, bool primary)
@@ -1512,7 +1630,8 @@ namespace OscStats
             RectangleF right = RightCard;
             FillRound(g, right, 18, Card, Border);
             g.DrawString("WHAT IT SHOWS", section, Brush(Muted), right.X + 24, right.Y + 18);
-            RectangleF pv = new RectangleF(right.X + 24, right.Y + 62, right.Width - 48, right.Height - 86);
+            RectangleF pv = new RectangleF(right.X + 24, right.Y + 62, right.Width - 48, right.Height - 150);
+            Button(g, pill, new RectangleF(pv.X, right.Bottom - 68, pv.Width, 44), "TEST ALL POPUPS", false, Engine.TestAllPopupsAction);
             FillRound(g, pv, 12, Color.FromArgb(16, 16, 24), Border);
             string text = s.OverlayPreview.Length == 0 ? "Nothing to show yet" : s.OverlayPreview;
             using (Font pf = new Font("Segoe UI Semibold", 20f, GraphicsUnit.Pixel))
@@ -1680,7 +1799,9 @@ namespace OscStats
             RectangleF right = RightCard;
             FillRound(g, right, 18, Card, Border);
             float ry = right.Y + 18;
-            g.DrawString("SPACE CALIBRATION", section, Brush(Muted), right.X + 24, ry); ry += 40;
+            g.DrawString("SPACE CALIBRATION", section, Brush(Muted), right.X + 24, ry);
+            if (s.QuestLhSync) QuestLhSyncHelpButton(g, pill, right, ry);
+            ry += 40;
             DrawCalibrationStatus(g, s.CalStatus, new RectangleF(right.X + 24, ry, right.Width - 48, 50), small, pill,
                 s.CalBusy || s.CalQuick, Accent);
             ry += 54;
@@ -1803,8 +1924,10 @@ namespace OscStats
             RectangleF left = LeftCard;
             FillRound(g, left, 18, Card, Border);
             float y = left.Y + 18;
-            g.DrawString("SPACE DRAG", section, Brush(Muted), left.X + 24, y); y += 40;
-            g.DrawString(s.SpStatus, body, Brush(s.SpStatus.StartsWith("Dragging") || s.SpStatus.StartsWith("Falling") ? Warn : Accent),
+            g.DrawString("SPACE DRAG", section, Brush(Muted), left.X + 24, y);
+            if (s.QuestLhSync) QuestLhSyncHelpButton(g, pill, left, y);
+            y += 40;
+            g.DrawString(s.SpStatus, s.SpStatus.Length > 40 ? small : body, Brush(s.SpStatus.StartsWith("Dragging") || s.SpStatus.StartsWith("Falling") ? Warn : Accent),
                          new RectangleF(left.X + 24, y, left.Width - 48, 48)); y += 48;
             y = SwitchRow(g, body, left, y, "Space drag", s.SpDrag, "dash:space:drag");
             int sensitivityStep = SliderValue("space:sens", (int)Math.Round((s.SpSens - Config.MinDragSensitivity) / Config.DragSensitivityStep));
@@ -1814,9 +1937,11 @@ namespace OscStats
             DrawHeightRail(g, new RectangleF(left.X + 24, y + 32, left.Width - 48, 32), "space:sens",
                 (float)sensitivityStep / Config.DragSensitivitySteps, true, 0);
             y += 72;
-            float leftHalf = (left.Width - 48 - 12) / 2;
-            Button(g, pill, new RectangleF(left.X + 24, y + 4, leftHalf, 52), "RESET SPACE", true, "space:reset");
-            Button(g, pill, new RectangleF(left.Right - 24 - leftHalf, y + 4, leftHalf, 52), "STEAMVR KEYBINDS", false, "bindings");
+            float quarter = (left.Width - 48 - 24) / 4;
+            Button(g, pill, new RectangleF(left.X + 24, y + 4, quarter, 52), "RESET", true, "space:reset");
+            Button(g, pill, new RectangleF(left.X + 32 + quarter, y + 4, quarter, 52), "RECENTER", false, "space:recenter");
+            Button(g, pill, new RectangleF(left.X + 40 + quarter * 2, y + 4, quarter, 52), "GO TO CENTER", false, "space:gocenter");
+            Button(g, pill, new RectangleF(left.X + 48 + quarter * 3, y + 4, quarter, 52), "KEYBINDS", false, "bindings");
             g.DrawString("Hold to drag. Release to stop.", small, Brush(Muted), left.X + 24, y + 61);
             y += 88;
             y = SwitchRow(g, body, left, y, "Hide the boundary", s.SpHideBoundary, "dash:space:hideboundary", 46);
@@ -1983,14 +2108,20 @@ namespace OscStats
             float ry = right.Y + 18;
             g.DrawString("POPUPS & PRESENCE", section, Brush(Muted), right.X + 24, ry); ry += 44;
             ry = SwitchRow(g, body, right, ry, "Discord popups in VR", s.DcPopups, "dash:dc:popups");
+            g.DrawString("POPUPS FROM", small, Brush(Muted), right.X + 24, ry + 12);
+            RectangleF sourceField = new RectangleF(right.X + 200, ry + 2, right.Width - 224, 40);
+            Button(g, pill, sourceField, PopupSources.Names[s.DcPopupSource].ToUpperInvariant() + " ▾", false, "menu:popupsource");
+            ry += 52;
             ry = SwitchRow(g, body, right, ry, "Show custom emotes", s.DcEmotes, "dash:dc:emotes");
             ry = SwitchRow(g, body, right, ry, "Rich Presence", s.DcRpc, "dash:dc:rpc");
             float actionHalf = (right.Width - 48 - 12) / 2;
             Button(g, pill, new RectangleF(right.X + 24, ry + 6, actionHalf, 58), "TEST POPUP", false, "test-popup");
-            Button(g, pill, new RectangleF(right.X + 36 + actionHalf, ry + 6, actionHalf, 58), "RECONNECT RPC", false, "discord:reset", s.DcVoiceEnabled);
+            Button(g, pill, new RectangleF(right.X + 36 + actionHalf, ry + 6, actionHalf, 58), "RECONNECT RPC", false, "discord:reset", s.DcVoiceEnabled || s.DcPopupSource == 2);
             ry += 80;
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 g.DrawString(s.DcPopupStatus, small, Brush(Muted), new RectangleF(right.X + 24, ry, right.Width - 48, right.Bottom - ry - 12), wrap);
+            if (openMenu == "popupsource")
+                RenderOverlayChoices(g, small, sourceField, PopupSources.Names, s.DcPopupSource, "dash:dc:source:");
         }
 
         // ---- VRCHAT: crash relaunch + avatar height (left), invites (right)
@@ -2018,33 +2149,54 @@ namespace OscStats
             Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 44), "REJOIN LAST INSTANCE", false, "vrc:rejoin");
             y += 62;
             g.DrawString("AVATAR HEIGHT", section, Brush(Muted), left.X + 24, y); y += 34;
-            y = SwitchRow(g, body, left, y, "Read avatar height", s.VcAvatar, "dash:vrc:avatar", 46);
-            using (Font big = new Font("Segoe UI Semibold", 33f, GraphicsUnit.Pixel))
-                g.DrawString(double.IsNaN(s.VcEye) ? "--" : s.VcEye.ToString("0.00") + " m", big, Brush(Accent), left.X + 24, y);
-            using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString("eye height · " + s.VcAvatarStatus, small, Brush(Muted), new RectangleF(left.X + 24, y + 45, left.Width - 48, 26), one);
+            float irlRow = y;
+            y = SwitchRow(g, body, left, y, "Use IRL height", s.VcIrlHeight, "dash:vrc:irlheight", 46);
+            RectangleF irlInfo = new RectangleF(left.X + 24 + g.MeasureString("Use IRL height", body).Width + 8, irlRow + 4, 32, 32);
+            using (Pen ip = new Pen(Muted, 2)) g.DrawEllipse(ip, irlInfo);
+            Center(g, "?", pill, Muted, irlInfo);
+            if (Hover(irlInfo))
+            {
+                using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+                    g.DrawString("VRChat's height is based on your eye view, so it comes out slightly off from your real height. Use IRL height takes a set amount off your calibrated height to make up for it.", small, Brush(Text), new RectangleF(left.X + 24, y, left.Width - 48, 70), wrap);
+            }
+            else
+            {
+                using (Font big = new Font("Segoe UI Semibold", 33f, GraphicsUnit.Pixel))
+                    g.DrawString(double.IsNaN(s.VcEye) ? "--" : s.VcEye.ToString("0.00") + " m", big, Brush(Accent), left.X + 24, y);
+                using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+                    g.DrawString("eye height · " + s.VcAvatarStatus, small, Brush(Muted), new RectangleF(left.X + 24, y + 45, left.Width - 48, 26), one);
+            }
             y += 73;
             // VRChat's native OSC endpoint uses target eye height in metres.
-            int hv = SliderValue("vrcheight", (int)Math.Round((s.VcHeightMeters - Config.MinVrcHeight) / 0.01));
+            bool irl = s.VcIrlHeight;   // IRL height drives the target: the slider is disabled
+            double baseMetres = irl && !double.IsNaN(s.VcIrlMeters) ? s.VcIrlMeters : s.VcHeightMeters;
+            int hv = irl ? (int)Math.Round((baseMetres - Config.MinVrcHeight) / 0.01) : SliderValue("vrcheight", (int)Math.Round((baseMetres - Config.MinVrcHeight) / 0.01));
             double shownMetres = Math.Round(Config.MinVrcHeight + Math.Max(0, Math.Min(Config.VrcHeightSteps, hv)) * 0.01, 2);
             float heightRow = y;
-            y = SwitchRow(g, body, left, y, "Enforce avatar height", s.VcHeightOn, "dash:vrc:heighton", 52);
-            DrawNumberField(g, pill, new RectangleF(left.Right - 218, heightRow + 7, 96, 34), "vrc:height", shownMetres, shownMetres.ToString("0.00") + " m", true);
+            y = SwitchRow(g, body, left, y, "Enforce avatar height", s.VcHeightOn || irl, irl ? null : "dash:vrc:heighton", 52);
+            if (irl)
+                using (StringFormat alignRight = new StringFormat { Alignment = StringAlignment.Far })
+                    g.DrawString(double.IsNaN(s.VcIrlMeters) ? "Needs height calibration" : shownMetres.ToString("0.00") + " m", pill, Brush(double.IsNaN(s.VcIrlMeters) ? Warn : Muted), new RectangleF(left.Right - 418, heightRow + 13, 296, 30), alignRight);
+            else
+                DrawNumberField(g, pill, new RectangleF(left.Right - 218, heightRow + 7, 96, 34), "vrc:height", shownMetres, shownMetres.ToString("0.00") + " m", true);
             // drag slider, like the Tracking page's
             RectangleF hit = new RectangleF(left.X + 24, y - 4, left.Width - 48, 48);
             RectangleF track = new RectangleF(hit.X + 14, hit.Y + hit.Height / 2 - 6, hit.Width - 28, 12);
             FillRound(g, track, 6, Off, Off);
             float fx = track.X + track.Width * hv / Config.VrcHeightSteps;
-            Color hc = s.VcHeightOn ? Accent : Muted;
+            Color hc = s.VcHeightOn && !irl ? Accent : Muted;
             if (hv > 0) FillRound(g, new RectangleF(track.X, track.Y, Math.Max(12, fx - track.X), track.Height), 6, hc, hc);
-            float kk = Hover(hit) || dragSlider == "vrcheight" ? 34 : 30;
-            using (SolidBrush b = new SolidBrush(Text)) g.FillEllipse(b, fx - kk / 2, track.Y + track.Height / 2 - kk / 2, kk, kk);
-            sliderRects["vrcheight"] = track;
-            AddHit(hit, "slider:vrcheight");
+            float kk = !irl && (Hover(hit) || dragSlider == "vrcheight") ? 34 : 30;
+            using (SolidBrush b = new SolidBrush(irl ? Muted : Text)) g.FillEllipse(b, fx - kk / 2, track.Y + track.Height / 2 - kk / 2, kk, kk);
+            if (!irl)
+            {
+                sliderRects["vrcheight"] = track;
+                AddHit(hit, "slider:vrcheight");
+            }
             y += 55;
             float heightActionWidth = (left.Width - 60) / 2;
             Button(g, pill, new RectangleF(left.X + 24, y, heightActionWidth, 44), "APPLY AVATAR HEIGHT", true,
-                "dash:vrc:heightapply:" + shownMetres.ToString("0.00", CultureInfo.InvariantCulture));
+                "dash:vrc:heightapply:" + shownMetres.ToString("0.00", CultureInfo.InvariantCulture), !irl);
             Button(g, pill, new RectangleF(left.X + 36 + heightActionWidth, y, heightActionWidth, 44), "OPEN VRCFACETRACKING", false, "dash:vrc:facetracking");
             g.DrawString(s.VcHeightStatus, small, Brush(Muted), new RectangleF(left.X + 24, y + 49, left.Width - 48, 28));
             g.DrawString(s.VrcFaceStatus, small, Brush(Muted), new RectangleF(left.X + 24, y + 77, left.Width - 48, 42));
@@ -2059,6 +2211,7 @@ namespace OscStats
             ry = SwitchRow(g, body, right, ry, "Auto invite (" + s.VcWhitelistCount + " on the list)", s.VcAutoInvite, "dash:vrc:autoinvite", 58);
             ry = SwitchRow(g, body, right, ry, "Ask for other invite requests", s.VcPromptInviteRequests, s.VcAutoInvite ? "dash:vrc:inviteprompt" : null, 48);
             ry = SwitchRow(g, body, right, ry, "Reply to others", s.VcReply, "dash:vrc:reply", 58);
+            ry = SwitchRow(g, body, right, ry, "Show incoming invite prompts", s.VcPromptInvites, "dash:vrc:invited", 46);
             RectangleF friendField = new RectangleF(right.X + 24, ry + 2, right.Width - 48, 48);
             bool friendsOpen = openMenu == "friends";
             FillRound(g, friendField, 10, Hover(friendField) || friendsOpen ? CardHover : Bg, friendsOpen ? Accent : Border);
@@ -2076,7 +2229,11 @@ namespace OscStats
                 "SLEEP AND EXIT AVATAR", false, "menu:vrcautomation");
             var accountMenu = new RectangleF(right.X + 24, ry + 118, right.Width - 48, 44);
             Button(g, pill, accountMenu, "SWITCH SAVED ACCOUNT", false, "menu:vrcaccounts", s.VcSavedAccounts.Length > 0);
-            Button(g, pill, new RectangleF(right.X + 24, ry + 174, right.Width - 48, 44), "INSTANCE PLAYERS", true, "menu:roster");
+            // INSTANCE PLAYERS with SWITCH TO DESKTOP beside it (the VR desktop; its toolbar's Menu button comes back here)
+            float instanceWidth = VrDesktop.Available ? (right.Width - 60) / 2 : right.Width - 48;
+            Button(g, pill, new RectangleF(right.X + 24, ry + 174, instanceWidth, 44), "INSTANCE PLAYERS", true, "menu:roster");
+            if (VrDesktop.Available)
+                Button(g, pill, new RectangleF(right.X + 36 + instanceWidth, ry + 174, instanceWidth, 44), "SWITCH TO DESKTOP", false, "desktop:view");
             if (openMenu == "vrcaccounts")
             {
                 AddHitTop(new RectangleF(0, -ContentY, W, H), "menu:close");
@@ -2372,20 +2529,38 @@ namespace OscStats
             float ry = right.Y + 18;
             g.DrawString("APPEARANCE", section, Brush(Muted), right.X + 24, ry); ry += 44;
             ry = SwitchRow(g, body, right, ry, "Light mode", s.LightTheme, s.LightTheme ? "dash:opt:theme:dark" : "dash:opt:theme:light");
-            const int wheelSize = 260;
+            const int wheelSize = 180;   // smaller so app maintenance and resource usage fit on the card
             RectangleF wheel = new RectangleF(right.X + (right.Width - wheelSize) / 2, ry, wheelSize, wheelSize);
             string accent = DrawColorWheel(g, wheel, s.ColAccent, "dash:opt:accent:", Accent);
-            ry += wheelSize + 14;
-            Center(g, accent.ToUpperInvariant(), pill, Text, new RectangleF(right.X + 24, ry, right.Width - 48, 34));
-            ry += 42;
-            Button(g, pill, new RectangleF(right.X + 24, ry, right.Width - 48, 56), "RESET COLORS", false, "dash:opt:colors:reset");
-            ry += 72;
+            ry += wheelSize + 8;
+            // the hex code is a text field: type #RRGGBB (or RGB) and press Enter
+            DrawTextField(g, pill, new RectangleF(right.X + (right.Width - 170) / 2, ry - 2, 170, 34), "text:accent-hex", "#RRGGBB",
+                accent.ToUpperInvariant(), 7, null, typed =>
+                {
+                    string hex = NormalizeHex(typed);
+                    if (hex != null) lock (Actions) Actions.Enqueue("dash:opt:accent:" + hex);
+                });
+            ry += 36;
+            Button(g, pill, new RectangleF(right.X + 24, ry, right.Width - 48, 44), "RESET COLORS", false, "dash:opt:colors:reset");
+            ry += 58;
             g.DrawString("APP MAINTENANCE", small, Brush(Muted), right.X + 24, ry);
-            ry += 28;
+            ry += 26;
             float width = (right.Width - 48 - 24) / 3;
             Button(g, pill, new RectangleF(right.X + 24, ry, width, 44), "REINSTALL", false, "maintenance:Reinstall");
             Button(g, pill, new RectangleF(right.X + 36 + width, ry, width, 44), "REPAIR", false, "maintenance:Repair");
             Button(g, pill, new RectangleF(right.X + 48 + width * 2, ry, width, 44), "UNINSTALL", false, "maintenance:Uninstall");
+            ry += 58;
+            g.DrawString("RESOURCE USAGE", small, Brush(Muted), right.X + 24, ry + 12);
+            int preset = DesktopResourceBudgets.PresetIndex(s.DesktopBudgets);
+            RectangleF presetField = new RectangleF(right.X + 220, ry, right.Width - 244, 44);
+            Button(g, pill, presetField, (preset < 0 ? "CUSTOM" : DesktopResourceBudgets.PresetNames[preset].ToUpperInvariant()) + " ▾", false, "menu:resourcepreset");
+            ry += 50;
+            using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+                g.DrawString(preset < 0 ? "Budgets set by hand in Overlay rendering" : "Max · " + DesktopResourceBudgets.PresetLimits(preset),
+                    small, Brush(Muted), new RectangleF(right.X + 24, ry, right.Width - 48, 26), one);
+            if (openMenu == "resourcepreset")
+                RenderOverlayChoices(g, small, new RectangleF(right.X + 24, presetField.Y, right.Width - 48, presetField.Height),
+                    DesktopResourceBudgets.PresetLabels(), preset, "dash:render:preset:");
         }
 
         void RenderStreaming(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
@@ -2730,6 +2905,16 @@ namespace OscStats
             float k = r.Height - 10;
             using (SolidBrush b = new SolidBrush(on ? Bg : Text))
                 g.FillEllipse(b, on ? r.Right - k - 5 : r.X + 5, r.Y + 5, k, k);
+        }
+
+        // "#1a2b3c", "1A2B3C" or "#abc" -> "#1A2B3C"; null if it isn't a color
+        static string NormalizeHex(string text)
+        {
+            string h = (text ?? "").Trim().TrimStart('#');
+            if (h.Length == 3) h = new string(new[] { h[0], h[0], h[1], h[1], h[2], h[2] });
+            if (h.Length != 6) return null;
+            foreach (char c in h) if (!Uri.IsHexDigit(c)) return null;
+            return "#" + h.ToUpperInvariant();
         }
 
         string DrawColorWheel(Graphics g, RectangleF wheel, string saved, string action, Color fallback)

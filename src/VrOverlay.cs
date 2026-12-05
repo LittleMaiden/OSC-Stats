@@ -97,17 +97,17 @@ namespace OscStats
         readonly OverlayTexture idleTexture = new OverlayTexture();
         readonly TrackedDevicePose_t[] headPose = new TrackedDevicePose_t[1];
         bool idleVisible;
-        internal bool SleepPromptVisible { get { return Connected && idleVisible && shownInvitePrompt == null; } }
+        internal bool SleepPromptVisible { get { return Connected && idleVisible && shownSleepPrompt; } }
+        bool shownSleepPrompt;
         VrcInviteRequest shownInvitePrompt;
-        VrcInviteNotification shownInviteNotification;
-        int shownInviteCountdown = -1, shownRequestCountdown = -1;
+        int shownPromptCountdown = -1;
         byte[] shownInviteIcon;
         bool? pressedPromptChoice;
         DateTime splashUntil = DateTime.MinValue, splashStarted = DateTime.MinValue;
         DateTime calibrationMessageUntil = DateTime.MinValue;
         readonly OverlayTexture splashTex = new OverlayTexture(), calibrationMessageTex = new OverlayTexture();
         ulong actionSet, actToggleOverlay, actToggleChatbox, actCycleAttach, actPauseForChat;
-        ulong actCalibrationClick, actInstancePlayers, actOpenDesktop;
+        ulong actCalibrationClick, actInstancePlayers, actOpenDesktop, actOpenMenu;
         readonly ulong[] actCustom = new ulong[6];
         ulong actDiscordMute, actDiscordDeafen, actDiscordPtt, actDiscordPresence;
         public volatile bool DiscordMutePressed, DiscordDeafenPressed, DiscordPttDown, DiscordPresencePressed;
@@ -124,8 +124,9 @@ namespace OscStats
         {
             this.baseDir = baseDir;
             keyboard = new VrKeyboardWindow(Dash);
+            desktop = new VrDesktop(AppKey);
             desktop.MonitorChanged = name => { lock (Dash.Actions) Dash.Actions.Enqueue("dash:desktop:monitor:" + Uri.EscapeDataString(name)); };
-            desktop.PerformanceChanged = enabled => { lock (Dash.Actions) Dash.Actions.Enqueue("dash:desktop:performance:" + (enabled ? "1" : "0")); };
+            desktop.WidthChanged = meters => { lock (Dash.Actions) Dash.Actions.Enqueue("dash:desktop:width:" + meters.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)); };
         }
 
         internal static EVROverlayError CreateFrontFacingOverlay(string key, string name, ref ulong overlay)
@@ -143,15 +144,14 @@ namespace OscStats
         public void ApplyConfig(Config c)
         {
             string oldAccent = cfg == null ? null : cfg.ColAccent, oldBg = cfg == null ? null : cfg.ColBg;
-            if (cfg != null && (!cfg.DesktopBudgets.Equals(c.DesktopBudgets) || cfg.DesktopRefreshRate != c.DesktopRefreshRate))
-                desktop.InvalidateSchedule();
+            desktop.Apply(c);
             if (cfg != null && (!cfg.OverlayProfiles[OverlayRenderProfile.Notifications].Equals(c.OverlayProfiles[OverlayRenderProfile.Notifications]) ||
                 !cfg.OverlayProfiles[OverlayRenderProfile.NowPlaying].Equals(c.OverlayProfiles[OverlayRenderProfile.NowPlaying])))
                 popupTextureDirty = true;
             cfg = c;
             if (Connected)
             {
-                ApplyPlacement(); ApplyPopupPlacement(); ApplyBatteryPlacement(); ApplyTwitchPlacement();
+                ApplyPlacement(); ApplyPopupPlacement(); ApplyMusicPlacement(); ApplyBatteryPlacement(); ApplyTwitchPlacement();
                 lastText = null; lastBattery = null; lastTwitchChat = null;
                 if (oldAccent != c.ColAccent || oldBg != c.ColBg) UpdateDashboardIcon();
             }
@@ -200,6 +200,7 @@ namespace OscStats
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/CalibrationClick", ref actCalibrationClick);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/InstancePlayers", ref actInstancePlayers);
             OpenVR.Input.GetActionHandle("/actions/oscstats/in/OpenDesktop", ref actOpenDesktop);
+            OpenVR.Input.GetActionHandle("/actions/oscstats/in/OpenMenu", ref actOpenMenu);
 
             EVROverlayError oerr = CreateFrontFacingOverlay(AppKey + ".stats", "OSC Stats", ref handle);
             if (oerr != EVROverlayError.None)
@@ -266,15 +267,22 @@ namespace OscStats
         ulong dashMain, dashThumb;
         public readonly VrDashboard Dash = new VrDashboard();
         readonly VrKeyboardWindow keyboard;
-        readonly VrDesktop desktop = new VrDesktop();
-        enum GamePanel { Default, Hidden, Desktop, Roster }
+        const float DashboardWidthMeters = 2.2f;
+        readonly VrDesktop desktop;
+        enum GamePanel { Default, Hidden, Desktop, Roster, Menu }
         GamePanel gamePanel;
-        ulong gameRosterHandle;
+        ulong gameRosterHandle, gameMenuHandle, gameMenuCloseHandle;
+        HmdMatrix34_t lastPanelPlacement;
+        bool gameMenuCloseHover;
+        const int MenuCloseW = 200, MenuCloseH = 72;
+        const float MenuCloseWidthMeters = 0.20f;
         internal bool GameRosterVisible { get; private set; }
-        readonly OverlayTexture gameRosterTexture = new OverlayTexture();
+        internal bool GameMenuVisible { get; private set; }
+        internal bool GamePanelVisible { get { return GameRosterVisible || GameMenuVisible; } }
+        readonly OverlayTexture gameRosterTexture = new OverlayTexture(), gameMenuTexture = new OverlayTexture(),
+            gameMenuCloseTexture = new OverlayTexture();
         ulong desktopTarget;
         bool desktopInDashboard;
-        DesktopResourceBudgets desktopBudgets = DesktopResourceBudgets.Unlimited;
         bool dashboardLaserDotHidden;
         internal bool DesktopActive { get { return VrDesktop.Available && Connected && desktopTarget != 0; } }
         bool keyboardContextWasOpen;
@@ -287,15 +295,29 @@ namespace OscStats
         {
             EVROverlayError e = OpenVR.Overlay.CreateDashboardOverlay(AppKey + ".dashboard", "OSC Stats", ref dashMain, ref dashThumb);
             if (e != EVROverlayError.None) { Log("Dashboard panel unavailable: " + e); dashMain = dashThumb = 0; return; }
-            OpenVR.Overlay.SetOverlayWidthInMeters(dashMain, 2.2f);
+            OpenVR.Overlay.SetOverlayWidthInMeters(dashMain, DashboardWidthMeters);
             OpenVR.Overlay.SetOverlayInputMethod(dashMain, VROverlayInputMethod.Mouse);
             OpenVR.Overlay.SetOverlayFlag(dashMain, VROverlayFlags.NoBackside, true);
             OpenVR.Overlay.SetOverlayFlag(dashMain, VROverlayFlags.SendVRDiscreteScrollEvents, true);
             OpenVR.Overlay.SetOverlayFlag(dashMain, VROverlayFlags.ShowTouchPadScrollWheel, true);
+            // no SteamVR control bar icons (pop out / pin / more) under the OSC Stats tab: the desktop toolbar sits
+            // there. The corner resize handle stays (MinimalControlBar would take it away too).
+            OpenVR.Overlay.SetOverlayFlag(dashMain, VROverlayFlags.EnableControlBar, false);
+            OpenVR.Overlay.SetOverlayFlag(dashMain, VROverlayFlags.EnableControlBarKeyboard, false);
+            OpenVR.Overlay.SetOverlayFlag(dashMain, VROverlayFlags.EnableControlBarClose, false);
+            OpenVR.Overlay.SetOverlayFlag(dashMain, VROverlayFlags.MinimalControlBar, false);
             HmdVector2_t scale = new HmdVector2_t(); scale.v0 = VrDashboard.W; scale.v1 = VrDashboard.H;
             OpenVR.Overlay.SetOverlayMouseScale(dashMain, ref scale);
             UpdateDashboardIcon();
             Dash.Dirty = true;
+            // Desktop tab > Open on desktop on startup: the tab opens on the desktop rather than the menu
+            dashboardLaserDotHidden = false;
+            desktop.SettingsView = true;
+            if (VrDesktop.Available && (cfg == null || cfg.DesktopOpenOnStartup))
+            {
+                desktop.SettingsView = false;
+                SetDashboardDesktopPointer(true);
+            }
         }
 
         void UpdateDashboardIcon()
@@ -314,33 +336,48 @@ namespace OscStats
         public void DrawDashboard(DashState s)
         {
             if (!Connected) return;
-            if (GameRosterVisible)
-            {
-                Dash.SpatialKeyboard = Dash.KeyboardFocused && keyboard.Prepare(AppKey + ".keyboard");
-                using (Bitmap bmp = Dash.RenderInGameRoster(s)) gameRosterTexture.Upload(gameRosterHandle, bmp);
-                keyboard.Draw(s, gameRosterHandle);
-                return;
-            }
-            if (dashMain == 0 && !desktop.GameVisible) return;
+            if (dashMain == 0 && !desktop.GameVisible && !GamePanelVisible) return;
             Dash.SpatialKeyboard = Dash.KeyboardFocused && keyboard.Prepare(AppKey + ".keyboard");
-            if (DashboardOpen && desktop.SettingsView)
-            {
+            bool tab = dashMain != 0 && DashboardOpen && desktop.SettingsView;
+            // in-game panels first ...
+            if (GameRosterVisible)
+                using (Bitmap bmp = Dash.RenderInGameRoster(s)) gameRosterTexture.Upload(gameRosterHandle, bmp);
+            else if (GameMenuVisible)
+                using (Bitmap bmp = Dash.Render(s, s.OverlayProfiles != null && s.OverlayProfiles.Length > OverlayRenderProfile.Menu
+                    ? s.OverlayProfiles[OverlayRenderProfile.Menu] : (OverlayRenderProfile?)null))
+                    gameMenuTexture.Upload(gameMenuHandle, bmp);
+            // ... then the OSC Stats tab in the SteamVR dashboard, always, whatever is open in game. Drawn last so its
+            // click areas are the current ones while you use it.
+            if (tab)
                 using (Bitmap bmp = Dash.Render(s)) dashTex.Upload(dashMain, bmp);
-            }
-            keyboard.Draw(s, DashboardOpen ? dashMain : desktop.GameHandle);
-        }
-
-        internal void UpdateDesktopUsage(DashState state)
-        {
-            if (DesktopActive) desktop.UpdateUsage(state);
+            ulong keyboardTarget = DashboardOpen ? dashMain : GameRosterVisible ? gameRosterHandle : GameMenuVisible ? gameMenuHandle : desktop.GameHandle;
+            keyboard.Draw(s, keyboardTarget);
         }
 
         internal void ShowDesktop()
         {
             if (!VrDesktop.Available) return;
             Dash.BlurText();
+            if (!OpenVR.Overlay.IsDashboardVisible())
+            {
+                // The monitor icon in the in-game menu panel: swap the panel for the floating desktop.
+                gamePanel = GamePanel.Desktop;
+                Dash.Dirty = true;
+                return;
+            }
             desktop.SettingsView = false;
             SetDashboardDesktopPointer(true);
+            Dash.Dirty = true;
+        }
+
+        // Back from the desktop to the OSC Stats menu in the dashboard tab.
+        void RestoreDashboardPanel()
+        {
+            desktop.SettingsView = true;
+            if (dashMain == 0) return;
+            var scale = new HmdVector2_t { v0 = VrDashboard.W, v1 = VrDashboard.H };
+            OpenVR.Overlay.SetOverlayMouseScale(dashMain, ref scale);
+            SetDashboardDesktopPointer(false);
             Dash.Dirty = true;
         }
 
@@ -351,7 +388,7 @@ namespace OscStats
                 dashboardLaserDotHidden = desktopView;
         }
 
-        void ToggleDesktopShortcut()
+        internal void ToggleDesktopShortcut()
         {
             if (!VrDesktop.Available) return;
             if (OpenVR.Overlay.IsDashboardVisible())
@@ -376,21 +413,165 @@ namespace OscStats
             SetGameRosterVisible(false);
         }
 
+        // "Instance players" keybind: opens / closes the floating player list, in game and over the SteamVR dashboard alike.
         void ShowInstancePlayers()
         {
-            if (!OpenVR.Overlay.IsDashboardVisible())
+            if (gamePanel == GamePanel.Roster) CloseGameRoster();
+            else gamePanel = GamePanel.Roster;
+        }
+
+        // "Open / close OSC Stats menu" keybind: the menu as a panel in front of you. Works the same in game and
+        // with the SteamVR dashboard / desktop view open, so the same press always opens and closes it.
+        void ToggleMenu()
+        {
+            gamePanel = gamePanel == GamePanel.Menu ? GamePanel.Default : GamePanel.Menu;
+        }
+
+        internal void CloseGameMenu()
+        {
+            if (gamePanel != GamePanel.Menu) return;
+            gamePanel = GamePanel.Default;
+            SetGameMenuVisible(false);
+        }
+
+        // A small "Close" tab floating just above the menu panel's top-right corner, facing the same way.
+        void ShowMenuCloseButton()
+        {
+            var overlay = OpenVR.Overlay;
+            if (gameMenuCloseHandle == 0)
             {
-                if (gamePanel == GamePanel.Roster) CloseGameRoster();
-                else gamePanel = GamePanel.Roster;
-                return;
+                if (CreateFrontFacingOverlay(AppKey + ".menuclose", "OSC Stats Menu Close", ref gameMenuCloseHandle) != EVROverlayError.None)
+                { gameMenuCloseHandle = 0; return; }
+                overlay.SetOverlayWidthInMeters(gameMenuCloseHandle, MenuCloseWidthMeters);
+                var closeScale = new HmdVector2_t { v0 = MenuCloseW, v1 = MenuCloseH };
+                overlay.SetOverlayMouseScale(gameMenuCloseHandle, ref closeScale);
+                SetPanelInput(gameMenuCloseHandle, panelsUseSteamLaser);
             }
-            if (dashMain == 0) return;
-            desktop.SettingsView = true;
-            SetDashboardDesktopPointer(false);
-            desktop.CloseKeyboard(Dash);
-            desktop.ReleaseMouse();
-            Dash.OpenRoster();
-            OpenVR.Overlay.ShowDashboard(AppKey + ".dashboard");
+            const float panelWidth = 1.65f;
+            float panelHeight = panelWidth * VrDashboard.H / VrDashboard.W;
+            float buttonHeight = MenuCloseWidthMeters * MenuCloseH / MenuCloseW;
+            // offsets in the panel's own frame: right along its x axis, up along its y axis
+            float dx = panelWidth / 2 - MenuCloseWidthMeters / 2 - 0.04f;
+            float dy = panelHeight / 2 + buttonHeight / 2 + 0.025f;
+            HmdMatrix34_t p = lastPanelPlacement;
+            p.m3 += p.m0 * dx + p.m1 * dy;
+            p.m7 += p.m4 * dx + p.m5 * dy;
+            p.m11 += p.m8 * dx + p.m9 * dy;
+            overlay.SetOverlayTransformAbsolute(gameMenuCloseHandle, ETrackingUniverseOrigin.TrackingUniverseStanding, ref p);
+            gameMenuCloseHover = false;
+            DrawMenuCloseButton();
+            overlay.ShowOverlay(gameMenuCloseHandle);
+        }
+
+        void DrawMenuCloseButton()
+        {
+            if (gameMenuCloseHandle == 0) return;
+            Color accent = Theme.FromHex(cfg == null ? Theme.DefAccent : cfg.ColAccent, Theme.Accent);
+            using (var bmp = new Bitmap(MenuCloseW, MenuCloseH, PixelFormat.Format32bppArgb))
+            {
+                using (var g = Graphics.FromImage(bmp))
+                using (var shape = RoundedRect(new Rectangle(3, 3, MenuCloseW - 6, MenuCloseH - 6), 22))
+                using (var fill = new SolidBrush(gameMenuCloseHover ? accent : Color.FromArgb(235, 24, 28, 38)))
+                using (var edge = new Pen(accent, 5))
+                using (var font = new Font("Segoe UI Semibold", 26f, GraphicsUnit.Pixel))
+                using (var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    g.Clear(Color.Transparent);
+                    g.FillPath(fill, shape);
+                    g.DrawPath(edge, shape);
+                    g.DrawString("✕  Close", font, Brushes.White, new RectangleF(0, 0, MenuCloseW, MenuCloseH), center);
+                }
+                gameMenuCloseTexture.Upload(gameMenuCloseHandle, bmp);
+            }
+        }
+
+        // ---- the in-game laser (PanelPointer) for the keybind panels; SteamVR's laser takes over with the dashboard open
+        PanelPointer pointer;
+        ulong pointerTarget;
+        bool pointerDown, pointerPressedClose;
+
+        void UpdatePanelPointer()
+        {
+            if (!GamePanelVisible || panelsUseSteamLaser) { EndPointer(); return; }
+            if (pointer == null) pointer = new PanelPointer(AppKey, actCalibrationClick);
+            Color accent = Theme.FromHex(cfg == null ? Theme.DefAccent : cfg.ColAccent, Theme.Accent);
+            PointerHit hit = pointer.Update(new[] {
+                GameMenuVisible ? gameMenuCloseHandle : 0, GameMenuVisible ? gameMenuHandle : 0, GameRosterVisible ? gameRosterHandle : 0 }, accent);
+            ulong target = hit.Panel;
+            bool down = hit.Down;
+            bool onDash = target != 0 && (target == gameMenuHandle || target == gameRosterHandle);
+            bool onClose = target != 0 && target == gameMenuCloseHandle;
+
+            // moving off a panel cancels any press or slider drag without clicking
+            if (pointerTarget != target && pointerTarget != 0 && (pointerTarget == gameMenuHandle || pointerTarget == gameRosterHandle))
+                Dash.MouseLeave();
+            if (onDash)
+            {
+                float x = hit.U * VrDashboard.W, y = (1 - hit.V) * VrDashboard.H;
+                Dash.MouseMove(x, y);
+                if (down && !pointerDown) Dash.MouseDown(x, y);
+                else if (!down && pointerDown && pointerTarget == target) Dash.MouseUp(x, y);
+            }
+            if (onClose && down && !pointerDown) pointerPressedClose = true;
+            bool closeNow = onClose && !down && pointerDown && pointerPressedClose;
+            if (!down) pointerPressedClose = false;
+            if (onClose != gameMenuCloseHover) { gameMenuCloseHover = onClose; DrawMenuCloseButton(); }
+            pointerDown = down;
+            pointerTarget = target;
+            if (closeNow) CloseGameMenu();
+        }
+
+        void EndPointer()
+        {
+            if (pointer != null) pointer.Hide();
+            if (pointerTarget != 0 && (pointerTarget == gameMenuHandle || pointerTarget == gameRosterHandle)) Dash.MouseLeave();
+            pointerTarget = 0;
+            pointerDown = pointerPressedClose = false;
+        }
+
+        void PollMenuCloseEvents()
+        {
+            if (gameMenuCloseHandle == 0) return;
+            VREvent_t ev = new VREvent_t();
+            uint size = (uint)Marshal.SizeOf(typeof(VREvent_t));
+            bool close = false, hover = gameMenuCloseHover;
+            while (OpenVR.Overlay.PollNextOverlayEvent(gameMenuCloseHandle, ref ev, size))
+            {
+                switch ((EVREventType)ev.eventType)
+                {
+                    case EVREventType.VREvent_MouseMove: hover = true; break;
+                    case EVREventType.VREvent_FocusEnter: hover = true; break;
+                    case EVREventType.VREvent_FocusLeave: hover = false; break;
+                    case EVREventType.VREvent_MouseButtonUp: close = true; break;
+                }
+            }
+            if (close) { CloseGameMenu(); return; }
+            if (hover != gameMenuCloseHover) { gameMenuCloseHover = hover; DrawMenuCloseButton(); }
+        }
+
+        void SetGameMenuVisible(bool show)
+        {
+            if (show == GameMenuVisible) return;
+            if (show)
+            {
+                if (!ShowGamePanel(ref gameMenuHandle, AppKey + ".menu", "OSC Stats Menu", false, true)) return;
+                ShowMenuCloseButton();
+                Dash.Dirty = true;
+            }
+            else
+            {
+                Dash.Dirty = true;   // the OSC Stats dashboard tab draws again now
+                if (gameMenuCloseHandle != 0) OpenVR.Overlay.HideOverlay(gameMenuCloseHandle);
+                gameMenuCloseTexture.Dispose();
+                OpenVR.Overlay.HideOverlay(gameMenuHandle);
+                OpenVR.Overlay.ClearOverlayTexture(gameMenuHandle);
+                Dash.BlurText();
+                Dash.ResetPanelInput();
+                gameMenuTexture.Dispose();
+            }
+            GameMenuVisible = show;
         }
 
         void SetGameRosterVisible(bool show)
@@ -398,11 +579,12 @@ namespace OscStats
             if (show == GameRosterVisible) return;
             if (show)
             {
-                if (!ShowGamePanel(ref gameRosterHandle, AppKey + ".instanceplayers", "OSC Stats Instance Players")) return;
+                if (!ShowGamePanel(ref gameRosterHandle, AppKey + ".instanceplayers", "OSC Stats Instance Players", false, true)) return;
                 Dash.OpenRoster();
             }
             else
             {
+                Dash.Dirty = true;   // the OSC Stats dashboard tab draws again now
                 OpenVR.Overlay.HideOverlay(gameRosterHandle);
                 OpenVR.Overlay.ClearOverlayTexture(gameRosterHandle);
                 Dash.BlurText();
@@ -412,15 +594,28 @@ namespace OscStats
             GameRosterVisible = show;
         }
 
-        bool ShowGamePanel(ref ulong overlayHandle, string key, string title, bool desktopPointer = false)
+        bool panelsUseSteamLaser, lastOwnTab;
+
+        void SetPanelInput(ulong panel, bool steamLaser)
+        {
+            if (panel == 0) return;
+            OpenVR.Overlay.SetOverlayInputMethod(panel, steamLaser ? VROverlayInputMethod.Mouse : VROverlayInputMethod.None);
+            OpenVR.Overlay.SetOverlayFlag(panel, VROverlayFlags.MakeOverlaysInteractiveIfVisible, steamLaser);
+        }
+
+        // ownPointer: OSC Stats points and clicks itself (UpdatePanelPointer) instead of SteamVR's laser.
+        // SteamVR's laser needs MakeOverlaysInteractiveIfVisible, which takes input focus from the game while the
+        // panel is up, and SteamVR then renders VRChat at reduced resolution.
+        bool ShowGamePanel(ref ulong overlayHandle, string key, string title, bool desktopPointer = false, bool ownPointer = false)
         {
             var overlay = OpenVR.Overlay;
             if (overlayHandle == 0)
             {
                 if (CreateFrontFacingOverlay(key, title, ref overlayHandle) != EVROverlayError.None) return false;
                 overlay.SetOverlayWidthInMeters(overlayHandle, 1.65f);
-                overlay.SetOverlayInputMethod(overlayHandle, VROverlayInputMethod.Mouse);
-                overlay.SetOverlayFlag(overlayHandle, VROverlayFlags.MakeOverlaysInteractiveIfVisible, true);
+                bool steamLaser = !ownPointer || panelsUseSteamLaser;
+                overlay.SetOverlayInputMethod(overlayHandle, steamLaser ? VROverlayInputMethod.Mouse : VROverlayInputMethod.None);
+                overlay.SetOverlayFlag(overlayHandle, VROverlayFlags.MakeOverlaysInteractiveIfVisible, steamLaser);
                 overlay.SetOverlayFlag(overlayHandle, VROverlayFlags.SendVRDiscreteScrollEvents, true);
                 overlay.SetOverlayFlag(overlayHandle, VROverlayFlags.EnableClickStabilization, true);
                 if (desktopPointer) overlay.SetOverlayFlag(overlayHandle, VROverlayFlags.HideLaserIntersection, true);
@@ -436,38 +631,49 @@ namespace OscStats
                 m8 = -(float)Math.Sin(yaw), m10 = (float)Math.Cos(yaw), m7 = pose.m7 - .20f };
             placement.m3 = pose.m3 - 1.65f * placement.m2; placement.m11 = pose.m11 - 1.65f * placement.m10;
             overlay.SetOverlayTransformAbsolute(overlayHandle, origin, ref placement);
+            lastPanelPlacement = placement;
             return overlay.ShowOverlay(overlayHandle) == EVROverlayError.None;
         }
 
         internal void UpdateDesktop(int maxFps, DesktopResourceBudgets budgets)
         {
             if (!Connected || cfg == null) return;
-            if (!desktopBudgets.Equals(budgets))
-            {
-                desktopBudgets = budgets;
-                desktop.InvalidateSchedule();
-            }
+            desktop.SetFrameLimit(budgets.DesktopFps(Math.Min(maxFps, cfg.DesktopRefreshRate)));
             bool dashboardOpen = DashboardOpen;
             bool dashboardVisible = OpenVR.Overlay.IsDashboardVisible();
-            bool showRoster = !dashboardVisible && gamePanel == GamePanel.Roster;
+            // The panels stay up over the SteamVR dashboard, except while the OSC Stats tab itself is showing:
+            // it is the same menu, and both at once would fight over the same clicks.
+            bool ownTab = DashboardOpen;
+            // Switching to / from the OSC Stats tab: redraw, or the tab keeps an old (or empty) picture until a value changes.
+            if (ownTab != lastOwnTab) { lastOwnTab = ownTab; Dash.Dirty = true; }
+            bool showRoster = gamePanel == GamePanel.Roster && !ownTab;
+            bool showMenu = gamePanel == GamePanel.Menu && !ownTab;
+            // With the dashboard up the game has no input focus anyway, so the panels can use SteamVR's laser
+            // (and its clicks). In game they use OSC Stats' own pointer so VRChat keeps focus and full resolution.
+            if (dashboardVisible != panelsUseSteamLaser)
+            {
+                panelsUseSteamLaser = dashboardVisible;
+                SetPanelInput(gameMenuHandle, panelsUseSteamLaser);
+                SetPanelInput(gameRosterHandle, panelsUseSteamLaser);
+                SetPanelInput(gameMenuCloseHandle, panelsUseSteamLaser);
+            }
             if (!showRoster) SetGameRosterVisible(false);
+            if (!showMenu) SetGameMenuVisible(false);
             bool game = VrDesktop.Available && !dashboardVisible && WantsGameDesktop;
             if (game && !desktop.GameVisible)
             {
-                desktop.GameVisible = ShowGamePanel(ref desktop.GameHandle, AppKey + ".desktop", "OSC Stats Desktop", true);
-                if (desktop.GameVisible) Dash.Dirty = true;
+                if (desktop.ShowInGame()) Dash.Dirty = true;
             }
-            else if (!game && desktop.GameVisible)
-            {
-                OpenVR.Overlay.HideOverlay(desktop.GameHandle);
-                desktop.GameVisible = false;
-                desktop.ReleaseMouse();
-            }
+            else if (!game && desktop.GameVisible) desktop.HideInGame();
             if (showRoster) SetGameRosterVisible(true);
             if (GameRosterVisible) PollPanelEvents(gameRosterHandle);
+            if (showMenu) SetGameMenuVisible(true);
+            if (GameMenuVisible) { PollPanelEvents(gameMenuHandle); PollMenuCloseEvents(); }
             bool active = VrDesktop.Available && desktop.WantsFrame(dashboardOpen);
             if (!active)
             {
+                // the tab went back to the menu: its mouse size and laser dot are the menu's again
+                if (desktopTarget != 0 && desktopTarget == dashMain && desktop.SettingsView) RestoreDashboardPanel();
                 desktopTarget = 0;
                 desktop.CloseKeyboard(Dash);
                 desktop.StopCapture();
@@ -483,12 +689,30 @@ namespace OscStats
             desktop.SyncKeyboard(Dash);
             desktopTarget = dashboardOpen ? dashMain : desktop.GameHandle;
             desktopInDashboard = dashboardOpen;
-            desktop.Draw(desktopTarget, desktopInDashboard, cfg, Math.Min(maxFps, cfg.DesktopRefreshRate), desktopBudgets);
+            TickDesktop();
         }
 
+        void TickDesktop()
+        {
+            if (desktopTarget == 0) return;
+            bool hadKeyboard = Dash.KeyboardFocused;
+            VrDesktop.Command command = desktop.Tick(desktopTarget, desktopInDashboard, DashboardWidthMeters, Dash);
+            if (command == VrDesktop.Command.Menu)
+            {
+                // stop the desktop on the tab right away, so nothing draws over the menu or moves its cursor
+                desktopTarget = 0;
+                desktop.CloseKeyboard(Dash);
+                desktop.StopCapture();
+                RestoreDashboardPanel();
+            }
+            else if (command == VrDesktop.Command.Hide) gamePanel = GamePanel.Hidden;
+            else if (command == VrDesktop.Command.Pin) gamePanel = GamePanel.Default;
+            if (hadKeyboard != Dash.KeyboardFocused) Dash.Dirty = true;
+        }
+
+        // Between engine passes: keeps the desktop (and its cursor) moving at the desktop frame rate for ~12 ms.
         internal void PaceDesktop(int maxFps)
         {
-            int limit = Math.Min(maxFps, cfg.DesktopRefreshRate);
             var clock = Stopwatch.StartNew();
             while (clock.Elapsed.TotalMilliseconds < 12)
             {
@@ -502,20 +726,16 @@ namespace OscStats
                     }
                 }
                 else Thread.Sleep(Math.Max(1, (int)(cfg.DesktopRenderBoost ? Math.Floor(wait) : Math.Ceiling(wait))));
-                if (clock.Elapsed.TotalMilliseconds >= 12) break;
-                desktop.Draw(desktopTarget, desktopInDashboard, cfg, limit, desktopBudgets);
+                if (clock.Elapsed.TotalMilliseconds >= 12 || desktopTarget == 0) break;
+                TickDesktop();
             }
         }
 
         void DesktopEvent(VREvent_t ev, bool dashboard)
         {
-            bool wasSettings = desktop.SettingsView;
             bool hadKeyboard = Dash.KeyboardFocused;
-            bool wasPinned = desktop.Pinned;
-            if (desktop.Event(ev, dashboard, Dash)) gamePanel = GamePanel.Hidden;
-            if (dashboard && wasSettings != desktop.SettingsView) SetDashboardDesktopPointer(!desktop.SettingsView);
-            if (dashboard && wasPinned != desktop.Pinned) gamePanel = GamePanel.Default;
-            if (wasSettings != desktop.SettingsView || hadKeyboard != Dash.KeyboardFocused) Dash.Dirty = true;
+            desktop.Event(ev, Dash);
+            if (hadKeyboard != Dash.KeyboardFocused) Dash.Dirty = true;
         }
 
         public bool AutoLaunch { get { return autoLaunch; } }
@@ -529,13 +749,14 @@ namespace OscStats
 
         static bool? VrcPromptChoice(float x, float y)
         {
-            if (y < 95 || y > 155) return null;
+            float top = 180 - y;
+            if (top < 95 || top > 155) return null;
             if (x >= 30 && x <= 305) return true;
             if (x >= 335 && x <= 610) return false;
             return null;
         }
 
-        internal static Bitmap RenderVrcPrompt(VrcInviteRequest invite, byte[] iconBytes, int seconds)
+        internal static Bitmap RenderVrcPrompt(VrcInviteRequest invite, byte[] iconBytes, int seconds, bool preview = false)
         {
             var bitmap = new Bitmap(640, 180, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bitmap))
@@ -551,10 +772,11 @@ namespace OscStats
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 PaintPopupBackground(g, new Rectangle(3, 3, 634, 174), DecisionColors.Accent);
 
+                var incoming = invite as VrcInviteNotification;
                 if (invite == null)
                 {
                     g.DrawString("Are you sleeping?", title, Brushes.White, new RectangleF(24, 16, 592, 43), center);
-                    g.DrawString("Sleep Mode starts after 15 seconds without an answer.", detail, soft, new RectangleF(24, 58, 592, 26), center);
+                    g.DrawString(preview ? "Test prompt · Choose either button to continue." : "Sleep Mode starts after 15 seconds without an answer.", detail, soft, new RectangleF(24, 58, 592, 26), center);
                 }
                 else
                 {
@@ -568,7 +790,9 @@ namespace OscStats
                     }
                     using (var name = new StringFormat { FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter })
                         g.DrawString(invite.DisplayName, title, Brushes.White, new RectangleF(109, 13, 500, 43), name);
-                    g.DrawString("Wants to join your instance · " + seconds + " s", detail, soft, 112, 57);
+                    string description = incoming == null ? "Wants to join your instance" : "Invited you to " + incoming.WorldName;
+                    using (var line = new StringFormat { FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter })
+                        g.DrawString(description + " · " + seconds + " s", detail, soft, new RectangleF(112, 57, 496, 30), line);
                 }
 
                 var yes = new Rectangle(30, 95, 275, 60);
@@ -583,115 +807,25 @@ namespace OscStats
                     g.FillPath(neutral, negative);
                     g.DrawPath(border, negative);
                 }
-                g.DrawString(invite == null ? "Yes" : "Accept", label, Brushes.White, yes, center);
-                g.DrawString(invite == null ? "No" : "Decline", label, Brushes.White, no, center);
+                g.DrawString(invite == null ? "Yes" : incoming == null ? "Accept" : "Open in VRChat", label, Brushes.White, yes, center);
+                g.DrawString(invite == null ? "No" : incoming == null ? "Deny" : "Decline", label, Brushes.White, no, center);
             }
             return bitmap;
         }
 
-        internal static Bitmap RenderVrcInvitePrompt(VrcInviteNotification invite, int seconds)
-        {
-            var bitmap = new Bitmap(640, 180, PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(bitmap))
-            using (var title = new Font("Segoe UI Semibold", 32f, GraphicsUnit.Pixel))
-            using (var detail = new Font("Segoe UI", 20f, GraphicsUnit.Pixel))
-            using (var label = new Font("Segoe UI Semibold", 23f, GraphicsUnit.Pixel))
-            using (var soft = new SolidBrush(DecisionColors.SecondaryText))
-            using (var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-            {
-                g.Clear(Color.Transparent);
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                PaintPopupBackground(g, new Rectangle(3, 3, 634, 174), DecisionColors.Accent);
-                g.DrawString(invite.DisplayName, title, Brushes.White, new RectangleF(24, 14, 592, 43), center);
-                g.DrawString("Invited you to " + invite.WorldName + " · " + seconds + " s", detail, soft, new RectangleF(24, 58, 592, 26), center);
-
-                var yes = new Rectangle(30, 95, 275, 60);
-                var no = new Rectangle(335, 95, 275, 60);
-                using (var positive = RoundedRect(yes, 14))
-                using (var negative = RoundedRect(no, 14))
-                using (var accent = new SolidBrush(DecisionColors.Accent))
-                using (var neutral = new SolidBrush(DecisionColors.Button))
-                using (var border = new Pen(DecisionColors.Border, 2))
-                {
-                    g.FillPath(accent, positive);
-                    g.FillPath(neutral, negative);
-                    g.DrawPath(border, negative);
-                }
-                g.DrawString("Join", label, Brushes.White, yes, center);
-                g.DrawString("Decline", label, Brushes.White, no, center);
-            }
-            return bitmap;
-        }
-
-        internal bool? UpdateVrcInvitePrompt(VrcInviteNotification invite)
+        internal bool? UpdateVrcPrompt(bool showSleep, VrcInviteRequest invite, bool preview = false)
         {
             if (!Connected) return null;
             var overlay = OpenVR.Overlay;
-            if (invite == null)
+            int seconds = invite == null ? 0 : Math.Max(0, (int)Math.Ceiling((invite.Expires - DateTime.UtcNow).TotalSeconds));
+            if (!showSleep && (invite == null || seconds == 0))
             {
                 if (idleVisible) overlay.HideOverlay(idleHandle);
                 idleVisible = false;
-                shownInviteNotification = null;
-                pressedPromptChoice = null;
-                return null;
-            }
-            if (idleHandle == 0)
-            {
-                if (CreateFrontFacingOverlay(AppKey + ".idle", "OSC Stats invite", ref idleHandle) != EVROverlayError.None) return null;
-                overlay.SetOverlayInputMethod(idleHandle, VROverlayInputMethod.Mouse);
-                overlay.SetOverlayFlag(idleHandle, VROverlayFlags.VisibleInDashboard, true);
-                overlay.SetOverlayFlag(idleHandle, VROverlayFlags.MakeOverlaysInteractiveIfVisible, true);
-                overlay.SetOverlayFlag(idleHandle, VROverlayFlags.EnableClickStabilization, true);
-                var scale = new HmdVector2_t { v0 = 640, v1 = 180 };
-                overlay.SetOverlayMouseScale(idleHandle, ref scale);
-                overlay.SetOverlayWidthInMeters(idleHandle, .62f);
-            }
-            bool newPrompt = !idleVisible || shownInviteNotification != invite;
-            int remaining = invite == null ? 0 : Math.Max(0, (int)Math.Ceiling((invite.Expires - DateTime.UtcNow).TotalSeconds));
-            if (remaining <= 0) { if (idleVisible) overlay.HideOverlay(idleHandle); idleVisible = false; shownInviteNotification = null; shownInviteCountdown = -1; return null; }
-            if (remaining != shownInviteCountdown)
-            {
-                shownInviteCountdown = remaining;
-                using (var bitmap = RenderVrcInvitePrompt(invite, remaining)) idleTexture.Upload(idleHandle, bitmap);
-            }
-            var ev = new VREvent_t();
-            uint size = (uint)Marshal.SizeOf(typeof(VREvent_t));
-            if (newPrompt)
-            {
-                pressedPromptChoice = null;
-                var transform = new HmdMatrix34_t { m0 = 1, m5 = 1, m10 = 1, m11 = -1.05f };
-                overlay.SetOverlayTransformTrackedDeviceRelative(idleHandle, OpenVR.k_unTrackedDeviceIndex_Hmd, ref transform);
-                while (overlay.PollNextOverlayEvent(idleHandle, ref ev, size)) { }
-                shownInviteNotification = invite;
-            }
-            if (!idleVisible) idleVisible = overlay.ShowOverlay(idleHandle) == EVROverlayError.None;
-            while (overlay.PollNextOverlayEvent(idleHandle, ref ev, size))
-            {
-                if (ev.eventType == (uint)EVREventType.VREvent_FocusLeave) { pressedPromptChoice = null; continue; }
-                if (ev.data.mouse.button != (uint)EVRMouseButton.Left) continue;
-                bool? choice = VrcPromptChoice(ev.data.mouse.x, ev.data.mouse.y);
-                if (ev.eventType == (uint)EVREventType.VREvent_MouseButtonDown) pressedPromptChoice = choice;
-                else if (ev.eventType == (uint)EVREventType.VREvent_MouseButtonUp)
-                {
-                    bool matched = choice.HasValue && choice == pressedPromptChoice;
-                    pressedPromptChoice = null;
-                    if (matched) return choice;
-                }
-            }
-            return null;
-        }
-
-        internal bool? UpdateVrcPrompt(bool showIdle, VrcInviteRequest invite)
-        {
-            if (!Connected) return null;
-            var overlay = OpenVR.Overlay;
-            if (!showIdle && invite == null)
-            {
-                if (idleVisible) overlay.HideOverlay(idleHandle);
-                idleVisible = false;
+                shownSleepPrompt = false;
                 shownInvitePrompt = null;
                 shownInviteIcon = null;
+                shownPromptCountdown = -1;
                 pressedPromptChoice = null;
                 return null;
             }
@@ -702,12 +836,13 @@ namespace OscStats
                 overlay.SetOverlayFlag(idleHandle, VROverlayFlags.VisibleInDashboard, true);
                 overlay.SetOverlayFlag(idleHandle, VROverlayFlags.MakeOverlaysInteractiveIfVisible, true);
                 overlay.SetOverlayFlag(idleHandle, VROverlayFlags.EnableClickStabilization, true);
+                overlay.SetOverlaySortOrder(idleHandle, 100);
                 var scale = new HmdVector2_t { v0 = 640, v1 = 180 };
                 overlay.SetOverlayMouseScale(idleHandle, ref scale);
                 overlay.SetOverlayWidthInMeters(idleHandle, .62f);
             }
 
-            bool newPrompt = !idleVisible || shownInvitePrompt != invite;
+            bool newPrompt = !idleVisible || shownSleepPrompt != showSleep || shownInvitePrompt != invite;
             var ev = new VREvent_t();
             uint size = (uint)Marshal.SizeOf(typeof(VREvent_t));
             if (newPrompt)
@@ -717,15 +852,14 @@ namespace OscStats
                 overlay.SetOverlayTransformTrackedDeviceRelative(idleHandle, OpenVR.k_unTrackedDeviceIndex_Hmd, ref transform);
                 while (overlay.PollNextOverlayEvent(idleHandle, ref ev, size)) { }
             }
-            byte[] iconBytes = invite == null ? null : invite.Icon;
-            int seconds = invite == null ? 0 : Math.Max(0, (int)Math.Ceiling((invite.Expires - DateTime.UtcNow).TotalSeconds));
-            if (seconds <= 0) { if (idleVisible) overlay.HideOverlay(idleHandle); idleVisible = false; shownInvitePrompt = null; shownRequestCountdown = -1; return null; }
-            if (newPrompt || shownInviteIcon != iconBytes || seconds != shownRequestCountdown)
+            byte[] icon = invite == null ? null : invite.Icon;
+            if (newPrompt || shownInviteIcon != icon || shownPromptCountdown != seconds)
             {
+                shownSleepPrompt = showSleep;
                 shownInvitePrompt = invite;
-                shownInviteIcon = iconBytes;
-                shownRequestCountdown = seconds;
-                using (var bitmap = RenderVrcPrompt(invite, iconBytes, seconds)) idleTexture.Upload(idleHandle, bitmap);
+                shownInviteIcon = icon;
+                shownPromptCountdown = seconds;
+                using (var bitmap = RenderVrcPrompt(invite, icon, seconds, preview)) idleTexture.Upload(idleHandle, bitmap);
             }
             if (!idleVisible)
             {
@@ -734,11 +868,13 @@ namespace OscStats
             }
             while (overlay.PollNextOverlayEvent(idleHandle, ref ev, size))
             {
-                if (ev.eventType == (uint)EVREventType.VREvent_FocusLeave) { pressedPromptChoice = null; continue; }
+                var type = (EVREventType)ev.eventType;
+                if (type == EVREventType.VREvent_FocusLeave) { pressedPromptChoice = null; continue; }
+                if (type != EVREventType.VREvent_MouseButtonDown && type != EVREventType.VREvent_MouseButtonUp) continue;
                 if (ev.data.mouse.button != (uint)EVRMouseButton.Left) continue;
                 bool? choice = VrcPromptChoice(ev.data.mouse.x, ev.data.mouse.y);
-                if (ev.eventType == (uint)EVREventType.VREvent_MouseButtonDown) pressedPromptChoice = choice;
-                else if (ev.eventType == (uint)EVREventType.VREvent_MouseButtonUp)
+                if (type == EVREventType.VREvent_MouseButtonDown) pressedPromptChoice = choice;
+                else
                 {
                     bool matched = choice.HasValue && choice == pressedPromptChoice;
                     pressedPromptChoice = null;
@@ -848,7 +984,7 @@ namespace OscStats
                 if (a != autoLaunch) { autoLaunch = a; Dash.Dirty = true; }
             }
             if (dashMain == 0) return;
-            if (!GameRosterVisible) PollPanelEvents(dashMain);
+            if (DashboardOpen || !GamePanelVisible) PollPanelEvents(dashMain);
         }
 
         void PollPanelEvents(ulong panel)
@@ -883,8 +1019,8 @@ namespace OscStats
             if (!Connected) return;
             Dash.BlurText();
             desktop.CloseKeyboard(Dash);
-            desktop.ReleaseMouse();
-            desktop.StopCapture();
+            desktop.DestroyOverlays();
+            desktop.SettingsView = true;
             try { keyboard.Dispose(); } catch { }
             if (BeforeDisconnect != null) BeforeDisconnect();
             if (quitting) OpenVR.System.AcknowledgeQuit_Exiting();
@@ -894,20 +1030,27 @@ namespace OscStats
             try { if (batteryHandle != 0) OpenVR.Overlay.DestroyOverlay(batteryHandle); } catch { }
             try { if (twitchHandle != 0) OpenVR.Overlay.DestroyOverlay(twitchHandle); } catch { }
             try { if (popupHandle != 0) OpenVR.Overlay.DestroyOverlay(popupHandle); } catch { }
+            try { if (musicHandle != 0) OpenVR.Overlay.DestroyOverlay(musicHandle); } catch { }
+            musicHandle = 0; musicUntil = DateTime.MinValue; musicTex.Dispose();
             try { if (splashHandle != 0) OpenVR.Overlay.DestroyOverlay(splashHandle); } catch { }
             try { if (calibrationMessageHandle != 0) OpenVR.Overlay.DestroyOverlay(calibrationMessageHandle); } catch { }
             try { if (idleHandle != 0) OpenVR.Overlay.DestroyOverlay(idleHandle); } catch { }
-            try { if (desktop.GameHandle != 0) OpenVR.Overlay.DestroyOverlay(desktop.GameHandle); } catch { }
             try { if (gameRosterHandle != 0) OpenVR.Overlay.DestroyOverlay(gameRosterHandle); } catch { }
+            try { if (gameMenuHandle != 0) OpenVR.Overlay.DestroyOverlay(gameMenuHandle); } catch { }
+            try { if (gameMenuCloseHandle != 0) OpenVR.Overlay.DestroyOverlay(gameMenuCloseHandle); } catch { }
+            if (pointer != null) { pointer.Dispose(); pointer = null; }
             try { OpenVR.Shutdown(); } catch { }
             connected = false;
-            desktop.GameHandle = 0; desktop.GameVisible = keyboardContextWasOpen = false;
+            keyboardContextWasOpen = false;
             desktopTarget = 0;
             dashboardLaserDotHidden = false;
             gameRosterHandle = 0; GameRosterVisible = false; gamePanel = GamePanel.Default;
             gameRosterTexture.Dispose();
+            gameMenuHandle = 0; GameMenuVisible = false; gameMenuTexture.Dispose();
+            gameMenuCloseHandle = 0; gameMenuCloseTexture.Dispose();
+            pointerTarget = 0; pointerDown = pointerPressedClose = false;
             idleHandle = 0; idleVisible = false;
-            shownInvitePrompt = null; shownInviteIcon = null; pressedPromptChoice = null;
+            shownSleepPrompt = false; shownInvitePrompt = null; shownInviteIcon = null; pressedPromptChoice = null; shownPromptCountdown = -1;
             handle = dashMain = dashThumb = popupHandle = batteryHandle = splashHandle = calibrationMessageHandle = 0;
             twitchHandle = 0; twitchVisible = false; lastTwitchChat = null;
             popupUntil = DateTime.MinValue;
@@ -987,7 +1130,7 @@ namespace OscStats
                 }
             }
             PollDashboard();
-            bool keyboardContext = DashboardOpen || desktop.GameVisible || GameRosterVisible;
+            bool keyboardContext = DashboardOpen || desktop.GameVisible || GamePanelVisible;
             if (!keyboardContext && keyboardContextWasOpen) desktop.CloseKeyboard(Dash);
             keyboardContextWasOpen = keyboardContext;
 
@@ -1013,8 +1156,12 @@ namespace OscStats
             DiscordPttDown = IsDown(actDiscordPtt);
             if (Pressed(actDiscordPresence)) DiscordPresencePressed = true;
             if (Pressed(actToggleBattery)) ToggleBatteryPressed = true;
-            if (Pressed(actInstancePlayers)) ShowInstancePlayers();
+            LogKeybindActive(actInstancePlayers, ref instanceKeyActive, "Instance players");
+            LogKeybindActive(actOpenMenu, ref menuKeyActive, "OSC Stats menu");
+            if (Pressed(actInstancePlayers)) { Engine.Log("Keybind: instance players (panel " + gamePanel + ")"); ShowInstancePlayers(); }
             if (Pressed(actOpenDesktop)) ToggleDesktopShortcut();
+            if (Pressed(actOpenMenu)) { Engine.Log("Keybind: OSC Stats menu (panel " + gamePanel + ")"); ToggleMenu(); }
+            try { UpdatePanelPointer(); } catch (Exception e) { Engine.Log("Panel pointer: " + e.Message); EndPointer(); }
             // Drag stays active while the bound button is held.
             bool resetSpace = Pressed(actSpaceReset);
             bool releaseDrag = Interlocked.Exchange(ref releaseSpaceDrag, 0) != 0;
@@ -1206,6 +1353,21 @@ namespace OscStats
         }
 
         // a held button (push-to-talk): true while it's down
+        bool? instanceKeyActive, menuKeyActive;
+
+        // Logs when SteamVR stops / starts delivering a keybind to OSC Stats (e.g. while it holds input for an overlay).
+        void LogKeybindActive(ulong action, ref bool? last, string name)
+        {
+            if (action == 0) return;
+            InputDigitalActionData_t d = new InputDigitalActionData_t();
+            bool active = OpenVR.Input.GetDigitalActionData(action, ref d, (uint)Marshal.SizeOf(typeof(InputDigitalActionData_t)),
+                OpenVR.k_ulInvalidInputValueHandle) == EVRInputError.None && d.bActive;
+            if (last.HasValue && last.Value != active)
+                Engine.Log("Keybind \"" + name + "\" " + (active ? "available again" : "not delivered by SteamVR (unbound or input held)") +
+                    " · panel " + gamePanel);
+            last = active;
+        }
+
         bool IsDown(ulong action)
         {
             return IsDown(action, OpenVR.k_ulInvalidInputValueHandle);
@@ -1568,6 +1730,7 @@ namespace OscStats
         public void ShowPopup(Popup p)
         {
             if (!Connected) return;
+            if (p != null && p.Music) { ShowMusicPopup(p); return; }   // songs have an overlay of their own
             if (popupHandle == 0)
             {
                 if (CreateFrontFacingOverlay(AppKey + ".popup", "OSC Stats popup", ref popupHandle) != EVROverlayError.None) { popupHandle = 0; return; }
@@ -1621,8 +1784,8 @@ namespace OscStats
         // call every tick: hides the popup when its time is up
         public void UpdatePopup()
         {
-            if (popupHandle != 0 && popupUntil != DateTime.MinValue &&
-                (DateTime.Now >= popupUntil || (shown != null && shown.Music && cfg != null && !cfg.NowPlayingOverlay)))
+            bool suppress = shown != null && shown.Music && !shown.Preview && cfg != null && !cfg.NowPlayingOverlay;
+            if (popupHandle != 0 && popupUntil != DateTime.MinValue && (DateTime.Now >= popupUntil || suppress))
             {
                 OpenVR.Overlay.HideOverlay(popupHandle);
                 popupUntil = DateTime.MinValue;
@@ -1641,6 +1804,55 @@ namespace OscStats
         }
 
         bool popupTextureDirty;
+
+        // ---- Now Playing: its own overlay, so a song change never waits behind (or hides) other popups. Placed at the Now Playing position (which starts at the Discord popup's).
+        ulong musicHandle;
+        DateTime musicUntil = DateTime.MinValue;
+        readonly OverlayTexture musicTex = new OverlayTexture();
+        public bool MusicPopupShowing { get { return musicHandle != 0 && DateTime.Now < musicUntil; } }
+
+        public void ShowMusicPopup(Popup p)
+        {
+            if (!Connected || p == null) return;
+            if (musicHandle == 0)
+            {
+                if (CreateFrontFacingOverlay(AppKey + ".nowplaying", "OSC Stats now playing", ref musicHandle) != EVROverlayError.None) { musicHandle = 0; return; }
+                OpenVR.Overlay.SetOverlaySortOrder(musicHandle, 11);
+            }
+            ApplyMusicPlacement();
+            OverlayRenderProfile rendering = cfg == null ? new OverlayRenderProfile(100, 0) : cfg.OverlayProfiles[OverlayRenderProfile.NowPlaying];
+            using (Bitmap bmp = RenderPopupRaster(p, 0, rendering.Resolution, rendering.Samples))
+                musicTex.Upload(musicHandle, bmp);
+            OpenVR.Overlay.ShowOverlay(musicHandle);
+            musicUntil = DateTime.Now.AddSeconds(Math.Max(2, p.Seconds));
+            musicPreview = p.Preview;
+        }
+        bool musicPreview;
+
+        void ApplyMusicPlacement()
+        {
+            if (!Connected || musicHandle == 0) return;
+            Config.Placement pl = cfg == null ? Config.DefaultPopupPlacement() : cfg.NowPlayingPlacement;
+            string attach = cfg != null ? cfg.PopupAttach : "hmd";
+            uint device = OpenVR.k_unTrackedDeviceIndex_Hmd;
+            if (attach == "leftHand") device = OpenVR.System.GetTrackedDeviceIndexForControllerRole(ETrackedControllerRole.LeftHand);
+            if (attach == "rightHand") device = OpenVR.System.GetTrackedDeviceIndexForControllerRole(ETrackedControllerRole.RightHand);
+            if (device == OpenVR.k_unTrackedDeviceIndexInvalid) device = OpenVR.k_unTrackedDeviceIndex_Hmd;
+            OpenVR.Overlay.SetOverlayWidthInMeters(musicHandle, Math.Max(0.05f, pl.Width));
+            HmdMatrix34_t m = Transform(pl);
+            OpenVR.Overlay.SetOverlayTransformTrackedDeviceRelative(musicHandle, device, ref m);
+        }
+
+        // call every tick: hides the song popup when its time is up (or Now Playing was switched off)
+        public void UpdateMusicPopup(bool enabled)
+        {
+            if (musicHandle == 0 || musicUntil == DateTime.MinValue) return;
+            if (DateTime.Now >= musicUntil || (!enabled && !musicPreview))
+            {
+                OpenVR.Overlay.HideOverlay(musicHandle);
+                musicUntil = DateTime.MinValue;
+            }
+        }
 
         void UploadPopup(Popup popup, int ms)
         {

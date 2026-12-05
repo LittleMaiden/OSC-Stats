@@ -8,6 +8,9 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Text;
 using System.Windows.Forms;
 
@@ -205,12 +208,26 @@ namespace OscStats
         }
     }
 
-    // Card with stacked "label ... control" rows.
+    // Card with stacked "label ... control" rows. The rows are laid out again whenever the card's width changes
+    // (the window is resized), so hints wrap before the controls on the right instead of running underneath them,
+    // and a control that no longer fits beside its label moves onto its own line below it.
     public class SettingsSection
     {
         public Card Card = new Card();
         int y;
         int W { get { return Card.Width; } }
+        bool finished, laying;
+        int laidOutWidth;
+        Label description;
+
+        sealed class Item
+        {
+            internal int Kind;   // 0 row, 1 wide, 2 text
+            internal Label Label, Hint;
+            internal Control Control;
+            internal int MaxWidth;   // a wide label's own wrap width (0: none)
+        }
+        readonly List<Item> items = new List<Item>();
 
         public SettingsSection(string title, string desc)
         {
@@ -218,111 +235,126 @@ namespace OscStats
             Label t = Ui.Label(title, Theme.Section, Theme.Text);
             t.Location = new Point(Theme.S(18), Theme.S(14));
             Card.Controls.Add(t);
-            y = Theme.S(44);
             if (!string.IsNullOrEmpty(desc))
             {
-                Label d = Ui.Label(desc, Theme.Small, Theme.Muted);
-                d.MaximumSize = new Size(W - Theme.S(36), 0);
-                d.Location = new Point(Theme.S(18), y - Theme.S(4));
-                Card.Controls.Add(d);
-                y += d.PreferredHeight + Theme.S(6);
+                description = Ui.Label(desc, Theme.Small, Theme.Muted);
+                Card.Controls.Add(description);
             }
-            y += Theme.S(4);
+            Card.Resize += delegate { if (finished && W != laidOutWidth) { Layout(); Card.Height = y + Theme.S(12); } };
+            Layout();
         }
 
         public T Row<T>(string label, string hint, T ctrl) where T : Control
         {
-            int h = string.IsNullOrEmpty(hint) ? Theme.S(40) : Theme.S(50);
-            Label l = Ui.Label(label, Theme.Body, Theme.Text);
-            l.Location = new Point(Theme.S(18), y + (string.IsNullOrEmpty(hint) ? (h - Theme.S(20)) / 2 : Theme.S(6)));
-            Card.Controls.Add(l);
+            var item = new Item { Kind = 0, Label = Ui.Label(label, Theme.Body, Theme.Text), Control = ctrl };
+            Card.Controls.Add(item.Label);
             if (!string.IsNullOrEmpty(hint))
             {
-                Label hl = Ui.Label(hint, Theme.Small, Theme.Muted);
-                hl.Location = new Point(Theme.S(18), y + Theme.S(27));
-                Card.Controls.Add(hl);
+                item.Hint = Ui.Label(hint, Theme.Small, Theme.Muted);
+                Card.Controls.Add(item.Hint);
             }
             if (ctrl is Label) { Label cl = (Label)(Control)ctrl; cl.AutoSize = false; cl.Size = cl.PreferredSize; }
-            ctrl.Location = new Point(W - Theme.S(18) - ctrl.Width, y + (h - ctrl.Height) / 2);
-            ctrl.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            ctrl.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             Card.Controls.Add(ctrl);
-            y += h;
+            items.Add(item);
+            y = Place(item, y);
             return ctrl;
         }
 
         public T Wide<T>(T ctrl) where T : Control
         {
-            ctrl.Location = new Point(Theme.S(18), y + Theme.S(4));
-            ctrl.Width = W - Theme.S(36);
-            ctrl.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            var item = new Item { Kind = 1, Control = ctrl };
+            Label label = ctrl as Label;
+            if (label != null && label.AutoSize) item.MaxWidth = label.MaximumSize.Width;
+            ctrl.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             Card.Controls.Add(ctrl);
-            y += ctrl.Height + Theme.S(10);
+            items.Add(item);
+            y = Place(item, y);
             return ctrl;
         }
 
         public Label Text(string text)
         {
-            Label l = Ui.Label(text, Theme.Body, Theme.Muted);
-            l.AutoSize = true; l.MaximumSize = new Size(W - Theme.S(36), 0);
-            l.Location = new Point(Theme.S(18), y + Theme.S(2));
-            Card.Controls.Add(l);
-            y += l.PreferredHeight + Theme.S(8);
-            return l;
+            var item = new Item { Kind = 2, Label = Ui.Label(text, Theme.Body, Theme.Muted) };
+            item.Label.AutoSize = true;
+            Card.Controls.Add(item.Label);
+            items.Add(item);
+            y = Place(item, y);
+            return item.Label;
         }
 
-        public Card Finish() { Card.Height = y + Theme.S(12); return Card; }
-    }
+        public Card Finish() { finished = true; Layout(); Card.Height = y + Theme.S(12); return Card; }
 
-    internal sealed class InviteNotificationPopup : Form
-    {
-        protected override bool ShowWithoutActivation { get { return true; } }
-
-        internal InviteNotificationPopup(VrcInviteNotification invite, Action<bool> respond)
+        void Layout()
         {
-            Text = "VRChat invite";
-            FormBorderStyle = FormBorderStyle.None;
-            ShowInTaskbar = false;
-            TopMost = true;
-            StartPosition = FormStartPosition.Manual;
-            BackColor = DecisionColors.Background;
-            ClientSize = new Size(Theme.S(340), Theme.S(122));
-            Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
-            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
-
-            var name = Ui.Label(invite.DisplayName, Theme.Section, DecisionColors.Text);
-            name.AutoSize = false;
-            name.AutoEllipsis = true;
-            name.Bounds = new Rectangle(Theme.S(15), Theme.S(11), Theme.S(309), Theme.S(28));
-            Controls.Add(name);
-            var detail = Ui.Label("Invited you to " + invite.WorldName, Theme.Body, DecisionColors.SecondaryText);
-            detail.Bounds = new Rectangle(Theme.S(15), Theme.S(43), Theme.S(309), Theme.S(24));
-            Controls.Add(detail);
-
-            var join = new FlatButton("Join", true) { DecisionStyle = true, Width = Theme.S(100), Location = new Point(Theme.S(119), Theme.S(78)) };
-            var decline = new FlatButton("Decline", false) { DecisionStyle = true, Width = Theme.S(100), Location = new Point(Theme.S(225), Theme.S(78)) };
-            var countdown = Ui.Label("10 s", Theme.Small, DecisionColors.SecondaryText);
-            countdown.AutoSize = true;
-            countdown.Location = new Point(Theme.S(15), Theme.S(78));
-            Controls.Add(countdown);
-            var timer = new Timer { Interval = 250 };
-            timer.Tick += delegate
+            if (laying) return;
+            laying = true;
+            try
             {
-                int seconds = Math.Max(0, (int)Math.Ceiling((invite.Expires - DateTime.UtcNow).TotalSeconds));
-                countdown.Text = seconds + " s";
-                countdown.Invalidate();
-                if (seconds <= 0) { timer.Stop(); timer.Dispose(); respond(false); Close(); }
-            };
-            timer.Start();
-            join.Click += delegate { timer.Stop(); respond(true); };
-            decline.Click += delegate { respond(false); };
-            Controls.Add(join);
-            Controls.Add(decline);
+                laidOutWidth = W;
+                y = Theme.S(44);
+                if (description != null)
+                {
+                    description.MaximumSize = new Size(Inner, 0);
+                    description.Location = new Point(Theme.S(18), y - Theme.S(4));
+                    y += description.GetPreferredSize(new Size(Inner, 0)).Height + Theme.S(6);
+                }
+                y += Theme.S(4);
+                foreach (Item item in items) y = Place(item, y);
+            }
+            finally { laying = false; }
         }
 
-        protected override void OnPaint(PaintEventArgs e)
+        int Inner { get { return Math.Max(Theme.S(120), W - Theme.S(36)); } }
+
+        int Place(Item item, int top)
         {
-            base.OnPaint(e);
-            using (var pen = new Pen(DecisionColors.Border, 1)) e.Graphics.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+            int left = Theme.S(18);
+            if (item.Kind == 2)
+            {
+                item.Label.MaximumSize = new Size(Inner, 0);
+                item.Label.Location = new Point(left, top + Theme.S(2));
+                return top + item.Label.GetPreferredSize(new Size(Inner, 0)).Height + Theme.S(8);
+            }
+            Control ctrl = item.Control;
+            if (item.Kind == 1)
+            {
+                Label label = ctrl as Label;
+                if (label != null && label.AutoSize)
+                {
+                    int wrap = item.MaxWidth > 0 ? Math.Min(item.MaxWidth, Inner) : Inner;
+                    label.MaximumSize = new Size(wrap, 0);
+                    label.Location = new Point(left, top + Theme.S(4));
+                    return top + label.GetPreferredSize(new Size(wrap, 0)).Height + Theme.S(10);
+                }
+                ctrl.Location = new Point(left, top + Theme.S(4));
+                ctrl.Width = Inner;
+                return top + ctrl.Height + Theme.S(10);
+            }
+
+            bool hasHint = item.Hint != null;
+            int labelWidth = item.Label.PreferredWidth;
+            // beside the label when the label (and some hint) fit to its left, otherwise on its own line below
+            bool beside = Inner - ctrl.Width - Theme.S(16) >= Math.Max(labelWidth, hasHint ? Theme.S(160) : 0);
+            int textWidth = beside ? Inner - ctrl.Width - Theme.S(16) : Inner;
+            int h = hasHint ? Theme.S(50) : Theme.S(40);
+            int hintHeight = 0;
+            if (hasHint)
+            {
+                item.Hint.MaximumSize = new Size(textWidth, 0);
+                hintHeight = item.Hint.GetPreferredSize(new Size(textWidth, 0)).Height;
+                h = Math.Max(h, Theme.S(27) + hintHeight + Theme.S(6));
+            }
+            item.Label.Location = new Point(left, top + (hasHint ? Theme.S(6) : (Theme.S(40) - Theme.S(20)) / 2));
+            if (hasHint) item.Hint.Location = new Point(left, top + Theme.S(27));
+            if (beside)
+            {
+                ctrl.Location = new Point(W - Theme.S(18) - ctrl.Width, top + (h - ctrl.Height) / 2);
+                return top + h;
+            }
+            int textBottom = hasHint ? top + Theme.S(27) + hintHeight : top + Theme.S(30);
+            ctrl.Location = new Point(left, textBottom + Theme.S(6));
+            return ctrl.Bottom + Theme.S(10);
         }
     }
 
@@ -330,6 +362,7 @@ namespace OscStats
     {
         internal readonly VrcInviteRequest Request;
         readonly PictureBox avatar;
+        readonly Label countdown;
         byte[] shownIcon;
 
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -337,7 +370,8 @@ namespace OscStats
         internal InviteRequestPopup(VrcInviteRequest request, Action<bool> respond)
         {
             Request = request;
-            Text = "VRChat invite request";
+            var incoming = request as VrcInviteNotification;
+            Text = incoming == null ? "VRChat invite request" : "VRChat invite";
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
@@ -355,30 +389,22 @@ namespace OscStats
             name.AutoEllipsis = true;
             name.Bounds = new Rectangle(Theme.S(83), Theme.S(11), Theme.S(241), Theme.S(28));
             Controls.Add(name);
-            var detail = Ui.Label("Wants to join your instance", Theme.Body, DecisionColors.SecondaryText);
-            detail.Location = new Point(Theme.S(83), Theme.S(43));
+            var detail = Ui.Label(incoming == null ? "Wants to join your instance" : "Invited you to " + incoming.WorldName, Theme.Body, DecisionColors.SecondaryText);
+            detail.AutoSize = false;
+            detail.AutoEllipsis = true;
+            detail.Bounds = new Rectangle(Theme.S(83), Theme.S(43), Theme.S(241), Theme.S(24));
             Controls.Add(detail);
 
-            var accept = new FlatButton("Accept", true) { DecisionStyle = true, Width = Theme.S(100), Location = new Point(Theme.S(119), Theme.S(78)) };
-            var deny = new FlatButton("Deny", false) { DecisionStyle = true, Width = Theme.S(100), Location = new Point(Theme.S(225), Theme.S(78)) };
-            var countdown = Ui.Label("10 s", Theme.Small, DecisionColors.SecondaryText);
-            countdown.AutoSize = true;
+            var accept = new FlatButton(incoming == null ? "Accept" : "Join", true) { DecisionStyle = true, Width = Theme.S(100), Location = new Point(Theme.S(119), Theme.S(78)) };
+            var deny = new FlatButton(incoming == null ? "Deny" : "Decline", false) { DecisionStyle = true, Width = Theme.S(100), Location = new Point(Theme.S(225), Theme.S(78)) };
+            countdown = Ui.Label("", Theme.Small, DecisionColors.SecondaryText);
             countdown.Location = new Point(Theme.S(15), Theme.S(78));
             Controls.Add(countdown);
-            var timer = new Timer { Interval = 250 };
-            timer.Tick += delegate
-            {
-                int seconds = Math.Max(0, (int)Math.Ceiling((request.Expires - DateTime.UtcNow).TotalSeconds));
-                countdown.Text = seconds + " s";
-                countdown.Invalidate();
-                if (seconds <= 0) { timer.Stop(); timer.Dispose(); respond(false); Close(); }
-            };
-            timer.Start();
-            accept.Click += delegate { timer.Stop(); respond(true); };
-            deny.Click += delegate { timer.Stop(); respond(false); };
+            accept.Click += delegate { respond(true); };
+            deny.Click += delegate { respond(false); };
             Controls.Add(accept);
             Controls.Add(deny);
-            RefreshIcon();
+            RefreshContents();
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -387,8 +413,9 @@ namespace OscStats
             using (var pen = new Pen(DecisionColors.Accent, 2)) e.Graphics.DrawRectangle(pen, 1, 1, Width - 2, Height - 2);
         }
 
-        internal void RefreshIcon()
+        internal void RefreshContents()
         {
+            countdown.Text = Math.Max(0, (int)Math.Ceiling((Request.Expires - DateTime.UtcNow).TotalSeconds)) + " s";
             byte[] data = Request.Icon;
             if (shownIcon == data) return;
             shownIcon = data;
@@ -537,8 +564,6 @@ namespace OscStats
         NotifyIcon tray;
         InviteRequestPopup inviteRequestPopup;
         VrcInviteRequest lastInvitePopup;
-        InviteNotificationPopup inviteNotificationPopup;
-        VrcInviteNotification lastInviteNotificationPopup;
         Icon themedWindowIcon, themedTrayIcon;
         ToolStripMenuItem traySend, trayOverlay;
         HashSet<string> expanded = new HashSet<string>();
@@ -765,17 +790,14 @@ namespace OscStats
             string[] names = desktopTabNames;
             tabs = new TabButton[names.Length];
             string[] tabOrder = OrderedTabKeys();
-            int x = Theme.S(170);
             foreach (string key in tabOrder)
             {
                 int i = Array.IndexOf(desktopTabKeys, key);
                 TabButton t = new TabButton(names[i]);
-                t.Location = new Point(x, 0);
                 int idx = i;
                 t.Click += delegate { SelectTab(idx); };
                 h.Controls.Add(t);
                 tabs[i] = t;
-                x += t.Width;
             }
 
             Label sendLbl = Ui.Label("Send to VRChat", Theme.Body, Theme.Text);
@@ -821,12 +843,14 @@ namespace OscStats
             relayoutHeader = delegate
             {
                 int right = h.Width - Theme.S(20);
-                int actionsWidth = optionsGear.Width + sendSwitch.Width + sendLbl.PreferredWidth + quitBtn.Width + community.Width + Theme.S(64);
+                int actionsWidth = optionsGear.Width + sendSwitch.Width + sendLbl.PreferredWidth + quitBtn.Width + community.Width + Theme.S(72);
                 int tabLeft = Theme.S(170), tabRight = right - actionsWidth;
-                bool twoRows = x > tabRight;
+                string[] ordered = OrderedTabKeys();
+                int totalWidth = tabLeft;
+                foreach (string key in ordered) totalWidth += tabs[Array.IndexOf(desktopTabKeys, key)].Width;
+                bool twoRows = totalWidth > tabRight;
                 int tabHeight = Theme.S(twoRows ? 40 : 64);
                 int tx = tabLeft, ty = 0;
-                string[] ordered = OrderedTabKeys();
                 for (int slot = 0; slot < ordered.Length; slot++)
                 {
                     int i = Array.IndexOf(desktopTabKeys, ordered[slot]);
@@ -848,6 +872,7 @@ namespace OscStats
                 brand.Top = Theme.S(twoRows ? 13 : 26);
             };
             h.Resize += delegate { relayoutHeader(); };
+            relayoutHeader();
             h.Paint += delegate (object s, PaintEventArgs e)
             {
                 using (Pen p = new Pen(Theme.Border)) e.Graphics.DrawLine(p, 0, h.Height - 1, h.Width, h.Height - 1);
@@ -1340,6 +1365,12 @@ namespace OscStats
             music.Row("Preview", null, previewMusic);
             page.Controls.Add(music.Finish());
 
+            var popupTests = new SettingsSection("Popup tests", "Play sample notifications and prompts in SteamVR.");
+            var testAll = new FlatButton("Test All Popups", false);
+            testAll.Click += delegate { engine.EngineRequests.Enqueue(Engine.TestAllPopupsAction); };
+            popupTests.Wide(testAll);
+            page.Controls.Add(popupTests.Finish());
+
             // look
             SettingsSection l = new SettingsSection("Look", null);
             FlatButton font = new FlatButton(store.GetStr("overlay.fontName", "Segoe UI"), false); font.Width = Theme.S(160);
@@ -1381,7 +1412,7 @@ namespace OscStats
 
             SettingsSection k2 = new SettingsSection("Keybinds", null);
             k2.Text("Bind any controller button in SteamVR. With OSC Stats running, open SteamVR Settings → Controllers → Manage Controller Bindings and choose “OSC Stats”. Click, long press, double press and other options all work.");
-            k2.Text("Actions:   • Show / hide stats overlay     • Turn chatbox stats on / off     • Move overlay (head → left hand → right hand)     • Pause stats (I'm chatting) / resume     • Show / hide battery overlay");
+            k2.Text("Actions:   • Show / hide stats overlay     • Turn chatbox stats on / off     • Move overlay (head → left hand → right hand)     • Pause stats (I'm chatting) / resume     • Show / hide battery overlay     • Open / close the desktop");
             page.Controls.Add(k2.Finish());
         }
 
@@ -1864,6 +1895,15 @@ namespace OscStats
 
         // ------------------------------------------------------------ Discord page
         Label discordStatus, vesktopWarning;
+        ComboBox popupSource;
+
+        void SetPopupSource(string source)
+        {
+            if (store.GetStr("discord.popupSource", "none") != source) { store.Set("discord.popupSource", source); SaveNow(); }
+            int index = PopupSources.Index(source);
+            if (popupSource != null && popupSource.SelectedIndex != index) popupSource.SelectedIndex = index;
+            nextVesktopCheck = DateTime.MinValue;
+        }
         FlowLayoutPanel discordVoiceButtons;
         DateTime nextVesktopCheck = DateTime.MinValue;
 
@@ -1906,11 +1946,16 @@ namespace OscStats
             page.Controls.Add(p.Finish());
 
             SettingsSection pp = new SettingsSection("Discord popups in VR",
-                "Shows your Discord notifications (messages, calls) as a native SteamVR popup. OSC Stats receives them directly from Vesktop's compatible add-on; XSOverlay is not required.");
+                "Shows your Discord notifications (messages, calls) as a native SteamVR popup, from Vencord / Vesktop or the normal Discord app. XSOverlay is not required.");
             vesktopWarning = Ui.Label("", Theme.Body, Theme.Warn);
             vesktopWarning.MaximumSize = new Size(Theme.S(640), 0);
             pp.Wide(vesktopWarning);
             BoolSetting(pp, "Show Discord popups", null, "discord.popups", true);
+            popupSource = Ui.Combo(PopupSources.Names, PopupSources.Index(store.GetStr("discord.popupSource", "none")));
+            popupSource.Width = Theme.S(260);
+            popupSource.SelectedIndexChanged += delegate { SetPopupSource(PopupSources.Key(popupSource.SelectedIndex)); };
+            pp.Row("Popups from", "Where your Discord notifications come from", popupSource);
+            pp.Text("Vencord / Vesktop: popups from its XSOverlay add-on. Discord app: popups from the normal Discord app (Discord asks you to approve OSC Stats once; your account must be an App Tester of the Discord application).");
             BoolSetting(pp, "Show custom emotes", "Found by name on Twitch / 7TV (Vesktop only sends the name)", "discord.customEmotes7tv", true);
             NumSetting(pp, "Port", "42070 = the add-on's default (no Vesktop changes needed)", "discord.popupPort", 42070, 1024, 65535, 1, 0);
             FlatButton point = new FlatButton("Point Vesktop at OSC Stats", true);
@@ -2023,9 +2068,14 @@ namespace OscStats
             if (vesktopWarning != null && DateTime.Now >= nextVesktopCheck)
             {
                 nextVesktopCheck = DateTime.Now.AddSeconds(5);
-                string w = DiscordPopups.VesktopWarning((int)store.GetNum("discord.popupPort", 42070));
+                string source = store.GetStr("discord.popupSource", "none");
+                bool fromApp = source == "app";
+                string w = fromApp ? null : DiscordPopups.VesktopWarning((int)store.GetNum("discord.popupPort", 42070));
                 string st = engine.Popups.Status;
+                string appStatus = engine.AppPopups != null ? engine.AppPopups.Status : "starting…";
                 string text = !store.GetBool("discord.popups", true) ? "Popups are off."
+                            : source != "app" && source != "vesktop" ? "Popups are off. Pick where they come from below."
+                            : fromApp ? (appStatus.StartsWith("connected") ? "✓  Ready: popups come from the Discord app." : "⚠  Discord app: " + appStatus)
                             : w != null ? "⚠  " + w
                             : st.StartsWith("listening") ? "✓  Ready: Vesktop's XSOverlay add-on sends to OSC Stats (" + st + "). XSOverlay isn't needed."
                             : st.StartsWith("XSOverlay") ? "⚠  " + st + ". Close XSOverlay to use OSC Stats' popups instead."
@@ -2036,7 +2086,7 @@ namespace OscStats
         }
 
         // ------------------------------------------------------------ Options page
-        FlatButton dragInstall, calibrationInstall;
+        FlatButton dragInstall, calibrationInstall, driversUninstall;
 
         ComboBox keyboardLayout;
         ValueSlider keyboardScale;
@@ -2044,7 +2094,7 @@ namespace OscStats
         KeyColorSpectrum keyboardColor;
         bool refreshingInput;
 
-        FlatButton steamVrRestart, vrChatLaunch, vrChatRestart, beatSaberLaunch, beatSaberRestart;
+        FlatButton steamVrRestart, vrChatLaunch, vrChatRestart;
         Label gamesStatus;
 
         void BuildGamesPage(FlowLayoutPanel page)
@@ -2057,17 +2107,39 @@ namespace OscStats
             gamesStatus.AutoSize = false;
             gamesStatus.Height = Theme.S(42);
             runtime.Wide(gamesStatus);
+            runtime.Text("If Restart can't open SteamVR, set its install folder (the SteamVR folder in steamapps\\common). OSC Stats then closes SteamVR and opens vrstartup.exe directly.");
+            GamePathSetting(runtime, "SteamVR install folder", "games.steamVrPath", "vrstartup.exe");
             page.Controls.Add(runtime.Finish());
 
             var games = new SettingsSection("Games", null);
             vrChatLaunch = games.Row("VRChat", null, GameCommandButton("Launch VRChat", VrGames.StartVrChat));
             vrChatRestart = games.Row("Rejoin the current instance when available", null,
                 GameCommandButton("Restart VRChat", VrGames.RestartVrChat, "Restart VRChat and request a rejoin to its current instance?"));
-            beatSaberLaunch = games.Row("Beat Saber", null, GameCommandButton("Launch Beat Saber", VrGames.StartBeatSaber));
-            beatSaberRestart = games.Row("Close and launch Beat Saber again", null,
-                GameCommandButton("Restart Beat Saber", VrGames.RestartBeatSaber, "Restarting Beat Saber ends the current song or session."));
+            games.Text("If Launch can't open VRChat, set its install folder. Launch then opens its exe directly.");
+            GamePathSetting(games, "VRChat install folder", "games.vrchatPath", "VRChat.exe");
             page.Controls.Add(games.Finish());
             RefreshGames();
+        }
+
+        readonly Dictionary<string, TextBox> gamePathBoxes = new Dictionary<string, TextBox>();
+
+        void GamePathSetting(SettingsSection section, string label, string path, string exeName)
+        {
+            string hint = exeName == "vrstartup.exe"
+                ? "Located in SteamVR/bin/win64 (the folder with vrstartup.exe)."
+                : "Folder with " + exeName + ", or the exe itself";
+            TextBox box = TextSetting(section, label, hint, path, "", 360);
+            gamePathBoxes[path] = box;
+            var browse = new FlatButton("Browse…", false) { Width = Theme.S(120) };
+            browse.Click += delegate
+            {
+                using (var picker = new OpenFileDialog { Title = "Find " + exeName, Filter = exeName + "|" + exeName + "|Programs (*.exe)|*.exe", CheckFileExists = true })
+                {
+                    if (picker.ShowDialog(optionsPopup ?? (IWin32Window)this) != DialogResult.OK) return;
+                    box.Text = Path.GetDirectoryName(picker.FileName);   // TextChanged saves it
+                }
+            };
+            section.Row("", null, browse);
         }
 
         FlatButton GameCommandButton(string caption, string action, string confirm = null)
@@ -2090,8 +2162,6 @@ namespace OscStats
             steamVrRestart.Enabled = ready;
             vrChatLaunch.Enabled = ready && !games.VrChatRunning;
             vrChatRestart.Enabled = ready && games.VrChatRunning;
-            beatSaberLaunch.Enabled = ready && !games.BeatSaberRunning;
-            beatSaberRestart.Enabled = ready && games.BeatSaberRunning;
             gamesStatus.Text = games.Status;
         }
 
@@ -2146,90 +2216,33 @@ namespace OscStats
         readonly ComboBox[,] renderingControls = new ComboBox[OverlayRenderProfile.Keys.Length, 4];
         bool refreshingRenderChoices;
         ValueSlider desktopFps;
-        readonly ValueSlider[] desktopBudgetSliders = new ValueSlider[4];
-        ComboBox renderMonitor, renderMonitorInput, renderMonitorOutput;
-        bool loadingMonitorRendering;
+        readonly ValueSlider[] desktopBudgetSliders = new ValueSlider[4];   // none on the page now; Options presets set the budgets
+        ValueSlider desktopWidth, desktopCurve, desktopOpacity;
+        ComboBox desktopOrigin;
+        const string DesktopLookPath = "overlayRendering.desktop";
 
-        const string MonitorRenderingPath = "overlayRendering.desktop.monitors";
-
-        MonitorRenderSettings ReadMonitorRendering(string id)
+        // Overlay rendering > Desktop environment: how the VR desktop looks in game.
+        void BuildDesktopLook(SettingsSection section)
         {
-            object profile;
-            if (!store.Section(MonitorRenderingPath).TryGetValue(id, out profile)) return new MonitorRenderSettings();
-            return MonitorRenderSettings.From(profile as Dictionary<string, object>);
-        }
-
-        void SaveMonitorRendering(string id, bool capture, int percent)
-        {
-            if (string.IsNullOrEmpty(id)) return;
-            MonitorRenderSettings existing = ReadMonitorRendering(id);
-            var settings = capture ? new MonitorRenderSettings(percent, existing.Output) : new MonitorRenderSettings(existing.Capture, percent);
-            var monitors = store.Section(MonitorRenderingPath);
-            if (settings.Capture == 0 && settings.Output == 0) monitors.Remove(id);
-            else monitors[id] = new Dictionary<string, object> { { "capturePercent", settings.Capture }, { "outputPercent", settings.Output } };
-            ScheduleSave();
-        }
-
-        void BuildMonitorRendering(SettingsSection section)
-        {
-            renderMonitor = Ui.Combo(new string[0], -1);
-            renderMonitorInput = Ui.Combo(new string[0], -1);
-            renderMonitorOutput = Ui.Combo(new string[0], -1);
-            renderMonitor.Width = renderMonitorInput.Width = renderMonitorOutput.Width = Theme.S(255);
-            section.Row("Monitor", "Select a display to edit its VR profile", renderMonitor);
-            section.Row("Capture resolution", "Percentage of the monitor’s native resolution", renderMonitorInput);
-            section.Row("VR output resolution", "Percentage of the 1280 × 812 VR texture", renderMonitorOutput);
-            renderMonitor.DropDown += delegate { RefreshRenderMonitorList(); };
-            renderMonitor.SelectedIndexChanged += delegate { if (!loadingMonitorRendering) RefreshMonitorResolutionChoices(); };
-            renderMonitorInput.SelectedIndexChanged += delegate { SaveSelectedMonitorResolution(true); };
-            renderMonitorOutput.SelectedIndexChanged += delegate { SaveSelectedMonitorResolution(false); };
-            RefreshRenderMonitorList();
-        }
-
-        void RefreshRenderMonitorList()
-        {
-            var selected = renderMonitor.SelectedItem as DesktopDisplay;
-            string id = selected == null ? store.GetStr("ui.desktopMonitor", "") : selected.Id;
-            DesktopDisplay[] displays = VrDesktop.RenderDisplays();
-            loadingMonitorRendering = true;
-            try
+            desktopWidth = new ValueSlider(VrDesktop.MinWidth, VrDesktop.MaxWidth, .05, 2, store.GetNum(DesktopLookPath + ".widthMeters", VrDesktop.DefaultWidth));
+            desktopWidth.ValueChanged += delegate { store.Set(DesktopLookPath + ".widthMeters", desktopWidth.Value); ScheduleSave(); };
+            section.Row("Size in game (meters wide)", "The toolbar's − and + buttons change it too", desktopWidth);
+            desktopCurve = new ValueSlider(0, 100, 1, 0, store.GetNum(DesktopLookPath + ".curvature", 0));
+            desktopCurve.ValueChanged += delegate { store.Set(DesktopLookPath + ".curvature", desktopCurve.Value); ScheduleSave(); };
+            section.Row("Curvature (%)", "Bends the desktop around you", desktopCurve);
+            desktopOpacity = new ValueSlider(20, 100, 1, 0, store.GetNum(DesktopLookPath + ".opacity", 100));
+            desktopOpacity.ValueChanged += delegate { store.Set(DesktopLookPath + ".opacity", desktopOpacity.Value); ScheduleSave(); };
+            section.Row("Opacity (%)", null, desktopOpacity);
+            desktopOrigin = Ui.Combo(DesktopOrigins.Names, DesktopOrigins.Index(store.GetStr(DesktopLookPath + ".origin", "room")));
+            desktopOrigin.Width = Theme.S(190);
+            desktopOrigin.SelectedIndexChanged += delegate
             {
-                renderMonitor.Items.Clear();
-                renderMonitor.Items.AddRange(displays);
-                if (displays.Length != 0) renderMonitor.SelectedIndex = Math.Max(0, Array.FindIndex(displays, display => display.Id == id));
-            }
-            finally { loadingMonitorRendering = false; }
-            RefreshMonitorResolutionChoices();
-        }
-
-        void RefreshMonitorResolutionChoices()
-        {
-            DesktopDisplay display = renderMonitor.SelectedItem as DesktopDisplay;
-            loadingMonitorRendering = true;
-            try
-            {
-                renderMonitorInput.Items.Clear();
-                renderMonitorOutput.Items.Clear();
-                renderMonitorInput.Enabled = renderMonitorOutput.Enabled = display != null;
-                if (display == null) return;
-                bool all = display.Id == MonitorRenderSettings.All;
-                MonitorRenderSettings saved = ReadMonitorRendering(display.Id);
-                int fallback = VrKeyboard.RenderScale((int)store.GetNum("overlayRendering.desktop.resolutionPercent", 100));
-                renderMonitorInput.Items.AddRange(MonitorRenderSettings.CaptureLabels(display.Size, all));
-                renderMonitorOutput.Items.AddRange(MonitorRenderSettings.OutputLabels(fallback));
-                renderMonitorInput.SelectedIndex = Array.IndexOf(MonitorRenderSettings.Inputs, saved.Capture);
-                renderMonitorOutput.SelectedIndex = Array.IndexOf(MonitorRenderSettings.Outputs, saved.Output);
-            }
-            finally { loadingMonitorRendering = false; }
-        }
-
-        void SaveSelectedMonitorResolution(bool capture)
-        {
-            if (loadingMonitorRendering) return;
-            DesktopDisplay display = renderMonitor.SelectedItem as DesktopDisplay;
-            int index = (capture ? renderMonitorInput : renderMonitorOutput).SelectedIndex;
-            if (display != null && index >= 0)
-                SaveMonitorRendering(display.Id, capture, (capture ? MonitorRenderSettings.Inputs : MonitorRenderSettings.Outputs)[index]);
+                if (desktopOrigin.SelectedIndex < 0) return;
+                store.Set(DesktopLookPath + ".origin", DesktopOrigins.Key(desktopOrigin.SelectedIndex));
+                ScheduleSave();
+            };
+            section.Row("Position in game", "In the room where you open it, or on a hand", desktopOrigin);
+            section.Text("Open the desktop in game with the Open desktop keybind, or in the SteamVR dashboard with the monitor icon next to the instance button. Each monitor is captured on the GPU at its own resolution.");
         }
 
         void RefreshKeyboardResolutionLabels()
@@ -2257,44 +2270,32 @@ namespace OscStats
                     "Desktop capture is temporarily disabled in this build." : null;
                 var section = new SettingsSection(OverlayRenderProfile.Labels[i], unavailable);
                 string path = OverlayRenderProfile.Path(i);
-                bool chat = i == OverlayRenderProfile.TwitchChat || i == OverlayRenderProfile.Desktop;
+                bool chat = i == OverlayRenderProfile.TwitchChat || i == OverlayRenderProfile.Desktop || i == OverlayRenderProfile.InstancePlayers || i == OverlayRenderProfile.Menu;
                 bool desktop = i == OverlayRenderProfile.Desktop;
-                string[] resolutions = i == OverlayRenderProfile.Keyboard ? VrKeyboard.ResolutionLabels((int)store.GetNum("input.keyboardLayout", 100)) :
-                    desktop ? Array.ConvertAll(VrKeyboard.RenderScales, pct => MonitorRenderSettings.ScaleLabel(new Size(VrDashboard.W, VrDashboard.H), pct)) : OverlayRenderProfile.PercentNames;
-                renderingControls[i, 0] = RenderChoice(section, desktop ? "Default VR output resolution" : "Resolution scale", path + ".resolutionPercent", resolutions,
-                    VrKeyboard.RenderScales, VrKeyboard.RenderScale((int)store.GetNum(path + ".resolutionPercent",
-                        chat ? 100 : store.GetNum("overlayRendering.resolutionPercent", 200))));
-                renderingControls[i, 1] = RenderChoice(section, "Antialiasing", path + ".antialiasing", VrKeyboard.AntialiasingNames,
-                    VrKeyboard.AntialiasingLevels, VrKeyboard.Antialiasing((int)store.GetNum(path + ".antialiasing",
-                        chat ? 0 : store.GetNum("overlayRendering.antialiasing", 0))));
+                string[] resolutions = i == OverlayRenderProfile.Keyboard ? VrKeyboard.ResolutionLabels((int)store.GetNum("input.keyboardLayout", 100)) : OverlayRenderProfile.PercentNames;
+                if (!desktop)   // the desktop is sent at each monitor's own resolution: nothing to scale or smooth
+                {
+                    renderingControls[i, 0] = RenderChoice(section, "Resolution scale", path + ".resolutionPercent", resolutions,
+                        VrKeyboard.RenderScales, VrKeyboard.RenderScale((int)store.GetNum(path + ".resolutionPercent",
+                            chat ? 100 : store.GetNum("overlayRendering.resolutionPercent", 200))));
+                    renderingControls[i, 1] = RenderChoice(section, "Antialiasing", path + ".antialiasing", VrKeyboard.AntialiasingNames,
+                        VrKeyboard.AntialiasingLevels, VrKeyboard.Antialiasing((int)store.GetNum(path + ".antialiasing",
+                            chat ? 0 : store.GetNum("overlayRendering.antialiasing", 0))));
+                }
+                if (i == OverlayRenderProfile.Menu)
+                    BoolSetting(section, "Keybind menus at 60 FPS", "The OSC Stats menu and instance players menu opened by keybinds in game. Off runs them at 30 FPS", "overlayRendering.menu60fps", false);
                 if (i == OverlayRenderProfile.Keyboard)
                     BoolSetting(section, "Latency reduction", "Polls keyboard input more often while it is open", "overlayRendering.lowLatency", false);
                 if (i == OverlayRenderProfile.Desktop)
                 {
-                    BuildMonitorRendering(section);
-                    renderingControls[i, 0].SelectedIndexChanged += delegate { RefreshMonitorResolutionChoices(); };
                     desktopFps = new ValueSlider(30, Config.DesktopFpsLimit(engine.Vrc.Api.UserId), 1, 0, store.GetNum("overlayRendering.desktopFps", 60));
                     desktopFps.ValueChanged += delegate { store.Set("overlayRendering.desktopFps", desktopFps.Value); ScheduleSave(); };
-                    section.Row("Desktop refresh rate", "Frames per second in game and in the dashboard", desktopFps);
-                    BoolSetting(section, "Prioritize desktop rendering", "Uses more CPU and GPU time while visible", "overlayRendering.desktopRenderBoost", false);
-                    var budgetHints = new[] { "Target share of one logical CPU core", "Paces capture using OSC Stats’ GPU usage",
-                        "Desktop textures as a share of video memory", "Desktop frame buffers as a share of system RAM" };
-                    for (int budget = 0; budget < DesktopResourceBudgets.Keys.Length; budget++)
-                    {
-                        string setting = "overlayRendering.desktopBudgets." + DesktopResourceBudgets.Keys[budget];
-                        var slider = new ValueSlider(.1, 100, .1, 1, store.GetNum(setting, 100));
-                        desktopBudgetSliders[budget] = slider;
-                        slider.ValueChanged += delegate
-                        {
-                            store.Set(setting, slider.Value);
-                            engine.PreviewDesktopBudgets(new DesktopResourceBudgets(desktopBudgetSliders[0].Value, desktopBudgetSliders[1].Value,
-                                desktopBudgetSliders[2].Value, desktopBudgetSliders[3].Value));
-                            ScheduleSave();
-                        };
-                        section.Row(DesktopResourceBudgets.Labels[budget] + " budget (%)", budgetHints[budget], slider);
-                    }
+                    section.Row("Desktop refresh rate", "Most frames per second; a frame is only sent when the screen changes", desktopFps);
+                    BoolSetting(section, "Prioritize desktop rendering", "Uses more CPU time while visible for steadier frame pacing", "overlayRendering.desktopRenderBoost", false);
+                    BoolSetting(section, "Open on desktop on startup", "The OSC Stats tab in the SteamVR dashboard starts on the desktop instead of the menu", "overlayRendering.desktopOpenOnStartup", true);
+                    BuildDesktopLook(section);
                 }
-                AddUpscalerControls(section, i, path);
+                if (!desktop) AddUpscalerControls(section, i, path);
                 page.Controls.Add(section.Finish());
             }
 
@@ -2396,6 +2397,74 @@ namespace OscStats
                     keyboardRotation[i].SetSilently(VrKeyboard.Angle(store.GetNum("input.keyboard" + VrKeyboard.RotationAxes[i], 0)));
             }
             finally { refreshingInput = false; }
+        }
+
+        ComboBox resourcePreset;
+        bool settingResourcePreset;
+
+        // Options > Resource usage: Low / Medium / High / Ultra set the CPU, GPU, VRAM and RAM budgets together.
+        void ApplyResourcePreset(int index)
+        {
+            if (index < 0 || index >= DesktopResourceBudgets.Presets.Length) return;
+            DesktopResourceBudgets budgets = DesktopResourceBudgets.Presets[index];
+            settingResourcePreset = true;
+            try
+            {
+                for (int k = 0; k < DesktopResourceBudgets.Keys.Length; k++)
+                {
+                    store.Set("overlayRendering.desktopBudgets." + DesktopResourceBudgets.Keys[k], budgets[k]);
+                    if (desktopBudgetSliders[k] != null) desktopBudgetSliders[k].SetSilently(budgets[k]);
+                }
+            }
+            finally { settingResourcePreset = false; }
+            engine.PreviewDesktopBudgets(budgets);
+            SyncResourcePreset();
+            ScheduleSave();
+        }
+
+        // From the VR menu (Rendering) or the desktop toolbar's − / + buttons.
+        void SetDesktopLook(string what, string value)
+        {
+            double number;
+            if (!double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out number)) return;
+            if (what == "width")
+            {
+                number = Math.Max(VrDesktop.MinWidth, Math.Min(VrDesktop.MaxWidth, number));
+                store.Set(DesktopLookPath + ".widthMeters", number);
+                if (desktopWidth != null) desktopWidth.SetSilently(number);
+            }
+            else if (what == "curve")
+            {
+                store.Set(DesktopLookPath + ".curvature", Math.Max(0, Math.Min(100, number)));
+                if (desktopCurve != null) desktopCurve.SetSilently(number);
+            }
+            else if (what == "opacity")
+            {
+                store.Set(DesktopLookPath + ".opacity", Math.Max(20, Math.Min(100, number)));
+                if (desktopOpacity != null) desktopOpacity.SetSilently(number);
+            }
+            else if (what == "origin")
+            {
+                int index = (int)number;
+                store.Set(DesktopLookPath + ".origin", DesktopOrigins.Key(index));
+                if (desktopOrigin != null && index >= 0 && index < desktopOrigin.Items.Count) desktopOrigin.SelectedIndex = index;
+            }
+            else return;
+            ScheduleSave();
+        }
+
+        void SyncResourcePreset()
+        {
+            if (resourcePreset == null) return;
+            var current = new DesktopResourceBudgets(
+                store.GetNum("overlayRendering.desktopBudgets.cpu", 100), store.GetNum("overlayRendering.desktopBudgets.gpu", 100),
+                store.GetNum("overlayRendering.desktopBudgets.vram", 100), store.GetNum("overlayRendering.desktopBudgets.ram", 100));
+            int index = DesktopResourceBudgets.PresetIndex(current);
+            int want = index < 0 ? DesktopResourceBudgets.Presets.Length : index;   // last item = Custom
+            if (resourcePreset.SelectedIndex == want) return;
+            settingResourcePreset = true;
+            try { resourcePreset.SelectedIndex = want; }
+            finally { settingResourcePreset = false; }
         }
 
         void BuildOptionsPage(FlowLayoutPanel page)
@@ -2621,6 +2690,17 @@ namespace OscStats
             calibrationInstall = new FlatButton(CalibrationDriverButtonLabel(), false);
             calibrationInstall.Click += delegate { engine.InstallCalibrationDriver((error, status) => ShowDriverInstallResult("Calibration", error, status)); };
             drivers.Row("Space Calibrator", "Uses an existing compatible driver or installs our fork for calibration and tracking estimation", calibrationInstall);
+            driversUninstall = new FlatButton("Uninstall drivers", false);
+            driversUninstall.Click += delegate
+            {
+                if (PromptDialog.Ask(this, "Uninstall drivers",
+                    "Remove every SteamVR driver OSC Stats installed (Space Drag and the Space Calibrator fork)? " +
+                    "Space Drag, calibration and tracking estimation stop working until you install them again. " +
+                    "A separately installed Space Calibrator is not touched. Exit SteamVR first.",
+                    "Uninstall", "Cancel") != 0) return;
+                engine.UninstallDrivers((error, status) => ShowDriverInstallResult("Uninstall", error, status));
+            };
+            drivers.Row("Remove drivers", "Unregisters OSC Stats' drivers from SteamVR and deletes their files", driversUninstall);
             page.Controls.Add(drivers.Finish());
 
             SettingsSection a = new SettingsSection("App", null);
@@ -2655,6 +2735,21 @@ namespace OscStats
             up.Row("Check for updates", "Looks for a newer release now", checkNow);
             page.Controls.Add(up.Finish());
 
+            var usage = new SettingsSection("Resource usage",
+                "How much CPU, GPU, VRAM and RAM OSC Stats may use. Ultra has no limits. Custom means the budgets in Overlay rendering were set by hand.");
+            var presetNames = new System.Collections.Generic.List<string>(DesktopResourceBudgets.PresetLabels()) { "Custom (set by hand)" };
+            resourcePreset = Ui.Combo(presetNames.ToArray(), presetNames.Count - 1);
+            resourcePreset.Width = Theme.S(420);
+            resourcePreset.SelectedIndexChanged += delegate
+            {
+                if (settingResourcePreset) return;
+                if (resourcePreset.SelectedIndex < DesktopResourceBudgets.Presets.Length) ApplyResourcePreset(resourcePreset.SelectedIndex);
+                else SyncResourcePreset();   // Custom follows the budget sliders
+            };
+            usage.Row("Preset", "Each shows the most OSC Stats may use", resourcePreset);
+            page.Controls.Add(usage.Finish());
+            SyncResourcePreset();
+
             SettingsSection maintenance = new SettingsSection("App maintenance", null);
             foreach (MaintenanceAction action in Enum.GetValues(typeof(MaintenanceAction)))
             {
@@ -2663,13 +2758,111 @@ namespace OscStats
                 button.Click += delegate { MaintainApp(selected, false); };
                 string hint = action == MaintenanceAction.Reinstall ? "Replace the current version's application files" :
                     action == MaintenanceAction.Repair ? "Restore missing files and refresh the executable and OpenVR library" :
-                    "Remove this copy of OSC Stats and keep your settings";
+                    "Remove OSC Stats; choose whether to also delete settings, drivers and LibreHardwareMonitor";
                 maintenance.Row(action.ToString() + " OSC Stats", hint, button);
             }
             var setup = new FlatButton("Choose setup file", false);
             setup.Click += delegate { InstallSelectedSetup(); };
             maintenance.Row("Install from setup file", "Install a version from an OSC Stats Setup .exe on this PC", setup);
             page.Controls.Add(maintenance.Finish());
+            BuildPhoneNotifications(page);
+        }
+
+        Label phoneReceiverStatus;
+
+        void BuildPhoneNotifications(FlowLayoutPanel page)
+        {
+            const string pairingPath = "phoneNotifications.pairingCode";
+            var section = new SettingsSection("Phone notifications",
+                "Connect the Android app over the same local network to show notifications in VR.");
+            var enabled = BoolSetting(section, "Enable phone notifications", null, "phoneNotifications.enabled", false);
+            NumSetting(section, "Receiver port", "Use the same UDP port in the phone app", "phoneNotifications.port",
+                PhoneNotifications.DefaultPort, 1024, 65535, 1, 0);
+            var address = new FlatButton("What is my IP?", false);
+            address.Click += delegate { ShowPhoneAddresses(address); };
+            section.Row("PC address", "Find the IPv4 address for your phone's network", address);
+
+            Func<byte[]> ensureCode = delegate
+            {
+                string protectedValue = store.GetStr(pairingPath, "");
+                byte[] key = PhoneNotifications.GetCode(protectedValue);
+                if (key == null)
+                {
+                    protectedValue = PhoneNotifications.CreateCode();
+                    store.Set(pairingPath, protectedValue);
+                    key = PhoneNotifications.GetCode(protectedValue);
+                    ScheduleSave();
+                }
+                return key;
+            };
+            enabled.CheckedChanged += delegate { if (enabled.Checked) ensureCode(); };
+            var copy = new FlatButton("Copy pairing code", false);
+            copy.Click += delegate
+            {
+                try { Clipboard.SetText(PhoneNotifications.DisplayCode(ensureCode())); }
+                catch (Exception e) { phoneReceiverStatus.Text = e.Message; }
+            };
+            section.Row("Pairing code", "Paste it into OSC Stats Connect on your phone", copy);
+
+            var replace = new FlatButton("Replace pairing code", false);
+            replace.Click += delegate
+            {
+                if (PromptDialog.Ask(this, "Replace the phone pairing code?", "Your phone will need the new code.", "Replace", "Cancel") != 0) return;
+                store.Set(pairingPath, PhoneNotifications.CreateCode());
+                ScheduleSave();
+            };
+            section.Row("Reset pairing", null, replace);
+            phoneReceiverStatus = section.Text("Off");
+            page.Controls.Add(section.Finish());
+        }
+
+        internal static List<KeyValuePair<string, string>> PhoneAddresses()
+        {
+            var addresses = new List<KeyValuePair<string, string>>();
+            foreach (NetworkInterface adapter in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (adapter.OperationalStatus != OperationalStatus.Up || adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                bool hotspot = adapter.Description.IndexOf("Wi-Fi Direct", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    adapter.Description.IndexOf("Hosted Network", StringComparison.OrdinalIgnoreCase) >= 0;
+                string name = hotspot ? "Hotspot / Wi-Fi Direct" : adapter.Name;
+                foreach (UnicastIPAddressInformation entry in adapter.GetIPProperties().UnicastAddresses)
+                {
+                    IPAddress ip = entry.Address;
+                    if (ip.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(ip) ||
+                        entry.DuplicateAddressDetectionState != DuplicateAddressDetectionState.Preferred) continue;
+                    byte[] value = ip.GetAddressBytes();
+                    if (value[0] == 0 || (value[0] == 169 && value[1] == 254)) continue;
+                    var address = new KeyValuePair<string, string>(name, ip.ToString());
+                    if (hotspot) addresses.Insert(0, address);
+                    else addresses.Add(address);
+                }
+            }
+            return addresses;
+        }
+
+        void ShowPhoneAddresses(Control anchor)
+        {
+            List<KeyValuePair<string, string>> addresses;
+            try { addresses = PhoneAddresses(); }
+            catch (NetworkInformationException e) { phoneReceiverStatus.Text = e.Message; return; }
+
+            var menu = new ContextMenuStrip { ShowImageMargin = false };
+            menu.Items.Add(addresses.Count == 0 ? "No active IPv4 addresses found" : "Select an address to copy").Enabled = false;
+            foreach (var entry in addresses)
+            {
+                string ip = entry.Value;
+                menu.Items.Add(entry.Key + " · " + ip, null, delegate
+                {
+                    try
+                    {
+                        Clipboard.SetText(ip);
+                        phoneReceiverStatus.Text = "Copied " + ip + " for OSC Stats Connect.";
+                    }
+                    catch (System.Runtime.InteropServices.ExternalException) { phoneReceiverStatus.Text = "Clipboard unavailable. Enter " + ip + " on your phone."; }
+                });
+            }
+            menu.Closed += delegate { menu.Dispose(); };
+            menu.Show(anchor, new Point(0, anchor.Height));
         }
 
         void InstallSelectedSetup()
@@ -2686,8 +2879,8 @@ namespace OscStats
                 try
                 {
                     Version version = AppMaintenance.SetupVersion(picker.FileName);
-                    string message = "Install OSC Stats " + version.ToString(3) + " in this folder?\n\n" +
-                        Path.GetDirectoryName(Application.ExecutablePath) + "\n\nOSC Stats will restart with your saved settings and bindings.";
+                    string message = "Install OSC Stats " + version.ToString(3) + "?\n\nOSC Stats will close and uninstall this copy (your settings are kept), " +
+                        "then open the setup you picked so you can install it like normal.";
                     if (PromptDialog.Ask(owner, "Install selected version", message, "Cancel", "Install") != 1) return;
                     if (!SaveNow()) throw new IOException("Could not save settings. " + lastSaveError);
                     AppMaintenance.StartSetup(picker.FileName, version);
@@ -2706,7 +2899,21 @@ namespace OscStats
         void MaintainApp(MaintenanceAction action, bool confirmed)
         {
             if (updating || exiting) return;
-            if (!confirmed && PromptDialog.Ask(this, action + " OSC Stats", AppMaintenance.Description(action),
+            UninstallExtras extras = UninstallExtras.None;
+            if (action == MaintenanceAction.Uninstall)
+            {
+                bool[] chosen;
+                if (PromptDialog.AskWithOptions(this, "Uninstall OSC Stats", AppMaintenance.Description(action),
+                    new[] {
+                        "Delete everything: the OSC Stats folder, settings, configs and logs",
+                        "Uninstall the SteamVR drivers OSC Stats installed",
+                        "Uninstall LibreHardwareMonitor and what OSC Stats set up for it (its startup task and settings)"
+                    }, new bool[3], out chosen, "Cancel", "Uninstall") != 1) return;
+                if (chosen.Length > 0 && chosen[0]) extras |= UninstallExtras.Everything;
+                if (chosen.Length > 1 && chosen[1]) extras |= UninstallExtras.Drivers;
+                if (chosen.Length > 2 && chosen[2]) extras |= UninstallExtras.HardwareMonitor;
+            }
+            else if (!confirmed && PromptDialog.Ask(this, action + " OSC Stats", AppMaintenance.Description(action),
                 "Cancel", action.ToString()) != 1) return;
             if (updating || exiting) return;
             if (!SaveNow())
@@ -2714,7 +2921,7 @@ namespace OscStats
                 PromptDialog.Ask(optionsPopup ?? this, "Could not save settings", lastSaveError, "OK");
                 return;
             }
-            try { AppMaintenance.Start(action); }
+            try { AppMaintenance.Start(action, extras); }
             catch (Exception e) { PromptDialog.Ask(this, action + " could not start", e.Message, "OK"); return; }
             updating = true;
             QuitApp();
@@ -3097,6 +3304,7 @@ namespace OscStats
             spaceStatus = Ui.Label("", Theme.Body, Theme.Accent);
             spaceStatus.MaximumSize = new Size(Theme.S(640), 0);
             d.Wide(spaceStatus);
+            questLhSpace = d.Wide(QuestLhSyncButton());
             BoolSetting(d, "Space drag", "Turns the drag buttons on", "playspace.drag", true);
             dragSens = new ValueSlider(Config.MinDragSensitivity, Config.MaxDragSensitivity, Config.DragSensitivityStep,
                 2, store.GetNum("playspace.dragSensitivity", 1.0));
@@ -3105,6 +3313,9 @@ namespace OscStats
             FlatButton reset = new FlatButton("Reset space", true);
             reset.Click += delegate { engine.Space.RequestReset(); };
             d.Row("Reset", "Back to your real space (also a SteamVR keybind: “Playspace: reset the space”)", reset);
+            FlatButton recenter = new FlatButton("Recenter playspace", false);
+            recenter.Click += delegate { engine.Space.RequestRecenter(); };
+            d.Row("Recenter", "Moves the playspace so where you're standing becomes its center", recenter);
             FlatButton binds = new FlatButton("SteamVR keybinds", false);
             binds.Click += delegate { OpenSteamVrBindings(); };
             d.Row("Keybinds", "Bind the drag buttons (e.g. the grip on each hand)", binds);
@@ -3216,10 +3427,21 @@ namespace OscStats
             RefreshFloorControls();
         }
 
+        FlatButton questLhSpace, questLhCal;
+
+        // shown only while QuestLHSync runs; the button opens the explanation
+        FlatButton QuestLhSyncButton()
+        {
+            var button = new FlatButton("QuestLHSync is running  ?", false) { Width = Theme.S(260), Visible = false };
+            button.Click += delegate { PromptDialog.Ask(this, "QuestLHSync is running", Engine.QuestLhSyncNote, "Got it"); };
+            return button;
+        }
+
         void RefreshPlayspace()
         {
             if (spaceStatus == null) return;
             string s = !engine.VrConnected ? "SteamVR isn't running" : engine.Space.Status;
+            questLhSpace.Visible = engine.QuestLhSyncRunning;
             if (spaceStatus.Text != s) { spaceStatus.Text = s; spaceStatus.Size = spaceStatus.PreferredSize; }
             string fs = engine.Space.FixFloorStatus;
             if (floorStatus.Text != fs) floorStatus.Text = fs;
@@ -3242,6 +3464,8 @@ namespace OscStats
         // ------------------------------------------------------------ VRChat page: crash relaunch, avatar height, invites
         Label vrcRelaunchStatus, vrcAvatarLabel, vrcAccountStatus, vrcInviteStatus, vrcReplyStatus, vrcHeightStatus, vrcFaceStatus, vrcAutomationStatus;
         ValueSlider vrcHeightSlider, vrcIdleDelay, vrcWakeDelay;
+        ToggleSwitch vrcIrlHeight;
+        FlatButton vrcApplyHeight;
         ValueSlider sleepVrResolution;
         TextBox vrcSleepStatusText;
         Label sleepVrResolutionValue;
@@ -3492,7 +3716,7 @@ namespace OscStats
             BuildInstancePlayers(page);
             // ---- crash relaunch
             SettingsSection rl = new SettingsSection("Crash relaunch",
-                "When VRChat crashes (it closes without its normal quit), OSC Stats starts it again straight into the instance you were in, in VR or desktop like before. Closing VRChat yourself never relaunches it. At most 3 relaunches in 10 minutes.");
+                "When VRChat crashes (it closes without its normal quit), OSC Stats starts it again in the same instance and prioritizes VR when SteamVR is running. Closing VRChat yourself never relaunches it. At most 3 relaunches in 10 minutes.");
             BoolSetting(rl, "Relaunch after a crash", "Also on the VR panel's VRCHAT tab", "vrchat.relaunch", true);
             NumSetting(rl, "Wait before relaunching", "seconds", "vrchat.relaunchDelaySeconds", 5, 0, 60, 1, 0);
             FlatButton rejoin = new FlatButton("Rejoin last instance", false);
@@ -3505,7 +3729,11 @@ namespace OscStats
             // ---- avatar height
             SettingsSection av = new SettingsSection("Avatar height",
                 "Your avatar's eye height, as VRChat reports it over OSC. Add the “Avatar height” card on the Stats tab to show it.");
-            BoolSetting(av, "Read avatar height", null, "vrchat.avatarHeight", true);
+            av.Text("Use IRL height needs your height set up first: run Height calibration on the Playspace tab (stand up straight with your headset on).");
+            vrcIrlHeight = BoolSetting(av, "Use IRL height", "Your calibrated height (Playspace) sets the avatar height; the slider is disabled", "vrchat.irlHeight", false);
+            FlatButton irlHelp = new FlatButton("?", false); irlHelp.Width = Theme.S(36);
+            irlHelp.Click += delegate { PromptDialog.Ask(this, "Use IRL height", "VRChat's height is based on your eye view, so it comes out slightly off from your real height. Use IRL height takes a set amount off your calibrated height to make up for it.", "Got it"); };
+            av.Row("About IRL height", "Why it isn't exactly your calibrated height", irlHelp);
             vrcAvatarLabel = Ui.Label("", Theme.Body, Theme.Accent);
             av.Wide(vrcAvatarLabel);
             av.Text("Change your avatar's target eye height through VRChat's native OSC scaling endpoint. A world can still disable or enforce avatar scaling.");
@@ -3513,9 +3741,9 @@ namespace OscStats
             vrcHeightSlider = new ValueSlider(Config.MinVrcHeight, Config.MaxVrcHeight, 0.01, 2, store.GetNum("vrchat.heightValueMeters", 1.6));
             vrcHeightSlider.ValueChanged += delegate { SetVrcHeight(vrcHeightSlider.Value); };
             av.Row("Target eye height", "0.03–10.00 m. Changing this enables height enforcement.", vrcHeightSlider);
-            var applyHeight = new FlatButton("Apply avatar height", true);
-            applyHeight.Click += delegate { ApplyVrcHeight(vrcHeightSlider.Value); };
-            av.Row("Apply", "Send the current target to VRChat", applyHeight);
+            vrcApplyHeight = new FlatButton("Apply avatar height", true);
+            vrcApplyHeight.Click += delegate { ApplyVrcHeight(vrcHeightSlider.Value); };
+            av.Row("Apply", "Send the current target to VRChat", vrcApplyHeight);
             vrcHeightStatus = Ui.Label("", Theme.Small, Theme.Muted);
             av.Wide(vrcHeightStatus);
             page.Controls.Add(av.Finish());
@@ -3589,6 +3817,7 @@ namespace OscStats
                 "People on your whitelist get an invite to your instance as soon as they send you an invite request. Others can get your own reply message instead. The switches are also on the VR panel's VRCHAT tab.");
             BoolSetting(ai, "Auto invite the whitelist", "When someone on the list requests an invite", "vrchat.autoInvite", false);
             BoolSetting(ai, "Ask about other invite requests", "While Auto Invite is on, choose whether to invite people outside the list", "vrchat.promptInviteRequests", false);
+            BoolSetting(ai, "Show incoming invite prompts", "Choose Join or Decline when someone invites you", "vrchat.promptInvites", true);
             FlatButton pick = new FlatButton("Choose people  ▾", false);
             ai.Row("Whitelist", "Tick your friends in the list (with search); they get auto invited", pick);
             Label picked = Ui.Label("", Theme.Small, Theme.Muted); picked.MaximumSize = new Size(Theme.S(760), 0);
@@ -3743,6 +3972,7 @@ namespace OscStats
 
         void SetVrcHeight(double metres)
         {
+            if (store.GetBool("vrchat.irlHeight", false)) return;   // IRL height sets it; the slider is disabled
             double value = Math.Round(Math.Max(Config.MinVrcHeight, Math.Min(Config.MaxVrcHeight, metres)), 2);
             vrcHeightSlider.SetSilently(value);
             store.Set("vrchat.heightValueMeters", value);
@@ -3795,6 +4025,14 @@ namespace OscStats
             set(vrcAccountStatus, v.Api.Status);
             set(vrcInviteStatus, v.Api.InviteStatus);
             set(vrcHeightStatus, v.HeightStatus);
+            bool irl = store.GetBool("vrchat.irlHeight", false);
+            if (vrcHeightSlider.Enabled == irl) vrcHeightSlider.Enabled = !irl;
+            if (vrcApplyHeight.Enabled == irl) vrcApplyHeight.Enabled = !irl;
+            if (irl)
+            {
+                double irlMetres = new Config { CalibratedHeightCentimeters = (int)store.GetNum("playspace.calibratedHeightCentimeters", -1) }.IrlAvatarHeight();
+                if (!double.IsNaN(irlMetres) && Math.Abs(vrcHeightSlider.Value - irlMetres) > 0.001) vrcHeightSlider.SetSilently(irlMetres);
+            }
             set(vrcFaceStatus, v.FaceTrackingStatus);
             if (vrcAutomationStatus.Text != v.AutomationStatus) vrcAutomationStatus.Text = v.AutomationStatus;
         }
@@ -3927,6 +4165,7 @@ namespace OscStats
             calStatus = Ui.Label("", Theme.Body, Theme.Accent);
             calStatus.MaximumSize = new Size(Theme.S(640), 0);
             c.Wide(calStatus);
+            questLhCal = c.Wide(QuestLhSyncButton());
             calWarn = Ui.Label("", Theme.Small, Theme.Warn);
             calWarn.MaximumSize = new Size(Theme.S(640), 0);
             c.Wide(calWarn);
@@ -4063,16 +4302,32 @@ namespace OscStats
         void DashTracking(string a)
         {
             if (a == "community") { OpenCommunity(); return; }
+            if (a.StartsWith("games:path:", StringComparison.Ordinal))
+            {
+                string[] parts = a.Split(new[] { ':' }, 4);
+                if (parts.Length == 4)
+                {
+                    string setting = parts[2] == "vrchat" ? "games.vrchatPath" : parts[2] == "steamvr" ? "games.steamVrPath" : null;
+                    if (setting != null)
+                    {
+                        string value = Uri.UnescapeDataString(parts[3]);
+                        store.Set(setting, value);
+                        TextBox box;
+                        if (gamePathBoxes.TryGetValue(setting, out box) && box.Text != value) box.Text = value;
+                        ScheduleSave();
+                    }
+                }
+                return;
+            }
             if (a.StartsWith("desktop:monitor:", StringComparison.Ordinal))
             {
                 store.Set("ui.desktopMonitor", Uri.UnescapeDataString(a.Substring("desktop:monitor:".Length)));
                 ScheduleSave();
                 return;
             }
-            if (a.StartsWith("desktop:performance:", StringComparison.Ordinal))
+            if (a.StartsWith("desktop:width:", StringComparison.Ordinal) || a.StartsWith("render:desktop:", StringComparison.Ordinal))
             {
-                store.Set("ui.desktopPerformance", a == "desktop:performance:1");
-                ScheduleSave();
+                SetDesktopLook(a.StartsWith("desktop:width:", StringComparison.Ordinal) ? "width" : a.Split(':')[2], a.Substring(a.LastIndexOf(':') + 1));
                 return;
             }
             if (a.StartsWith("vrc:account:use:", StringComparison.Ordinal))
@@ -4108,6 +4363,16 @@ namespace OscStats
                     desktopFps.Value = Math.Max(30, Math.Min(Config.DesktopFpsLimit(engine.Vrc.Api.UserId), fps));
                 return;
             }
+            if (a == "desktop:startup")
+            {
+                const string path = "overlayRendering.desktopOpenOnStartup";
+                bool enabled = !store.GetBool(path, true);
+                store.Set(path, enabled);
+                ToggleSwitch box;
+                if (boolSwitches.TryGetValue(path, out box)) box.SetSilently(enabled);
+                ScheduleSave();
+                return;
+            }
             if (a == "render:desktopboost")
             {
                 const string path = "overlayRendering.desktopRenderBoost";
@@ -4117,27 +4382,15 @@ namespace OscStats
                 ScheduleSave();
                 return;
             }
-            if (a.StartsWith("render:desktopbudget:", StringComparison.Ordinal))
+            if (a.StartsWith("dc:source:", StringComparison.Ordinal))
             {
-                string[] parts = a.Split(':');
-                int amount;
-                if (parts.Length == 4 && int.TryParse(parts[3], out amount))
-                {
-                    int index = Array.IndexOf(DesktopResourceBudgets.Keys, parts[2]);
-                    if (index >= 0) desktopBudgetSliders[index].Value = (amount + 1) / 10.0;
-                }
+                int index; SetPopupSource(PopupSources.Key(int.TryParse(a.Substring("dc:source:".Length), out index) ? index : 0));
                 return;
             }
-            if (a.StartsWith("render:monitor:", StringComparison.Ordinal))
+            if (a.StartsWith("render:preset:", StringComparison.Ordinal))
             {
-                string[] parts = a.Split(':');
-                int percent;
-                if (parts.Length == 5 && (parts[2] == "capture" || parts[2] == "output") && int.TryParse(parts[4], out percent))
-                {
-                    string id = Uri.UnescapeDataString(parts[3]);
-                    SaveMonitorRendering(id, parts[2] == "capture", percent);
-                    RefreshMonitorResolutionChoices();
-                }
+                int index;
+                if (int.TryParse(a.Substring("render:preset:".Length), out index)) ApplyResourcePreset(index);
                 return;
             }
             const string offsetAction = "cal:offset:apply:";
@@ -4149,6 +4402,15 @@ namespace OscStats
                 for (int i = 0; i < values.Length; i++)
                     if (!double.TryParse(parts[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out values[i])) return;
                 ApplyCalibrationOffset(Uri.UnescapeDataString(parts[0]), values);
+                return;
+            }
+            if (a == "render:menu60")
+            {
+                const string setting = "overlayRendering.menu60fps";
+                bool value = !store.GetBool(setting, false);
+                store.Set(setting, value);
+                ToggleSwitch sw; if (boolSwitches.TryGetValue(setting, out sw)) sw.SetSilently(value);
+                ScheduleSave();
                 return;
             }
             if (a == "render:latency")
@@ -4168,7 +4430,8 @@ namespace OscStats
                     target >= 0 && target < OverlayRenderProfile.Keys.Length && int.TryParse(parts[parts.Length - 1], out index))
                 {
                     ComboBox control = null;
-                    if (parts.Length == 5)
+                    if (target == OverlayRenderProfile.Desktop) { }   // nothing to choose for the desktop
+                    else if (parts.Length == 5)
                         control = parts[2] == "resolution" ? renderingControls[target, 0] : parts[2] == "aa" ? renderingControls[target, 1] :
                             parts[2] == "upscaler" ? renderingControls[target, 2] : null;
                     else if (parts[2] == "version")
@@ -4327,11 +4590,11 @@ namespace OscStats
                 new[] { "space:hideboundary", "playspace.hideBoundary", "0" }, new[] { "space:center", "playspace.markCenter", "0" },
                 new[] { "space:bed", "playspace.bed", "0" },
                 new[] { "space:bothfloor", "playspace.floorUseBothControllers", "0" },
-                new[] { "vrc:relaunch", "vrchat.relaunch", "1" }, new[] { "vrc:avatar", "vrchat.avatarHeight", "1" },
+                new[] { "vrc:relaunch", "vrchat.relaunch", "1" }, new[] { "vrc:irlheight", "vrchat.irlHeight", "0" },
                 new[] { "vrc:heighton", "vrchat.heightParamOn", "0" },
                 new[] { "vrc:sleep", "vrchat.sleep.enabled", "0" }, new[] { "vrc:sleepstatus", "vrchat.sleep.autoStatus", "0" },
                 new[] { "vrc:sleepmute", "vrchat.sleep.muteMic", "0" }, new[] { "vrc:sleepresolution", "vrchat.sleep.changeResolution", "0" }, new[] { "vrc:exitavatar", "vrchat.autoAvatar", "0" },
-                new[] { "vrc:autoinvite", "vrchat.autoInvite", "0" }, new[] { "vrc:inviteprompt", "vrchat.promptInviteRequests", "0" }, new[] { "vrc:reply", "vrchat.replyOthers", "0" }, new[] { "vrc:accept", "vrchat.acceptInvites", "0" }, new[] { "vrc:invited", "vrchat.promptInvites", "1" } };
+                new[] { "vrc:autoinvite", "vrchat.autoInvite", "0" }, new[] { "vrc:inviteprompt", "vrchat.promptInviteRequests", "0" }, new[] { "vrc:reply", "vrchat.replyOthers", "0" }, new[] { "vrc:invited", "vrchat.promptInvites", "1" } };
             if (a == "dc:voice")
             {
                 flip(boolSwitches["discord.voiceRpcEnabled"], "discord.voiceRpcEnabled", false);
@@ -4787,6 +5050,7 @@ namespace OscStats
             string ls = !engine.VrConnected ? "SteamVR isn't running" : (!cal.DriverFound ? "Needs Space Calibrator's driver" : cal.LossStatus);
             if (lossStatus.Text != ls) { lossStatus.Text = ls; lossStatus.Size = lossStatus.PreferredSize; lossStatus.Left = lossStatus.Parent.Width - Theme.S(18) - lossStatus.Width; }
             string st = !engine.VrConnected ? "SteamVR isn't running" : (cal.Status.Length > 0 ? cal.Status : "Starting…");
+            questLhCal.Visible = engine.QuestLhSyncRunning;
             if (calStatus.Text != st) { calStatus.Text = st; calStatus.Size = calStatus.PreferredSize; }
             string bt = cal.Busy ? "Cancel" : "Calibrate (15 s)";
             if (calButton.Text != bt) { calButton.Text = bt; calButton.Invalidate(); }
@@ -4826,7 +5090,10 @@ namespace OscStats
             {
                 BeginInvoke((Action)delegate
                 {
-                    PromptDialog.Ask(this, name + (error != null ? " driver installation failed" : " driver"), status, "OK");
+                    string title = name == "Uninstall"
+                        ? (error != null ? "Driver uninstall failed" : "Drivers uninstalled")
+                        : name + (error != null ? " driver installation failed" : " driver");
+                    PromptDialog.Ask(this, title, status, "OK");
                 });
             }
             catch (InvalidOperationException) { } // The window closed during installation.
@@ -4842,7 +5109,7 @@ namespace OscStats
 
         void RefreshInviteRequest()
         {
-            VrcInviteRequest request = engine.Vrc.Api.ActiveInviteRequest;
+            VrcInviteRequest request = engine.Vrc.Api.ActiveInviteRequest ?? engine.Vrc.Api.ActiveInviteNotification;
             if (request != lastInvitePopup)
             {
                 lastInvitePopup = request;
@@ -4850,30 +5117,27 @@ namespace OscStats
                 inviteRequestPopup = null;
                 if (request != null)
                 {
-                    inviteRequestPopup = new InviteRequestPopup(request, accept => engine.Vrc.Api.ResolveInviteRequest(request, accept));
+                    inviteRequestPopup = new InviteRequestPopup(request, accept =>
+                    {
+                        var incoming = request as VrcInviteNotification;
+                        if (incoming != null) engine.Vrc.Api.ResolveInviteNotification(incoming, accept);
+                        else engine.Vrc.Api.ResolveInviteRequest(request, accept);
+                    });
                     inviteRequestPopup.Show();
                 }
             }
-            if (inviteRequestPopup != null && !inviteRequestPopup.IsDisposed) inviteRequestPopup.RefreshIcon();
-
-            VrcInviteNotification invite = engine.Vrc.Api.ActiveInviteNotification;
-            if (invite != lastInviteNotificationPopup)
-            {
-                lastInviteNotificationPopup = invite;
-                if (inviteNotificationPopup != null) inviteNotificationPopup.Dispose();
-                inviteNotificationPopup = null;
-                if (invite != null)
-                {
-                    inviteNotificationPopup = new InviteNotificationPopup(invite, join => engine.Vrc.Api.ResolveInviteNotification(invite, join));
-                    inviteNotificationPopup.Show();
-                }
-            }
+            if (inviteRequestPopup != null && !inviteRequestPopup.IsDisposed) inviteRequestPopup.RefreshContents();
         }
 
         void RefreshLive()
         {
             if (engine.QuitRequested) { QuitApp(); return; }
             RefreshInviteRequest();
+            if (phoneReceiverStatus != null && phoneReceiverStatus.Tag as string != engine.PhoneBridge.Status)
+            {
+                phoneReceiverStatus.Tag = engine.PhoneBridge.Status;
+                phoneReceiverStatus.Text = engine.PhoneBridge.Status;
+            }
             RefreshDiscord();
             RefreshDevices();
             RefreshTracking();
@@ -4885,6 +5149,7 @@ namespace OscStats
             Engine.DriverInstall installing = engine.InstallingDriver;
             RefreshDriverButton(dragInstall, SpaceDragDriver.Installed ? "Repair driver" : "Install driver", installing, Engine.DriverInstall.SpaceDrag);
             RefreshDriverButton(calibrationInstall, CalibrationDriverButtonLabel(), installing, Engine.DriverInstall.Calibration);
+            RefreshDriverButton(driversUninstall, "Uninstall drivers", installing, Engine.DriverInstall.Uninstall);
             ApplyQueuedSettings();
 
             // "Start with SteamVR" follows SteamVR's own startup list

@@ -16,7 +16,10 @@ namespace OscStats
     {
         public volatile string Status = "";
         public volatile bool Moved;              // the space is offset from where it started
-        int wantReset;
+        int wantReset, wantRecenter, wantGoToCenter;
+        // Recenter: moves the playspace so where you stand now becomes its center (height unchanged).
+        public void RequestRecenter() { Interlocked.Exchange(ref wantRecenter, 1); }
+        public void RequestGoToCenter() { Interlocked.Exchange(ref wantGoToCenter, 1); }
         volatile bool wantFixFloor;
         public void RequestReset() { Interlocked.Exchange(ref wantReset, 1); }
         volatile bool wantHeightCal;
@@ -209,6 +212,8 @@ namespace OscStats
                 vr.ReleaseSpaceDrag();
                 Engine.Log("Playspace reset.");
             }
+            if (Interlocked.Exchange(ref wantRecenter, 0) != 0 && Recenter(poses)) changed = true;
+            if (Interlocked.Exchange(ref wantGoToCenter, 0) != 0 && GoToCenter(poses)) changed = true;
             // Keep the configured height and bed adjustment when resetting drag.
             double newHeight = ManualFloorOffset(c) - (c.BedOn ? c.BedHeight : 0);
             if (Math.Abs(newHeight - height) > 0.0001) { height = newHeight; changed = true; }
@@ -296,6 +301,62 @@ namespace OscStats
             wasLeft = left;
             wasRight = right;
             return hand;
+        }
+
+        // Recenter: moves the playspace itself (its center, the boundary and the seated origin) so its center is
+        // where you're standing now, and saves that to SteamVR like Room Setup would. Facing direction and floor
+        // height stay the same. Any drag offset is kept on top of the new center.
+        // Go to center: moves you to the center of the playspace (like a drag), without changing the saved center
+        // or boundary. Reset space undoes it.
+        bool GoToCenter(TrackedDevicePose_t[] poses)
+        {
+            // standing p = R^T (raw - t0 - total); moving the zero pose by R * (p.x, 0, p.z) puts you at x = z = 0
+            OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseRawAndUncalibrated, 0, poses);
+            if (!poses[0].bPoseIsValid) { Status = "Go to center: the headset isn't tracking"; return false; }
+            HmdMatrix34_t raw = poses[0].mDeviceToAbsoluteTracking;
+            double[] total = Total();
+            double[] p = RotT(baseZ, new double[] { raw.m3 - baseZ.m3 - total[0], raw.m7 - baseZ.m7 - total[1], raw.m11 - baseZ.m11 - total[2] });
+            double px = p[0], pz = p[2];
+            offset[0] += baseZ.m0 * px + baseZ.m2 * pz;
+            offset[1] += baseZ.m4 * px + baseZ.m6 * pz;
+            offset[2] += baseZ.m8 * px + baseZ.m10 * pz;
+            CancelPairedFloorCapture("you moved to the playspace center");
+            vy = 0;
+            suppressDrag = true;
+            vr.ReleaseSpaceDrag();
+            Engine.Log(string.Format("Moved to the playspace center ({0:F2} m).", Math.Sqrt(px * px + pz * pz)));
+            return true;
+        }
+
+        bool Recenter(TrackedDevicePose_t[] poses)
+        {
+            OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseRawAndUncalibrated, 0, poses);
+            if (!poses[0].bPoseIsValid) { Status = "Recenter: the headset isn't tracking"; return false; }
+            HmdMatrix34_t raw = poses[0].mDeviceToAbsoluteTracking;
+            // where you stand in the saved room's own coordinates: p = R^T (raw - t0)
+            double[] p = RotT(baseZ, new double[] { raw.m3 - baseZ.m3, raw.m7 - baseZ.m7, raw.m11 - baseZ.m11 });
+            double px = p[0], pz = p[2];
+            // move the room's origin there (horizontally only): t0' = t0 + R (px, 0, pz)
+            double[] delta = { baseZ.m0 * px + baseZ.m2 * pz, baseZ.m4 * px + baseZ.m6 * pz, baseZ.m8 * px + baseZ.m10 * pz };
+
+            CVRChaperoneSetup cs = OpenVR.ChaperoneSetup;
+            CancelPairedFloorCapture("playspace was recentered");
+            if (preview) { cs.HideWorkingSetPreview(); preview = false; }
+            cs.RevertWorkingCopy();
+            HmdMatrix34_t z = Translate(baseZ, delta);
+            cs.SetWorkingStandingZeroPoseToRawTrackingPose(ref z);
+            HmdMatrix34_t seated = baseSeated;
+            if (haveSeated) { seated = Translate(baseSeated, delta); cs.SetWorkingSeatedZeroPoseToRawTrackingPose(ref seated); }
+            // the boundary is stored relative to the center, so keeping it unchanged moves it along with the center
+            if (baseBounds.Length > 0) cs.SetWorkingCollisionBoundsInfo(baseBounds);
+            CommitLive(cs);
+            baseZ = z;
+            if (haveSeated) baseSeated = seated;
+            vy = 0;
+            suppressDrag = true;
+            vr.ReleaseSpaceDrag();
+            Engine.Log(string.Format("Playspace recentered: the center moved {0:F2} m to where you're standing.", Math.Sqrt(px * px + pz * pz)));
+            return true;   // re-applies any drag offset on top of the new center
         }
 
         void SetControllerBasis(HmdMatrix34_t controllerToStanding)

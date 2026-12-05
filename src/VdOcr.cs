@@ -35,6 +35,7 @@ namespace OscStats
 
         static OcrEngine engine;
         static IDirect3DDevice captureDevice;
+        static int captureUses;
         static readonly Regex Value = new Regex(@"\b(\d{1,4})\s*ms\b\s*(\((\w+)\))?", RegexOptions.IgnoreCase);
         public static string LastProblem;
 
@@ -80,8 +81,19 @@ namespace OscStats
             // Release each capture session so the Streamer can close to its tray.
             try
             {
-                if (captureDevice == null) captureDevice = WindowCapture.CreateDevice();
-                using (var capture = new WindowCapture(hwnd, captureDevice)) return capture.Grab(1500, out w, out h);
+                if (captureDevice == null) { captureDevice = WindowCapture.CreateDevice(); captureUses = 0; }
+                try
+                {
+                    using (var capture = new WindowCapture(hwnd, captureDevice)) return capture.Grab(1500, out w, out h);
+                }
+                finally
+                {
+                    // Each capture session's frame pool is destroyed lazily by Direct3D, and nothing else runs on
+                    // this device to flush it, so the old frames piled up in video memory (GBs over a long session).
+                    // Trim hands them back now, and the device is rebuilt now and then for good measure.
+                    try { captureDevice.Trim(); } catch { }
+                    if (++captureUses >= 50) ReleaseDevice();
+                }
             }
             catch (Exception e)
             {

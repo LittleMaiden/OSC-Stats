@@ -104,7 +104,7 @@ namespace OscStats
             Letters(list, "zxcvbnm,./", "ZXCVBNM<>?", 2.25f, y);
             Add(list, "Shift", "shift", 12.25f, y++, layout == 65 ? 1.75f : 2.75f);
             Add(list, "Ctrl", "ctrl", 0, y, 1.25f);
-            Add(list, "◆", null, 1.25f, y, 1.25f);
+            Add(list, "Win", "win", 1.25f, y, 1.25f);
             Add(list, "Alt", null, 2.5f, y, 1.25f);
             Add(list, "Space", " ", 3.75f, y, 6);
             Add(list, "Alt", null, 9.75f, y, 1.25f);
@@ -120,7 +120,7 @@ namespace OscStats
                 return list;
             }
 
-            Add(list, "◆", null, 11, y, 1.25f);
+            Add(list, "Win", "win", 11, y, 1.25f);
             Add(list, "Menu", null, 12.25f, y, 1.25f);
             Add(list, "Ctrl", "ctrl", 13.5f, y, 1.5f);
             Add(list, "Ins", null, 15.5f, 1);

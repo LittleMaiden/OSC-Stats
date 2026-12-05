@@ -12,9 +12,9 @@ namespace OscStats
 {
     internal struct OverlayRenderProfile
     {
-        internal const int Keyboard = 0, Notifications = 1, NowPlaying = 2, Calibration = 3, TwitchChat = 4, Desktop = 5;
-        internal static readonly string[] Keys = { "keyboard", "notifications", "nowPlaying", "calibration", "twitchChat", "desktop" };
-        internal static readonly string[] Labels = { "Keyboard", "Notification popups", "Now Playing", "Calibration prompts", "Twitch chat overlay", "Desktop environment" };
+        internal const int Keyboard = 0, Notifications = 1, NowPlaying = 2, Calibration = 3, TwitchChat = 4, Desktop = 5, InstancePlayers = 6, Menu = 7;
+        internal static readonly string[] Keys = { "keyboard", "notifications", "nowPlaying", "calibration", "twitchChat", "desktop", "instancePlayers", "menu" };
+        internal static readonly string[] Labels = { "Keyboard", "Notification popups", "Now Playing", "Calibration prompts", "Twitch chat overlay", "Desktop environment", "Instance players menu", "OSC Stats menu panel" };
         internal static readonly string[] PercentNames = Array.ConvertAll(VrKeyboard.RenderScales, value => value + "%");
         internal static readonly string[] UpscalerKeys = { "native", "dlss", "fsr" };
         internal static readonly string[] UpscalerNames = { "Native", "NVIDIA DLSS", "AMD FSR" };
@@ -28,7 +28,7 @@ namespace OscStats
         internal static OverlayRenderProfile[] Defaults()
         {
             return new[] { new OverlayRenderProfile(200, 0), new OverlayRenderProfile(200, 0),
-                new OverlayRenderProfile(200, 0), new OverlayRenderProfile(200, 0), new OverlayRenderProfile(100, 0), new OverlayRenderProfile(100, 0) };
+                new OverlayRenderProfile(200, 0), new OverlayRenderProfile(200, 0), new OverlayRenderProfile(100, 0), new OverlayRenderProfile(100, 0), new OverlayRenderProfile(100, 0), new OverlayRenderProfile(100, 0) };
         }
         internal readonly int Resolution, Samples;
         internal readonly int Upscaler, UpscalerVersion;

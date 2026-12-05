@@ -1,3 +1,13 @@
+// The VR desktop: your Windows monitors as SteamVR overlays, in the SteamVR dashboard (the OSC Stats tab swaps
+// between the menu and the desktop with the monitor icon) and floating in game (the "Open desktop" keybind). (C# 5)
+//
+// Built for low cost, in the style of Desktop+:
+//  - each monitor is captured on the GPU at native resolution and handed straight to SteamVR (DesktopCapture);
+//    a frame is only sent when Windows reports a change, at most at the desktop refresh rate;
+//  - the mouse cursor is its own small overlay placed on top, so moving the mouse costs one transform update
+//    instead of a new frame;
+//  - the toolbar is its own overlay too, redrawn only when a label or hover changes.
+// Input uses SteamVR's laser (the same angle and origin as the dashboard). Typing uses the OSC Stats keyboard.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -8,7 +18,6 @@ using System.Drawing.Text;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Automation;
-using System.Windows.Forms;
 using Valve.VR;
 
 namespace OscStats
@@ -18,6 +27,54 @@ namespace OscStats
         internal static readonly string[] Keys = { "cpu", "gpu", "vram", "ram" };
         internal static readonly string[] Labels = { "CPU", "GPU", "VRAM", "RAM" };
         internal static readonly DesktopResourceBudgets Unlimited = new DesktopResourceBudgets(100, 100, 100, 100);
+        // Resource usage presets (Options > Resource usage). CPU and GPU in %, VRAM and RAM as a fixed amount
+        // (Low = 100 MiB and below), turned into a share of this PC's memory.
+        internal static readonly string[] PresetNames = { "Low", "Medium", "High", "Ultra" };
+        static readonly double[] PresetCpuGpu = { 1, 25, 50, 100 };
+        static readonly long[] PresetMemoryMiB = { 100, 250, 500, 0 };   // 0 = no limit
+        static DesktopResourceBudgets[] presets;
+        internal static DesktopResourceBudgets[] Presets
+        {
+            get
+            {
+                if (presets != null) return presets;
+                long vram = 0, ram = 0;
+                try { vram = OverlayTexture.VideoMemoryBytes(); } catch { }
+                try { ram = CpuRamSampler.PhysicalMemoryBytes(); } catch { }
+                var list = new DesktopResourceBudgets[PresetNames.Length];
+                for (int p = 0; p < list.Length; p++)
+                    list[p] = PresetMemoryMiB[p] == 0 ? Unlimited : new DesktopResourceBudgets(PresetCpuGpu[p], PresetCpuGpu[p],
+                        MemoryPercent(PresetMemoryMiB[p], vram), MemoryPercent(PresetMemoryMiB[p], ram));
+                return presets = list;
+            }
+        }
+        internal static string PresetLimits(int p)
+        {
+            if (PresetMemoryMiB[p] == 0) return "No limits";
+            return "CPU/GPU " + PresetCpuGpu[p] + "% · VRAM/RAM " + PresetMemoryMiB[p] + " MiB";
+        }
+        internal static string[] PresetLabels()
+        {
+            var labels = new string[PresetNames.Length];
+            for (int p = 0; p < labels.Length; p++) labels[p] = PresetNames[p] + " (" + PresetLimits(p) + ")";
+            return labels;
+        }
+
+        static double MemoryPercent(long mib, long capacity)
+        {
+            if (capacity <= 0) capacity = 128L * 1024 * 1024;
+            return Math.Round(mib * 1024.0 * 1024.0 * 100.0 / capacity, 3);
+        }
+        internal static int PresetIndex(DesktopResourceBudgets budgets)
+        {
+            for (int p = 0; p < Presets.Length; p++)
+            {
+                bool same = true;
+                for (int k = 0; k < Keys.Length; k++) if (Math.Abs(Presets[p][k] - budgets[k]) > 0.01) same = false;
+                if (same) return p;
+            }
+            return -1;   // custom
+        }
         internal readonly double Cpu, Gpu, Vram, Ram;
 
         internal DesktopResourceBudgets(double cpu, double gpu, double vram, double ram)
@@ -28,190 +85,169 @@ namespace OscStats
         internal double this[int index] { get { return index == 0 ? Cpu : index == 1 ? Gpu : index == 2 ? Vram : Ram; } }
         internal static double Percent(double value) { return double.IsNaN(value) ? 100 : Math.Max(.1, Math.Min(100, value)); }
 
-        // Two 32-bit upload textures, or one 32-bit CPU bitmap plus its conversion surface.
-        internal static long SurfaceBytes(Size size) { return (long)size.Width * size.Height * 8; }
-
-        internal static long MemoryLimit(long capacity, double percent)
+        // The VR desktop's share: its frame rate scales with the CPU / GPU budget (at least 10 FPS).
+        internal int DesktopFps(int fps)
         {
-            if (percent >= 100) return long.MaxValue;
-            return (long)((capacity > 0 ? capacity : 128L * 1024 * 1024) * percent / 100.0);
-        }
-
-        internal static Size FitSurface(Size requested, long bytes)
-        {
-            if (SurfaceBytes(requested) <= bytes) return requested;
-            double factor = Math.Sqrt(Math.Max(8, bytes) / (double)SurfaceBytes(requested));
-            return new Size(Math.Max(1, (int)Math.Floor(requested.Width * factor)), Math.Max(1, (int)Math.Floor(requested.Height * factor)));
-        }
-
-        internal static double GpuRate(double factor, double? observed, double limit)
-        {
-            if (limit >= 100) return 1;
-            if (!observed.HasValue) return Math.Max(.01, limit / 100);
-            if (observed.Value > limit) return Math.Max(.01, factor * limit / observed.Value);
-            if (observed.Value < limit * .9) return Math.Min(1, factor * 1.15 + .01);
-            return factor;
+            double share = Math.Min(Cpu, Gpu) / 100.0;
+            return share >= 1 ? fps : Math.Max(10, (int)Math.Round(fps * share));
         }
     }
 
-    internal struct MonitorRenderSettings
+    // Resolution labels ("100% · 1280 × 812") used by the keyboard and overlay rendering settings.
+    internal static class MonitorRenderSettings
     {
-        internal const string All = "all";
-        internal static readonly int[] Inputs = { 0, 25, 50, 75, 100 };
-        internal static readonly int[] Outputs = { 0, 50, 75, 100, 150, 200 };
-        internal readonly int Capture, Output;
-
-        internal MonitorRenderSettings(int capture, int output)
-        {
-            Capture = Array.IndexOf(Inputs, capture) >= 0 ? capture : 0;
-            Output = Array.IndexOf(Outputs, output) >= 0 ? output : 0;
-        }
-
-        internal static MonitorRenderSettings From(Dictionary<string, object> settings)
-        {
-            return new MonitorRenderSettings(Percent(settings, "capturePercent"), Percent(settings, "outputPercent"));
-        }
-
-        static int Percent(Dictionary<string, object> values, string key)
-        {
-            object saved;
-            int number;
-            return values != null && values.TryGetValue(key, out saved) && int.TryParse(Convert.ToString(saved), out number) ? number : 0;
-        }
-
         internal static Size Scale(Size native, int percent)
         {
             int value = percent == 0 ? 100 : percent;
             return new Size((int)Math.Ceiling(native.Width * value / 100.0), (int)Math.Ceiling(native.Height * value / 100.0));
         }
 
-        internal static Size OutputSize(int percent) { return Scale(new Size(VrDashboard.W, VrDashboard.H), percent); }
-
         internal static string ScaleLabel(Size native, int percent)
         {
             Size pixel = Scale(native, percent);
             return percent + "% · " + pixel.Width + " × " + pixel.Height;
         }
-
-        internal static string[] CaptureLabels(Size monitor, bool all)
-        {
-            string[] labels = Array.ConvertAll(Inputs, p => all ? (p == 100 ? "100% · Native per display" : p + "% per display") : ScaleLabel(monitor, p));
-            labels[0] = all ? "Default · Native per display" : "Default · " + ScaleLabel(monitor, 100);
-            return labels;
-        }
-
-        internal static string[] OutputLabels(int defaultScale)
-        {
-            var baseSize = new Size(VrDashboard.W, VrDashboard.H);
-            string[] labels = Array.ConvertAll(Outputs, p => ScaleLabel(baseSize, p));
-            labels[0] = "Default · " + ScaleLabel(baseSize, defaultScale);
-            return labels;
-        }
     }
 
-    internal sealed class DesktopDisplay
+    // Where the in-game desktop sits: in the room (where you open or move it) or on a hand.
+    internal static class DesktopOrigins
     {
-        internal readonly string Id, Name;
-        internal readonly Size Size;
-        internal DesktopDisplay(string id, string name, Size size) { Id = id; Name = name; Size = size; }
-        public override string ToString() { return Name; }
+        internal static readonly string[] Keys = { "room", "left", "right" };
+        internal static readonly string[] Names = { "In the room", "Left hand", "Right hand" };
+        internal static int Index(string key) { int i = Array.IndexOf(Keys, key); return i < 0 ? 0 : i; }
+        internal static string Key(int index) { return index >= 0 && index < Keys.Length ? Keys[index] : Keys[0]; }
     }
 
     internal sealed class VrDesktop : IDisposable
     {
-        internal static readonly bool Available = false;
-        internal static readonly RectangleF ReturnButton = new RectangleF(22, 9, 150, 40);
-        internal static readonly RectangleF KeyboardButton = new RectangleF(184, 9, 150, 40);
-        internal static readonly RectangleF PinButton = new RectangleF(346, 9, 190, 40);
-        const int ToolbarHeight = 58;
-        const int PerformanceHeight = 33;
-        const string AllMonitors = MonitorRenderSettings.All;
+        internal static readonly bool Available = true;
+        internal enum Command { None, Menu, Hide, Pin }
+        internal const float MinWidth = 0.4f, MaxWidth = 4f, DefaultWidth = 1.6f;
+        const float BarPixelsPerDesktopWidth = 950f, BarGapShare = 0.0125f;   // toolbar size follows the desktop's size
+        const int BarHeight = 84;
         const uint LeftDown = 0x02, LeftUp = 0x04, RightDown = 0x08, RightUp = 0x10;
-        readonly OverlayTexture texture = new OverlayTexture();
-        readonly Font font = new Font("Segoe UI Semibold", 18, GraphicsUnit.Pixel);
+
+        readonly string appKey;
+        readonly DesktopCapture capture = new DesktopCapture();
         readonly Stopwatch clock = Stopwatch.StartNew();
-        Bitmap frame, supersampled;
-        readonly Dictionary<string, Bitmap> captureBuffers = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
-        Rectangle screen;
-        RectangleF viewport;
-        Screen[] monitors;
-        Rectangle[] monitorBounds = new Rectangle[0];
-        string monitorName;
+        DesktopMonitor[] monitors = new DesktopMonitor[0];
         int monitorIndex;
+        string preferredMonitor = "", capturedId;
+        long nextMonitorCheck, nextFrame;
+        bool forceFrame;
+
+        // what shows the desktop right now: the OSC Stats dashboard tab or the in-game overlay
+        ulong target;
+        bool inDashboard;
+        float targetWidth = 1;
+        Size scaledFor;
+
+        internal bool SettingsView = true;      // dashboard: true = the OSC Stats menu, false = the desktop
+        internal bool Pinned;                   // dashboard "Pin in game": stays up in game after the dashboard closes
+        internal ulong GameHandle;
+        internal bool GameVisible;
         internal Action<string> MonitorChanged;
-        internal Action<bool> PerformanceChanged;
-        bool? performanceOverride;
-        bool performanceVisible, showAllMonitors;
-        string usageText = "";
-        long performanceSince;
-        int framesMeasured;
-        string measuredFps = "—";
-        IntPtr keyboardWindow;
-        IntPtr observedTextWindow;
-        int textProbeRunning, textProbeGeneration;
-        long nextFrame;
-        long physicalMemory, captureBudget = long.MaxValue;
-        double? reportedGpu;
-        double gpuRate = 1, gpuBudget = 100;
-        double cpuSecondsPerFrame;
-        long nextGpuBudgetSample;
-        long nextScreenCheck;
+        internal Action<float> WidthChanged;
+
+        // look (Options > Overlay rendering > Desktop environment)
+        float width = DefaultWidth, curvature, opacity = 1;
+        int origin, fps = 60;
+        bool lookDirty = true;
+        Color accent = Color.Teal;
+        bool placed;
+        HmdMatrix34_t roomPlacement, handOffset, surface;
+        uint handDevice = OpenVR.k_unTrackedDeviceIndexInvalid, surfaceDevice = OpenVR.k_unTrackedDeviceIndexInvalid;
+        bool surfaceKnown;
+        float surfaceWidth = 1;
+        // dashboard: the toolbar is drawn into the desktop picture, under the desktop (SteamVR doesn't say how big
+        // the user has dragged its window, so a separate overlay can't follow it)
+        int footerHeight;
+        float footerScale = 1;
+        RectangleF footerRect;
+        Size mouseScale;
+        bool laserOnFooter, cursorFooterShown;
+        ulong cursorTarget;                     // the overlay our cursor is set on with SetOverlayCursor (dashboard)
+        ulong alphaTarget;                      // the dashboard tab, see-through by the Transparency setting while it shows the desktop
+        float alphaApplied = 1;
+        Command pendingCommand = Command.None;
+
+        // usage readout: what showing the desktop costs (beside the toolbar)
+        long busyTicks, statsSince, framesSent;
+        string statsText = "";
+
+        // cursor overlay
+        ulong cursorOverlay;
+        readonly OverlayTexture cursorTexture = new OverlayTexture();
+        IntPtr cursorIcon;
+        Size cursorSize;
+        Point cursorHotspot, lastCursor = new Point(int.MinValue, int.MinValue);
+        bool cursorShown;
+
+        // toolbar overlay
+        ulong bar;
+        readonly OverlayTexture barTexture = new OverlayTexture();
+        readonly Font barFont = new Font("Segoe UI Semibold", 26, GraphicsUnit.Pixel);
+        readonly Font statsFont = new Font("Segoe UI Semibold", 22, GraphicsUnit.Pixel);
+        readonly List<KeyValuePair<RectangleF, string>> barButtons = new List<KeyValuePair<RectangleF, string>>();
+        string barDrawn, barHover, barPressed;
+        Size barSize;
+
+        // input
         uint heldButtons;
         float verticalWheel, horizontalWheel;
         bool overDesktop;
-        PointF pointerPosition, pointerTarget;
-        Point lastPointerPixel, cursorHotspot;
-        IntPtr lastCursorIcon;
-        Color cursorAccent;
-        Bitmap tintedCursor;
-        long pointerTime;
-        bool pointerTracked;
-        internal bool SettingsView = true;
-        internal bool Pinned;
-        internal ulong GameHandle;
-        internal bool GameVisible;
+        uint dragDevice = OpenVR.k_unTrackedDeviceIndexInvalid;
+        HmdMatrix34_t dragStartDevice, dragStartPlacement;
+        readonly TrackedDevicePose_t[] poses = new TrackedDevicePose_t[OpenVR.k_unMaxTrackedDeviceCount];
+
+        // desktop typing with the OSC Stats keyboard
+        IntPtr keyboardWindow, observedTextWindow;
+        int textProbeGeneration;
+        long followForegroundUntil;
+        static readonly IntPtr NotText = new IntPtr(-1);   // a probe's answer: the click wasn't in a text field
+        bool shortTimer;
+
+        internal VrDesktop(string appKey) { this.appKey = appKey; }
+
         internal bool KeyboardOpen { get { return keyboardWindow != IntPtr.Zero; } }
         internal bool WantsFrame(bool dashboard) { return dashboard ? !SettingsView : GameVisible; }
+        internal bool Dragging { get { return dragDevice != OpenVR.k_unTrackedDeviceIndexInvalid; } }
+        // "View all": every monitor at once, in the Windows layout. allLayout is their bounding box.
+        bool viewAll;
+        DesktopMonitor allLayout;
+        const string AllMonitorsId = "all";
+        DesktopMonitor Monitor
+        {
+            get
+            {
+                if (monitors.Length == 0) return null;
+                if (viewAll && allLayout != null) return allLayout;
+                return monitors[Math.Min(monitorIndex, monitors.Length - 1)];
+            }
+        }
+
         internal double MillisecondsUntilFrame()
         {
             return Math.Max(0, nextFrame - clock.ElapsedTicks) * 1000.0 / Stopwatch.Frequency;
         }
 
-        [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr window);
-        [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr window, IntPtr dc);
-        [DllImport("gdi32.dll")] static extern int SetStretchBltMode(IntPtr dc, int mode);
-        [DllImport("gdi32.dll")] static extern bool SetBrushOrgEx(IntPtr dc, int x, int y, IntPtr previous);
-        [DllImport("gdi32.dll")] static extern bool StretchBlt(IntPtr destination, int x, int y, int width, int height,
-            IntPtr source, int srcX, int srcY, int srcWidth, int srcHeight, uint operation);
+        // ---- Win32
         [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CursorInfo info);
         [DllImport("user32.dll")] static extern bool GetIconInfo(IntPtr icon, out IconInfo info);
         [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr handle);
-        [DllImport("user32.dll")] static extern bool DrawIconEx(IntPtr dc, int x, int y, IntPtr icon,
-            int width, int height, uint step, IntPtr brush, uint flags);
         [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
         [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+        [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint mapType);
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr process);
         [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
         [DllImport("user32.dll")] static extern int SendInput(int count, Input[] inputs, int size);
         [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint period);
         [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint period);
-        [DllImport("kernel32.dll")] static extern IntPtr GetCurrentThread();
-        [DllImport("kernel32.dll")] static extern bool GetThreadTimes(IntPtr thread, out long created, out long exited, out long kernel, out long user);
-        bool shortTimer;
 
-        [StructLayout(LayoutKind.Sequential)] struct CursorInfo
-        {
-            internal int Size, Flags;
-            internal IntPtr Icon;
-            internal Point Position;
-        }
-        [StructLayout(LayoutKind.Sequential)] struct IconInfo
-        {
-            internal int IsIcon, HotspotX, HotspotY;
-            internal IntPtr Mask, Color;
-        }
+        [StructLayout(LayoutKind.Sequential)] struct CursorInfo { internal int Size, Flags; internal IntPtr Icon; internal Point Position; }
+        [StructLayout(LayoutKind.Sequential)] struct IconInfo { internal int IsIcon, HotspotX, HotspotY; internal IntPtr Mask, Color; }
         [StructLayout(LayoutKind.Sequential)] struct GuiThreadInfo
         {
             internal int Size, Flags;
@@ -224,599 +260,855 @@ namespace OscStats
             [FieldOffset(0)] internal KeyInput Key;
             [FieldOffset(0)] internal MouseInput Mouse;
         }
-        [StructLayout(LayoutKind.Sequential)] struct KeyInput
+        [StructLayout(LayoutKind.Sequential)] struct KeyInput { internal ushort VirtualKey, Scan; internal uint Flags, Time; internal UIntPtr Extra; }
+        [StructLayout(LayoutKind.Sequential)] struct MouseInput { internal int X, Y; internal uint Data, Flags, Time; internal UIntPtr Extra; }
+
+        // With the hardware scan code too: many apps ignore a bare virtual key.
+        static void Key(byte vk, bool up)
         {
-            internal ushort VirtualKey, Scan;
-            internal uint Flags, Time;
-            internal UIntPtr Extra;
-        }
-        [StructLayout(LayoutKind.Sequential)] struct MouseInput
-        {
-            internal int X, Y;
-            internal uint Data, Flags, Time;
-            internal UIntPtr Extra;
+            byte scan = (byte)MapVirtualKey(vk, 0);
+            uint flags = (up ? 2u : 0u) | (vk >= 33 && vk <= 46 ? 1u : 0u);   // navigation keys are "extended"
+            keybd_event(vk, scan, flags, UIntPtr.Zero);
         }
 
-        internal void Draw(ulong handle, bool inDashboard, Config config, int refreshRate, DesktopResourceBudgets budgets)
+        // ---- settings
+        internal void Apply(Config c)
         {
-            if (!Available) return;
-            long now = clock.ElapsedTicks;
-            if (now < nextFrame || handle == 0) return;
-            Thread thread = config.DesktopRenderBoost ? Thread.CurrentThread : null;
-            ThreadPriority previous = thread == null ? ThreadPriority.Normal : thread.Priority;
-            bool raised = thread != null && previous < ThreadPriority.AboveNormal;
-            double cpuBudget = budgets.Cpu;
-            long startCpu = cpuBudget < 100 ? ThreadCpuTime() : 0;
-            if (raised) thread.Priority = ThreadPriority.AboveNormal;
-            try { DrawFrameAt(handle, inDashboard, config, refreshRate, now, budgets); }
-            finally { if (raised) thread.Priority = previous; }
-            if (cpuBudget < 100)
-            {
-                long endCpu = ThreadCpuTime();
-                double used = startCpu >= 0 && endCpu >= startCpu
-                    ? (endCpu - startCpu) / (double)TimeSpan.TicksPerSecond
-                    : (clock.ElapsedTicks - now) / (double)Stopwatch.Frequency;
-                cpuSecondsPerFrame = cpuSecondsPerFrame == 0 ? used : cpuSecondsPerFrame * .8 + used * .2;
-                nextFrame = Math.Max(nextFrame, now + (long)(cpuSecondsPerFrame * Stopwatch.Frequency * 100 / cpuBudget));
-            }
+            float w = (float)Math.Max(MinWidth, Math.Min(MaxWidth, c.DesktopWidth));
+            float curve = (float)Math.Max(0, Math.Min(1, c.DesktopCurvature / 100.0));
+            float alpha = (float)Math.Max(.2, Math.Min(1, c.DesktopOpacity / 100.0));
+            int o = DesktopOrigins.Index(c.DesktopOrigin);
+            if (w != width || curve != curvature || alpha != opacity || o != origin) lookDirty = true;
+            if (o != origin) placed = false;
+            width = w; curvature = curve; opacity = alpha; origin = o;
+            fps = c.DesktopBudgets.DesktopFps(Math.Max(10, c.DesktopRefreshRate));
+            accent = Theme.FromHex(c.ColAccent, Theme.Accent);
+            if (preferredMonitor != c.DesktopMonitor) { preferredMonitor = c.DesktopMonitor ?? ""; nextMonitorCheck = 0; }
+            barDrawn = null;
+            if (GameVisible) ApplyLook();
         }
 
-        static long ThreadCpuTime()
+        internal void SetFrameLimit(int limit) { fps = Math.Max(10, limit); }
+
+        void ApplyLook()
         {
-            long created, exited, kernel, user;
-            return GetThreadTimes(GetCurrentThread(), out created, out exited, out kernel, out user) ? kernel + user : -1;
+            if (GameHandle == 0) return;
+            var overlay = OpenVR.Overlay;
+            float w = origin == 0 ? width : Math.Min(width, 0.5f);
+            overlay.SetOverlayWidthInMeters(GameHandle, w);
+            overlay.SetOverlayCurvature(GameHandle, origin == 0 ? curvature : 0);
+            overlay.SetOverlayAlpha(GameHandle, opacity);
+            lookDirty = false;
+            if (target == GameHandle) { targetWidth = w; surfaceKnown = false; }
         }
 
-        void DrawFrameAt(ulong handle, bool inDashboard, Config config, int refreshRate, long now, DesktopResourceBudgets budgets)
+        // ---- in game
+        internal bool ShowInGame()
         {
-            double gpuLimit = budgets.Gpu;
-            if (gpuLimit != gpuBudget) { gpuRate = 1; gpuBudget = gpuLimit; nextGpuBudgetSample = 0; }
-            if (now >= nextGpuBudgetSample)
+            var overlay = OpenVR.Overlay;
+            if (GameHandle == 0)
             {
-                gpuRate = DesktopResourceBudgets.GpuRate(gpuRate, reportedGpu, gpuLimit);
-                nextGpuBudgetSample = now + Stopwatch.Frequency;
+                if (VrOverlay.CreateFrontFacingOverlay(appKey + ".desktop", "OSC Stats Desktop", ref GameHandle) != EVROverlayError.None)
+                { GameHandle = 0; return false; }
+                overlay.SetOverlayInputMethod(GameHandle, VROverlayInputMethod.Mouse);
+                overlay.SetOverlayFlag(GameHandle, VROverlayFlags.MakeOverlaysInteractiveIfVisible, true);
+                overlay.SetOverlayFlag(GameHandle, VROverlayFlags.SendVRDiscreteScrollEvents, true);
+                overlay.SetOverlayFlag(GameHandle, VROverlayFlags.EnableClickStabilization, true);
+                overlay.SetOverlayFlag(GameHandle, VROverlayFlags.HideLaserIntersection, true);   // the Windows cursor shows where you point
+                lookDirty = true;
             }
-            long period = (long)(Stopwatch.Frequency / (refreshRate * gpuRate));
-            nextFrame = nextFrame == 0 ? now + period : Math.Max(nextFrame + period, now);
-            if (frame == null)
+            if (lookDirty) ApplyLook();
+            if (!Place()) return false;
+            GameVisible = overlay.ShowOverlay(GameHandle) == EVROverlayError.None;
+            forceFrame = true;
+            return GameVisible;
+        }
+
+        internal void HideInGame()
+        {
+            EndDrag();
+            if (GameHandle != 0) OpenVR.Overlay.HideOverlay(GameHandle);
+            GameVisible = false;
+            ReleaseMouse();
+        }
+
+        bool Place()
+        {
+            var overlay = OpenVR.Overlay;
+            surfaceKnown = false;
+            handDevice = OpenVR.k_unTrackedDeviceIndexInvalid;
+            if (origin != 0)
             {
-                shortTimer = timeBeginPeriod(1) == 0;
-                nextScreenCheck = 0;
-            }
-            bool showPerformance = performanceOverride ?? config.DesktopPerformance;
-            if (performanceVisible != showPerformance)
-            {
-                performanceVisible = showPerformance;
-                UpdateCaptureBounds();
-                pointerTracked = false;
-                ResetPerformance(now);
-            }
-            if (now >= nextScreenCheck)
-            {
-                RefreshMonitors(config.DesktopMonitor);
-                nextScreenCheck = now + Stopwatch.Frequency;
-            }
-            var profile = config.OverlayProfiles[OverlayRenderProfile.Desktop];
-            string display = showAllMonitors ? AllMonitors : monitors != null && monitors.Length > 0 ? monitors[monitorIndex].DeviceName : "";
-            MonitorRenderSettings settings = config.MonitorRendering(display);
-            Size output = MonitorRenderSettings.OutputSize(settings.Output == 0 ? profile.Resolution : settings.Output);
-            double ramPercent = budgets.Ram, vramPercent = budgets.Vram;
-            if (ramPercent < 100 && physicalMemory == 0) physicalMemory = CpuRamSampler.PhysicalMemoryBytes();
-            long ram = DesktopResourceBudgets.MemoryLimit(physicalMemory, ramPercent);
-            long vram = vramPercent < 100 ? DesktopResourceBudgets.MemoryLimit(OverlayTexture.VideoMemoryBytes(), vramPercent) : long.MaxValue;
-            output = DesktopResourceBudgets.FitSurface(output, Math.Min(ram, vram));
-            // Keep the high-sample intermediate within a 4K-class upload budget.
-            double sampleScale = Math.Min(Math.Sqrt(Math.Max(1, profile.Samples)), Math.Max(1, 3840.0 / output.Width));
-            long spareRam = ram - DesktopResourceBudgets.SurfaceBytes(output);
-            var aaSize = new Size((int)(output.Width * sampleScale), (int)(output.Height * sampleScale));
-            bool useSupersampling = sampleScale > 1 && DesktopResourceBudgets.SurfaceBytes(aaSize) <= spareRam;
-            if (useSupersampling) spareRam -= DesktopResourceBudgets.SurfaceBytes(aaSize);
-            if (supersampled != null && (!useSupersampling || supersampled.Size != aaSize)) Free(ref supersampled);
-            captureBudget = ram == long.MaxValue ? long.MaxValue : spareRam;
-            if (captureBudget != long.MaxValue && CaptureBytes() > captureBudget) ClearCaptureBuffers();
-            Resize(ref frame, output);
-            if (useSupersampling)
-            {
-                Resize(ref supersampled, aaSize);
-            }
-            Bitmap target = supersampled ?? frame;
-            AdvancePointer(now);
-            DrawFrame(target, inDashboard, profile.Samples != 0 || settings.Output != 0, config);
-            if (supersampled != null)
-            {
-                using (var g = Graphics.FromImage(frame))
+                uint hand = OpenVR.System.GetTrackedDeviceIndexForControllerRole(origin == 1 ? ETrackedControllerRole.LeftHand : ETrackedControllerRole.RightHand);
+                if (hand != OpenVR.k_unTrackedDeviceIndexInvalid)
                 {
-                    g.CompositingMode = CompositingMode.SourceCopy;
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    g.DrawImage(supersampled, new Rectangle(Point.Empty, output));
+                    // above the controller, tilted back toward your face
+                    const double tilt = -40 * Math.PI / 180;
+                    handOffset = new HmdMatrix34_t { m0 = 1, m5 = (float)Math.Cos(tilt), m6 = -(float)Math.Sin(tilt), m7 = 0.13f,
+                        m9 = (float)Math.Sin(tilt), m10 = (float)Math.Cos(tilt), m11 = 0.03f };
+                    handDevice = hand;
+                    return overlay.SetOverlayTransformTrackedDeviceRelative(GameHandle, hand, ref handOffset) == EVROverlayError.None;
                 }
             }
-            texture.SetDesktopBoost(config.DesktopRenderBoost);
-            texture.Upload(handle, frame);
-            if (performanceVisible)
+            if (!placed && !Recenter()) return false;
+            return overlay.SetOverlayTransformAbsolute(GameHandle, ETrackingUniverseOrigin.TrackingUniverseStanding, ref roomPlacement) == EVROverlayError.None;
+        }
+
+        // In front of you at eye height, facing you.
+        bool Recenter()
+        {
+            OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseStanding, 0, poses);
+            if (!poses[0].bPoseIsValid) return false;
+            HmdMatrix34_t head = poses[0].mDeviceToAbsoluteTracking;
+            double yaw = Math.Atan2(head.m2, head.m10);
+            float distance = Math.Max(0.8f, Math.Min(2.2f, width * 0.75f));
+            var p = new HmdMatrix34_t { m0 = (float)Math.Cos(yaw), m2 = (float)Math.Sin(yaw), m5 = 1,
+                m8 = -(float)Math.Sin(yaw), m10 = (float)Math.Cos(yaw), m7 = head.m7 - .12f };
+            p.m3 = head.m3 - distance * p.m2; p.m11 = head.m11 - distance * p.m10;
+            roomPlacement = p;
+            placed = true;
+            return true;
+        }
+
+        // ---- every frame while the desktop is showing
+        // target: the overlay showing the desktop (the dashboard tab or the in-game overlay); its width in meters.
+        internal Command Tick(ulong showOn, bool dashboard, float showWidth, VrDashboard keyboard)
+        {
+            long started = Stopwatch.GetTimestamp();
+            IntPtr dpi = DesktopCapture.PerMonitorDpi();
+            try
             {
-                if (performanceSince == 0) ResetPerformance(now);
-                framesMeasured++;
-                long elapsed = now - performanceSince;
-                if (elapsed >= Stopwatch.Frequency)
+                if (!shortTimer) { timeBeginPeriod(1); shortTimer = true; }
+                if (showOn != target || dashboard != inDashboard)
                 {
-                    measuredFps = (framesMeasured * (double)Stopwatch.Frequency / elapsed).ToString("0");
-                    framesMeasured = 0; performanceSince = now;
+                    HideCursor();
+                    ResetDashboardAlpha();
+                    laserOnFooter = false;
+                    ReleaseMouse();
+                    EndDrag();
+                    target = showOn; inDashboard = dashboard;
+                    scaledFor = Size.Empty;
+                    forceFrame = true;
+                    barDrawn = null;
+                    surfaceKnown = false;
                 }
-            }
-        }
-
-        void ResetPerformance(long now)
-        {
-            performanceSince = now; framesMeasured = 0; measuredFps = "—";
-        }
-
-        internal void UpdateUsage(DashState state)
-        {
-            reportedGpu = state.AppGpu;
-            usageText = "OSC Stats   CPU " + DashState.ResourceValue(state.AppCpu, false) +
-                "   ·   GPU " + DashState.ResourceValue(state.AppGpu, false) +
-                "   ·   VRAM " + DashState.ResourceValue(state.AppVram, true) +
-                "   ·   RAM " + DashState.ResourceValue(state.AppRam, true);
-        }
-
-        internal void InvalidateSchedule() { nextFrame = 0; nextGpuBudgetSample = 0; cpuSecondsPerFrame = 0; }
-
-        static void SetCaptureFilter(IntPtr dc, bool highQuality)
-        {
-            SetStretchBltMode(dc, highQuality ? 4 : 3);
-            if (highQuality) SetBrushOrgEx(dc, 0, 0, IntPtr.Zero);
-        }
-
-        void DrawFrame(Bitmap target, bool inDashboard, bool highQuality, Config config)
-        {
-            using (Graphics g = Graphics.FromImage(target))
-            {
-                g.Clear(Color.FromArgb(18, 21, 30));
-                float scale = target.Width / (float)VrDashboard.W;
-                IntPtr source = GetDC(IntPtr.Zero);
-                if (source != IntPtr.Zero)
+                targetWidth = dashboard ? showWidth : (origin == 0 ? width : Math.Min(width, 0.5f));
+                long now = clock.ElapsedTicks;
+                if (now >= nextMonitorCheck) RefreshMonitors(now);
+                DesktopMonitor monitor = Monitor;
+                if (monitor == null) return Command.None;
+                if (inDashboard && (alphaTarget != target || alphaApplied != opacity))
                 {
-                    IntPtr dest = g.GetHdc();
-                    try
+                    OpenVR.Overlay.SetOverlayAlpha(target, opacity);
+                    alphaTarget = target; alphaApplied = opacity;
+                }
+                UpdateStats(now);
+                DrawBar(monitor);
+                // mouse coordinates cover the desktop plus, in the dashboard, the toolbar strip under it
+                var wanted = new Size(monitor.Size.Width, monitor.Size.Height + (inDashboard ? footerHeight : 0));
+                if (scaledFor != monitor.Size || mouseScale != wanted)
+                {
+                    scaledFor = monitor.Size;
+                    mouseScale = wanted;
+                    var scale = new HmdVector2_t { v0 = wanted.Width, v1 = wanted.Height };
+                    OpenVR.Overlay.SetOverlayMouseScale(target, ref scale);
+                    surfaceKnown = false;
+                    lastCursor = new Point(int.MinValue, 0);
+                }
+                RefreshSurface(monitor);
+                if (forceFrame || now >= nextFrame)
+                {
+                    long interval = Stopwatch.Frequency / Math.Max(10, fps);
+                    bool sent = viewAll ? capture.CaptureAll(monitors, allLayout, target, forceFrame) : capture.Capture(monitor, target, forceFrame);
+                    if (sent)
                     {
-                        SetCaptureFilter(dest, highQuality);
-                        if (showAllMonitors)
-                        {
-                            int combinedCapture = config.MonitorRendering(AllMonitors).Capture;
-                            for (int i = 0; i < monitorBounds.Length; i++)
-                            {
-                                string id = monitors[i].DeviceName;
-                                int capture = config.MonitorRendering(id).Capture;
-                                CopyMonitor(dest, source, monitorBounds[i], scale, id, capture == 0 ? combinedCapture : capture);
-                            }
-                        }
-                        else if (!screen.IsEmpty)
-                        {
-                            string id = monitors[monitorIndex].DeviceName;
-                            CopyMonitor(dest, source, screen, scale, id, config.MonitorRendering(id).Capture);
-                        }
+                        forceFrame = false;   // a forced frame is retried until one goes out
+                        nextFrame = now + interval;
+                        framesSent++;
                     }
-                    finally { g.ReleaseHdc(dest); ReleaseDC(IntPtr.Zero, source); }
+                    else nextFrame = now + Math.Min(interval, Stopwatch.Frequency / 500);   // nothing new: look again soon
                 }
-                DrawWindowsCursor(g, scale, Theme.FromHex(config.ColAccent, Color.Teal));
-                g.ScaleTransform(scale, scale);
-                DrawToolbar(g, inDashboard);
+                UpdateCursor(monitor);
+                if (Dragging) UpdateDrag();
+                Command result = PollBar(keyboard);
+                if (pendingCommand != Command.None) { result = pendingCommand; pendingCommand = Command.None; }
+                return result;
+            }
+            finally
+            {
+                DesktopCapture.RestoreDpi(dpi);
+                busyTicks += Stopwatch.GetTimestamp() - started;
             }
         }
 
-        void CopyMonitor(IntPtr dest, IntPtr source, Rectangle monitor, float scale, string id, int capture)
+        // Once a second: the desktop's own CPU time (its share of all cores), GPU time of the capture draws,
+        // its textures (VRAM) and picture buffers (RAM), and the frames it sent.
+        void UpdateStats(long now)
         {
-            if (screen.IsEmpty || monitor.IsEmpty) return;
-            float xScale = viewport.Width / screen.Width, yScale = viewport.Height / screen.Height;
-            int x = (int)Math.Round((viewport.X + (monitor.Left - screen.Left) * xScale) * scale);
-            int y = (int)Math.Round((viewport.Y + (monitor.Top - screen.Top) * yScale) * scale);
-            int right = (int)Math.Round((viewport.X + (monitor.Right - screen.Left) * xScale) * scale);
-            int bottom = (int)Math.Round((viewport.Y + (monitor.Bottom - screen.Top) * yScale) * scale);
-            if (right <= x || bottom <= y) return;
-            Size input = MonitorRenderSettings.Scale(monitor.Size, capture);
-            if (input == monitor.Size)
+            if (statsSince == 0) { statsSince = now; busyTicks = 0; framesSent = 0; capture.TakeGpuSeconds(); return; }
+            double seconds = (now - statsSince) / (double)Stopwatch.Frequency;
+            if (seconds < 1) return;
+            double cpu = busyTicks / (double)Stopwatch.Frequency / seconds * 100.0 / Math.Max(1, Environment.ProcessorCount);
+            double gpu = capture.TakeGpuSeconds() / seconds * 100.0;
+            double vram = capture.VideoBytes / 1048576.0;
+            long ramBytes = capture.MemoryBytes + 4L * cursorSize.Width * cursorSize.Height;
+            double ram = ramBytes / 1048576.0;
+            int sent = (int)Math.Round(framesSent / seconds);
+            statsText = "CPU " + cpu.ToString(cpu < 10 ? "0.0" : "0") + "%   GPU " + gpu.ToString(gpu < 10 ? "0.0" : "0") +
+                "%   VRAM " + vram.ToString("0") + " MB   RAM " + ram.ToString(ram < 10 ? "0.0" : "0") + " MB   " + sent + " FPS";
+            statsSince = now; busyTicks = 0; framesSent = 0;
+        }
+
+        void RefreshMonitors(long now)
+        {
+            nextMonitorCheck = now + Stopwatch.Frequency * 5;
+            DesktopMonitor[] found = DesktopCapture.ListMonitors();
+            bool changed = found.Length != monitors.Length;
+            for (int i = 0; !changed && i < found.Length; i++)
+                changed = found[i].Id != monitors[i].Id || found[i].Bounds != monitors[i].Bounds || found[i].Rotation != monitors[i].Rotation;
+            if (changed)
             {
-                ReleaseCaptureBuffer(id);
-                StretchBlt(dest, x, y, right - x, bottom - y, source, monitor.X, monitor.Y, monitor.Width, monitor.Height, 0x40CC0020);
+                // a monitor was added, removed, moved, rotated or changed resolution: capture it all anew
+                capture.Release();
+                capturedId = null;
+                monitors = found;
+                Rectangle all = Rectangle.Empty;
+                foreach (DesktopMonitor m in found) all = all.IsEmpty ? m.Bounds : Rectangle.Union(all, m.Bounds);
+                allLayout = new DesktopMonitor { Id = AllMonitorsId, Bounds = all, Rotation = 1 };
+            }
+            if (capturedId != null) return;
+            string wanted = preferredMonitor;
+            if (wanted == AllMonitorsId && monitors.Length > 1) { SetViewAll(true, false); return; }
+            monitorIndex = Math.Max(0, Array.FindIndex(monitors, m => string.Equals(m.Id, wanted, StringComparison.OrdinalIgnoreCase)));
+            SelectMonitor(monitorIndex, false);
+        }
+
+        void SetViewAll(bool all, bool remember)
+        {
+            viewAll = all && monitors.Length > 1;
+            if (!viewAll) { SelectMonitor(monitorIndex, remember); return; }
+            capture.Release();   // the single monitor's output textures aren't needed now
+            capturedId = AllMonitorsId;
+            scaledFor = Size.Empty;
+            forceFrame = true;
+            overDesktop = false;
+            ReleaseMouse();
+            barDrawn = null;
+            lastCursor = new Point(int.MinValue, 0);
+            if (remember)
+            {
+                preferredMonitor = AllMonitorsId;
+                if (MonitorChanged != null) MonitorChanged(AllMonitorsId);
+            }
+        }
+
+        void SelectMonitor(int index, bool remember)
+        {
+            if (monitors.Length == 0) return;
+            monitorIndex = ((index % monitors.Length) + monitors.Length) % monitors.Length;
+            string id = monitors[monitorIndex].Id;
+            if (viewAll || capturedId == AllMonitorsId) { viewAll = false; capture.Release(); }
+            else if (capturedId != null && capturedId != id) capture.Drop(capturedId);
+            capturedId = id;
+            scaledFor = Size.Empty;
+            forceFrame = true;
+            overDesktop = false;
+            ReleaseMouse();
+            barDrawn = null;
+            lastCursor = new Point(int.MinValue, 0);
+            if (remember)
+            {
+                preferredMonitor = id;
+                if (MonitorChanged != null) MonitorChanged(id);
+            }
+        }
+
+        // ---- cursor: a small overlay over the desktop, moved instead of redrawing the desktop
+        void UpdateCursor(DesktopMonitor monitor)
+        {
+            var info = new CursorInfo { Size = Marshal.SizeOf(typeof(CursorInfo)) };
+            bool visible = GetCursorInfo(ref info) && (info.Flags & 1) != 0 && info.Icon != IntPtr.Zero && monitor.Bounds.Contains(info.Position);
+            if (!visible) { HideCursor(); return; }
+            if (cursorOverlay == 0)
+            {
+                if (OpenVR.Overlay.CreateOverlay(appKey + ".desktop.cursor", "OSC Stats Desktop cursor", ref cursorOverlay) != EVROverlayError.None)
+                { cursorOverlay = 0; return; }
+                OpenVR.Overlay.SetOverlaySortOrder(cursorOverlay, 20);
+                cursorIcon = IntPtr.Zero;
+            }
+            if (info.Icon != cursorIcon && !LoadCursor(info.Icon)) { HideCursor(); return; }
+            Point pixel = new Point(info.Position.X - monitor.Bounds.X, info.Position.Y - monitor.Bounds.Y);
+            if (inDashboard)
+            {
+                // SteamVR draws our cursor where the laser meets the dashboard, moved to where Windows has it; this
+                // follows the window however the user sizes it
+                if (cursorShown) { OpenVR.Overlay.HideOverlay(cursorOverlay); cursorShown = false; }
+                if (cursorTarget != target)
+                {
+                    if (OpenVR.Overlay.SetOverlayCursor(target, cursorOverlay) != EVROverlayError.None) return;
+                    cursorTarget = target;
+                    lastCursor = new Point(int.MinValue, 0);
+                }
+                if (pixel == lastCursor && laserOnFooter == cursorFooterShown) return;
+                lastCursor = pixel;
+                cursorFooterShown = laserOnFooter;
+                OpenVR.Overlay.SetOverlayWidthInMeters(cursorOverlay, Math.Max(0.002f, cursorSize.Width * surfaceWidth / monitor.Size.Width));
+                if (laserOnFooter) OpenVR.Overlay.ClearOverlayCursorPositionOverride(target);   // on the toolbar: at the laser
+                else
+                {
+                    var at = new HmdVector2_t { v0 = pixel.X, v1 = mouseScale.Height - pixel.Y };   // mouse coordinates: origin bottom-left
+                    OpenVR.Overlay.SetOverlayCursorPositionOverride(target, ref at);
+                }
                 return;
             }
-            Bitmap buffer;
-            captureBuffers.TryGetValue(id, out buffer);
-            if (captureBudget < long.MaxValue &&
-                DesktopResourceBudgets.SurfaceBytes(input) > captureBudget - CaptureBytes() +
-                    (buffer == null ? 0 : DesktopResourceBudgets.SurfaceBytes(buffer.Size)))
+            if (pixel != lastCursor || !cursorShown)
             {
-                ReleaseCaptureBuffer(id);
-                StretchBlt(dest, x, y, right - x, bottom - y, source, monitor.X, monitor.Y, monitor.Width, monitor.Height, 0x40CC0020);
-                return;
-            }
-            Resize(ref buffer, input);
-            captureBuffers[id] = buffer;
-            using (var g = Graphics.FromImage(buffer))
-            {
-                IntPtr stage = g.GetHdc();
-                try
+                lastCursor = pixel;
+                float metersPerPixel = surfaceWidth / monitor.Size.Width;
+                OpenVR.Overlay.SetOverlayWidthInMeters(cursorOverlay, Math.Max(0.002f, cursorSize.Width * metersPerPixel));
+                float cx = pixel.X - cursorHotspot.X + cursorSize.Width / 2f, cy = pixel.Y - cursorHotspot.Y + cursorSize.Height / 2f;
                 {
-                    SetCaptureFilter(stage, true);
-                    if (StretchBlt(stage, 0, 0, input.Width, input.Height, source, monitor.X, monitor.Y, monitor.Width, monitor.Height, 0x40CC0020))
-                        StretchBlt(dest, x, y, right - x, bottom - y, stage, 0, 0, input.Width, input.Height, 0x00CC0020);
+                    HmdMatrix34_t t = SurfacePoint(cx / monitor.Size.Width, cy / monitor.Size.Height, targetWidth,
+                        targetWidth * monitor.Size.Height / monitor.Size.Width, CurrentCurvature, 0.003f);
+                    SetOnSurface(cursorOverlay, t);
                 }
-                finally { g.ReleaseHdc(stage); }
             }
+            if (!cursorShown) { OpenVR.Overlay.ShowOverlay(cursorOverlay); cursorShown = true; }
         }
 
-        void ReleaseCaptureBuffer(string id)
-        {
-            Bitmap buffer;
-            if (!captureBuffers.TryGetValue(id, out buffer)) return;
-            buffer.Dispose();
-            captureBuffers.Remove(id);
-        }
+        float CurrentCurvature { get { return origin == 0 ? curvature : 0; } }
 
-        long CaptureBytes()
+        bool LoadCursor(IntPtr handle)
         {
-            long bytes = 0;
-            foreach (Bitmap buffer in captureBuffers.Values) bytes += DesktopResourceBudgets.SurfaceBytes(buffer.Size);
-            return bytes;
-        }
-
-        void ClearCaptureBuffers()
-        {
-            foreach (Bitmap buffer in captureBuffers.Values) buffer.Dispose();
-            captureBuffers.Clear();
-        }
-
-        void ReleaseInactiveCaptureBuffers()
-        {
-            foreach (string id in new List<string>(captureBuffers.Keys))
-                if (showAllMonitors ? !Array.Exists(monitors, m => m.DeviceName == id) :
-                    monitors.Length == 0 || monitors[monitorIndex].DeviceName != id)
-                    ReleaseCaptureBuffer(id);
-        }
-
-        void DrawWindowsCursor(Graphics g, float scale, Color accent)
-        {
-            var cursor = new CursorInfo { Size = Marshal.SizeOf(typeof(CursorInfo)) };
-            if (!GetCursorInfo(ref cursor) || (cursor.Flags & 1) == 0 || cursor.Icon == IntPtr.Zero ||
-                !screen.Contains(cursor.Position)) return;
-            if (cursor.Icon != lastCursorIcon || accent != cursorAccent)
-            {
-                lastCursorIcon = cursor.Icon;
-                cursorAccent = accent;
-                Free(ref tintedCursor);
-                cursorHotspot = Point.Empty;
-                IconInfo info;
-                if (GetIconInfo(cursor.Icon, out info))
-                {
-                    cursorHotspot = new Point(info.HotspotX, info.HotspotY);
-                    if (info.Mask != IntPtr.Zero) DeleteObject(info.Mask);
-                    if (info.Color != IntPtr.Zero) DeleteObject(info.Color);
-                }
-                tintedCursor = LoadTintedCursor(cursor.Icon, accent);
-            }
-            float xScale = viewport.Width * scale / screen.Width, yScale = viewport.Height * scale / screen.Height;
-            int x = (int)Math.Round(viewport.X * scale + (cursor.Position.X - screen.X - cursorHotspot.X) * xScale);
-            int y = (int)Math.Round(viewport.Y * scale + (cursor.Position.Y - screen.Y - cursorHotspot.Y) * yScale);
-            Size size = tintedCursor == null ? SystemInformation.CursorSize : tintedCursor.Size;
-            int width = Math.Max(1, (int)Math.Round(size.Width * xScale));
-            int height = Math.Max(1, (int)Math.Round(size.Height * yScale));
-            if (tintedCursor != null)
-            {
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.DrawImage(tintedCursor, new Rectangle(x, y, width, height));
-            }
-            else
-            {
-                IntPtr dest = g.GetHdc();
-                try { DrawIconEx(dest, x, y, cursor.Icon, width, height, 0, IntPtr.Zero, 3); }
-                finally { g.ReleaseHdc(dest); }
-            }
-        }
-
-        internal static Bitmap LoadTintedCursor(IntPtr handle, Color accent)
-        {
+            cursorIcon = handle;
+            IconInfo ii;
+            if (!GetIconInfo(handle, out ii)) return false;
+            bool monochrome = ii.Color == IntPtr.Zero;
+            if (ii.Mask != IntPtr.Zero) DeleteObject(ii.Mask);
+            if (ii.Color != IntPtr.Zero) DeleteObject(ii.Color);
             try
             {
                 using (Icon icon = Icon.FromHandle(handle))
                 using (Bitmap source = icon.ToBitmap())
+                using (Bitmap image = monochrome ? Outline(source) : new Bitmap(source))
                 {
-                    var tinted = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppArgb);
-                    for (int y = 0; y < source.Height; y++)
-                    for (int x = 0; x < source.Width; x++)
-                    {
-                        Color pixel = source.GetPixel(x, y);
-                        if (pixel.A == 0) continue;
-                        // Keep the cursor's darker edges while tinting its fill.
-                        int shade = 55 + (pixel.R * 21 + pixel.G * 72 + pixel.B * 7) * 45 / 25500;
-                        tinted.SetPixel(x, y, Color.FromArgb(pixel.A, accent.R * shade / 100,
-                            accent.G * shade / 100, accent.B * shade / 100));
-                    }
-                    return tinted;
+                    cursorSize = image.Size;
+                    cursorHotspot = new Point(ii.HotspotX, ii.HotspotY);
+                    cursorTexture.Upload(cursorOverlay, image);
+                    // where the tip is when SteamVR draws it as the dashboard cursor (0..1 from the top-left)
+                    var hotspot = new HmdVector2_t { v0 = (ii.HotspotX + .5f) / Math.Max(1, image.Width), v1 = (ii.HotspotY + .5f) / Math.Max(1, image.Height) };
+                    OpenVR.Overlay.SetOverlayTransformCursor(cursorOverlay, ref hotspot);
+                    lastCursor = new Point(int.MinValue, 0);
                 }
+                return true;
             }
-            catch (ArgumentException) { return null; }
-            catch (ExternalException) { return null; }
+            catch (ArgumentException) { return false; }
+            catch (ExternalException) { return false; }
         }
 
-        void DrawToolbar(Graphics g, bool inDashboard)
+        // Black-and-white cursors (the text I-beam) are drawn inverted by Windows; give them a light edge so they
+        // stay visible on dark windows.
+        static Bitmap Outline(Bitmap source)
         {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            DrawButton(g, ReturnButton, inDashboard ? "Settings" : "Hide desktop");
-            DrawButton(g, KeyboardButton, KeyboardOpen ? "Close keyboard" : "Keyboard");
-            if (inDashboard) DrawButton(g, PinButton, Pinned ? "Unpin in game" : "Pin in game");
-            string title = monitors == null || monitors.Length <= 1 ? "Monitor 1" : "Monitor " + (monitorIndex + 1) + " of " + monitors.Length;
-            RectangleF monitorButton = MonitorButton(inDashboard);
-            if (monitors != null && monitors.Length > 1) DrawButton(g, monitorButton, title + "  ›");
-            else g.DrawString(title, font, Brushes.Gainsboro, monitorButton.X + 12, 19);
-            if (monitors != null && monitors.Length > 1)
-                DrawButton(g, AllMonitorsButton(inDashboard), showAllMonitors ? "Single monitor" : "View all monitors");
-            DrawButton(g, PerformanceButton(inDashboard), performanceVisible ? "Performance on" : "Performance off");
-            if (performanceVisible)
+            var result = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppArgb);
+            for (int y = 0; y < source.Height; y++)
+            for (int x = 0; x < source.Width; x++)
             {
-                g.DrawLine(Pens.DimGray, 22, ToolbarHeight - 3, VrDashboard.W - 22, ToolbarHeight - 3);
-                string resolution = frame == null ? "" : "   " + frame.Width + " × " + frame.Height;
-                using (var singleLine = new StringFormat { FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter })
-                    g.DrawString("Desktop  " + measuredFps + " FPS" + resolution + "     ·     " + usageText,
-                        font, Brushes.Gainsboro, new RectangleF(24, ToolbarHeight, VrDashboard.W - 48, PerformanceHeight), singleLine);
+                Color c = source.GetPixel(x, y);
+                if (c.A > 0) { result.SetPixel(x, y, c); continue; }
+                bool edge = false;
+                for (int dy = -1; dy <= 1 && !edge; dy++)
+                for (int dx = -1; dx <= 1 && !edge; dx++)
+                {
+                    int nx = x + dx, ny = y + dy;
+                    edge = nx >= 0 && ny >= 0 && nx < source.Width && ny < source.Height && source.GetPixel(nx, ny).A > 0;
+                }
+                if (edge) result.SetPixel(x, y, Color.FromArgb(220, 255, 255, 255));
+            }
+            return result;
+        }
+
+        void HideCursor()
+        {
+            if (cursorShown && cursorOverlay != 0) OpenVR.Overlay.HideOverlay(cursorOverlay);
+            cursorShown = false;
+            if (cursorTarget != 0)
+            {
+                // back to SteamVR's own dot
+                try
+                {
+                    OpenVR.Overlay.ClearOverlayCursorPositionOverride(cursorTarget);
+                    OpenVR.Overlay.SetOverlayCursor(cursorTarget, OpenVR.k_ulOverlayHandleInvalid);
+                }
+                catch { }
+                cursorTarget = 0;
             }
         }
 
-        static RectangleF MonitorButton(bool inDashboard)
+        // A point on the desktop surface (u, v from the top-left) as a transform relative to it, facing out, lifted
+        // by `lift`. On a curved overlay the point follows the cylinder SteamVR bends it around.
+        static HmdMatrix34_t SurfacePoint(float u, float v, float w, float h, float curve, float lift)
         {
-            return new RectangleF(inDashboard ? 548 : 346, 9, 180, 40);
-        }
-
-        static RectangleF AllMonitorsButton(bool inDashboard)
-        {
-            return new RectangleF(MonitorButton(inDashboard).Right + 12, 9, 175, 40);
-        }
-
-        static RectangleF PerformanceButton(bool inDashboard)
-        {
-            return new RectangleF(AllMonitorsButton(inDashboard).Right + 12, 9, 170, 40);
-        }
-
-        static Screen[] ReadMonitors()
-        {
-            Screen[] available = Screen.AllScreens;
-            Array.Sort(available, (a, b) => a.Primary != b.Primary ? (a.Primary ? -1 : 1) :
-                StringComparer.OrdinalIgnoreCase.Compare(a.DeviceName, b.DeviceName));
-            return available;
-        }
-
-        internal static DesktopDisplay[] RenderDisplays()
-        {
-            Screen[] available = ReadMonitors();
-            var displays = new List<DesktopDisplay>();
-            for (int i = 0; i < available.Length; i++)
+            float s = (u - .5f) * w, y = (.5f - v) * h;
+            float x = s, z = lift, c = 1, sn = 0;
+            if (curve > 0.001f)
             {
-                Screen display = available[i];
-                Size size = display.Bounds.Size;
-                displays.Add(new DesktopDisplay(display.DeviceName, "Monitor " + (i + 1) + (display.Primary ? " (primary)" : "") +
-                    " · " + size.Width + " × " + size.Height, size));
+                double r = w / (2 * Math.PI * curve), a = s / r;
+                c = (float)Math.Cos(a); sn = (float)Math.Sin(a);
+                x = (float)(r * sn) - sn * lift;
+                z = (float)(r * (1 - c)) + c * lift;
             }
-            if (available.Length > 1) displays.Add(new DesktopDisplay(AllMonitors, "All monitors", Size.Empty));
-            return displays.ToArray();
+            // turned about Y so it faces the cylinder's axis
+            return new HmdMatrix34_t { m0 = c, m2 = -sn, m3 = x, m5 = 1, m7 = y, m8 = sn, m10 = c, m11 = z };
         }
 
-        void RefreshMonitors(string preferred)
+        // Where the desktop is: its center in the room (absolute), or relative to the hand it's on. The cursor and
+        // toolbar are placed from it; they're re-placed only when it moves.
+        void RefreshSurface(DesktopMonitor monitor)
         {
-            monitors = ReadMonitors();
-            monitorBounds = Array.ConvertAll(monitors, monitor => monitor.Bounds);
-            string wanted = monitorName ?? preferred;
-            showAllMonitors = wanted == AllMonitors && monitors.Length > 1;
-            if (wanted != AllMonitors)
-                monitorIndex = Math.Max(0, Array.FindIndex(monitors, m => m.DeviceName == wanted));
-            else monitorIndex = Math.Min(monitorIndex, Math.Max(0, monitors.Length - 1));
-            Rectangle previous = screen;
-            UpdateCaptureBounds();
-            if (previous != screen) pointerTracked = false;
-            if (captureBuffers.Count != 0) ReleaseInactiveCaptureBuffers();
-        }
-
-        internal static Rectangle MonitorLayout(Rectangle[] bounds)
-        {
-            if (bounds.Length == 0) return Rectangle.Empty;
-            Rectangle layout = bounds[0];
-            for (int i = 1; i < bounds.Length; i++) layout = Rectangle.Union(layout, bounds[i]);
-            return layout;
-        }
-
-        void UpdateCaptureBounds()
-        {
-            screen = showAllMonitors ? MonitorLayout(monitorBounds) :
-                monitorBounds.Length == 0 ? Rectangle.Empty : monitorBounds[monitorIndex];
-            viewport = FitWithToolbar(screen.Size, ToolbarHeight + (performanceVisible ? PerformanceHeight : 0));
-        }
-
-        void SelectDisplay(bool all)
-        {
-            showAllMonitors = all;
-            monitorName = all ? AllMonitors : monitors[monitorIndex].DeviceName;
-            UpdateCaptureBounds();
-            if (captureBuffers.Count != 0) ReleaseInactiveCaptureBuffers();
-            overDesktop = pointerTracked = false;
-            nextFrame = 0;
-            if (MonitorChanged != null) MonitorChanged(monitorName);
-        }
-
-        static void Resize(ref Bitmap bitmap, Size size)
-        {
-            if (bitmap != null && bitmap.Size == size) return;
-            Free(ref bitmap);
-            bitmap = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppRgb);
-        }
-
-        static void Free(ref Bitmap bitmap)
-        {
-            if (bitmap != null) bitmap.Dispose();
-            bitmap = null;
-        }
-
-        void DrawButton(Graphics g, RectangleF bounds, string label)
-        {
-            using (var path = Theme.Round(bounds, 7))
-            using (var fill = new SolidBrush(Color.FromArgb(45, 53, 75)))
-                g.FillPath(fill, path);
-            g.DrawString(label, font, Brushes.White, bounds.X + 12, bounds.Y + 10);
-        }
-
-        internal static RectangleF Fit(Size source)
-        {
-            return FitWithToolbar(source, ToolbarHeight);
-        }
-
-        static RectangleF FitWithToolbar(Size source, int toolbarHeight)
-        {
-            if (source.Width <= 0 || source.Height <= 0) return RectangleF.Empty;
-            int height = VrDashboard.H - toolbarHeight;
-            float scale = Math.Min(VrDashboard.W / (float)source.Width, height / (float)source.Height);
-            float w = source.Width * scale, h = source.Height * scale;
-            return new RectangleF((VrDashboard.W - w) / 2, toolbarHeight + (height - h) / 2, w, h);
-        }
-
-        bool Move(float x, float y, bool snap = true)
-        {
-            if (!viewport.Contains(x, y))
+            HmdMatrix34_t frame = new HmdMatrix34_t();
+            uint device = OpenVR.k_unTrackedDeviceIndexInvalid;
+            float realWidth = targetWidth;
+            if (inDashboard)
             {
-                if (heldButtons == 0 || viewport.IsEmpty) { pointerTracked = false; return false; }
-                x = Math.Max(viewport.Left, Math.Min(viewport.Right - 0.01f, x));
-                y = Math.Max(viewport.Top, Math.Min(viewport.Bottom - 0.01f, y));
+                HmdMatrix34_t left, right;
+                float w = monitor.Size.Width, middle = footerHeight + monitor.Size.Height / 2f;   // y 0 = bottom edge (under the toolbar)
+                if (!DashboardPoint(w / 2, middle, out frame) || !DashboardPoint(0, middle, out left) || !DashboardPoint(w, middle, out right))
+                    return;
+                // its width as SteamVR places it, measured along the curve (sizes the cursor)
+                realWidth = Distance(left, frame) + Distance(frame, right);
+                if (realWidth < 0.05f) realWidth = targetWidth;
             }
-            var target = new PointF(screen.X + (x - viewport.X) * screen.Width / viewport.Width,
-                screen.Y + (y - viewport.Y) * screen.Height / viewport.Height);
-            if (showAllMonitors && !ConstrainToMonitor(ref target, monitorBounds, heldButtons != 0))
+            else if (handDevice != OpenVR.k_unTrackedDeviceIndexInvalid) { frame = handOffset; device = handDevice; }
+            else if (placed) frame = roomPlacement;
+            else return;
+            if (surfaceKnown && device == surfaceDevice && Same(frame, surface) && Math.Abs(realWidth - surfaceWidth) < 0.002f) return;
+            surface = frame; surfaceDevice = device; surfaceKnown = true; surfaceWidth = realWidth;
+            lastCursor = new Point(int.MinValue, 0);
+            PlaceBar();
+        }
+
+        bool DashboardPoint(float x, float y, out HmdMatrix34_t at)
+        {
+            at = new HmdMatrix34_t();
+            var point = new HmdVector2_t { v0 = x, v1 = y };   // mouse coordinates: origin bottom-left
+            return OpenVR.Overlay.GetTransformForOverlayCoordinates(target, ETrackingUniverseOrigin.TrackingUniverseStanding, point, ref at) == EVROverlayError.None;
+        }
+
+        static float Distance(HmdMatrix34_t a, HmdMatrix34_t b)
+        {
+            float dx = a.m3 - b.m3, dy = a.m7 - b.m7, dz = a.m11 - b.m11;
+            return (float)Math.Sqrt(dx * dx + dy * dy + dz * dz);
+        }
+
+        // moves a transform along its own axes: x right, y up, z out of the surface
+        static void Offset(ref HmdMatrix34_t m, float x, float y, float z)
+        {
+            m.m3 += m.m0 * x + m.m1 * y + m.m2 * z;
+            m.m7 += m.m4 * x + m.m5 * y + m.m6 * z;
+            m.m11 += m.m8 * x + m.m9 * y + m.m10 * z;
+        }
+
+        static void Lift(ref HmdMatrix34_t m, float z) { Offset(ref m, 0, 0, z); }
+
+        static bool Same(HmdMatrix34_t a, HmdMatrix34_t b)
+        {
+            const float e = 0.0005f;
+            return Math.Abs(a.m3 - b.m3) < e && Math.Abs(a.m7 - b.m7) < e && Math.Abs(a.m11 - b.m11) < e &&
+                Math.Abs(a.m0 - b.m0) < e && Math.Abs(a.m2 - b.m2) < e && Math.Abs(a.m5 - b.m5) < e && Math.Abs(a.m9 - b.m9) < e;
+        }
+
+        void SetOnSurface(ulong child, HmdMatrix34_t local)
+        {
+            if (!surfaceKnown) return;
+            HmdMatrix34_t t = Multiply(surface, local);
+            if (surfaceDevice != OpenVR.k_unTrackedDeviceIndexInvalid) OpenVR.Overlay.SetOverlayTransformTrackedDeviceRelative(child, surfaceDevice, ref t);
+            else OpenVR.Overlay.SetOverlayTransformAbsolute(child, ETrackingUniverseOrigin.TrackingUniverseStanding, ref t);
+        }
+
+        // ---- toolbar
+        void PlaceBar()
+        {
+            if (bar == 0 || target == 0 || barSize.IsEmpty || !surfaceKnown || inDashboard) return;
+            DesktopMonitor monitor = Monitor;
+            float aspect = monitor == null ? 9f / 16 : monitor.Size.Height / (float)monitor.Size.Width;
+            float metersPerPixel = surfaceWidth / BarPixelsPerDesktopWidth, gap = surfaceWidth * BarGapShare;
+            float h = surfaceWidth * aspect, barW = barSize.Width * metersPerPixel, barH = barSize.Height * metersPerPixel;
+            OpenVR.Overlay.SetOverlayWidthInMeters(bar, barW);
+            // below the desktop in game
+            var below = new HmdMatrix34_t { m0 = 1, m5 = 1, m7 = -(h / 2 + barH / 2 + gap), m10 = 1, m11 = 0.01f };
+            SetOnSurface(bar, below);
+        }
+
+        List<KeyValuePair<string, string>> BarItems()
+        {
+            var items = new List<KeyValuePair<string, string>>();
+            items.Add(new KeyValuePair<string, string>("menu", inDashboard ? "Menu" : "Hide"));
+            if (monitors.Length > 1)
             {
-                pointerTracked = false;
-                return false;
+                items.Add(new KeyValuePair<string, string>("prev", "‹"));
+                items.Add(new KeyValuePair<string, string>("", viewAll ? "All " + monitors.Length + " monitors" : "Monitor " + (monitorIndex + 1) + " of " + monitors.Length));
+                items.Add(new KeyValuePair<string, string>("next", "›"));
+                items.Add(new KeyValuePair<string, string>("viewall", viewAll ? "One monitor" : "View all"));
             }
-            if (pointerPosition == pointerTarget) pointerTime = clock.ElapsedTicks;
-            pointerTarget = target;
-            if (snap || !pointerTracked)
+            items.Add(new KeyValuePair<string, string>("keyboard", KeyboardOpen ? "Close keyboard" : "Keyboard"));
+            if (inDashboard) items.Add(new KeyValuePair<string, string>("pin", Pinned ? "Unpin from game" : "Pin in game"));
+            else
             {
-                pointerTracked = true;
-                pointerPosition = pointerTarget;
-                pointerTime = clock.ElapsedTicks;
-                var pixel = new Point((int)Math.Floor(pointerPosition.X), (int)Math.Floor(pointerPosition.Y));
-                lastPointerPixel = pixel;
-                return SetCursorPos(pixel.X, pixel.Y);
+                if (origin == 0)
+                {
+                    items.Add(new KeyValuePair<string, string>("move", Dragging ? "Moving…" : "Move"));
+                    items.Add(new KeyValuePair<string, string>("recenter", "Recenter"));
+                }
+                items.Add(new KeyValuePair<string, string>("smaller", "−"));
+                items.Add(new KeyValuePair<string, string>("bigger", "+"));
             }
-            return true;
+            return items;
         }
 
-        internal static bool ConstrainToMonitor(ref PointF target, Rectangle[] bounds, bool snapToNearest)
+        void DrawBar(DesktopMonitor monitor)
         {
-            PointF nearest = target;
-            float best = float.PositiveInfinity;
-            foreach (Rectangle monitor in bounds)
+            List<KeyValuePair<string, string>> items = BarItems();
+            var key = new System.Text.StringBuilder();
+            foreach (var item in items) key.Append(item.Key).Append('=').Append(item.Value).Append('|');
+            key.Append(barHover).Append('|').Append(barPressed).Append('|').Append(accent.ToArgb()).Append('|').Append(statsText)
+                .Append('|').Append(inDashboard).Append('|').Append(monitor.Size);
+            string drawKey = key.ToString();
+            if (drawKey == barDrawn && (inDashboard || bar != 0)) return;
+            if (!inDashboard && bar == 0)
             {
-                if (monitor.Contains((int)Math.Floor(target.X), (int)Math.Floor(target.Y))) return true;
-                if (!snapToNearest) continue;
-                float x = Math.Max(monitor.Left, Math.Min(monitor.Right - 1, target.X));
-                float y = Math.Max(monitor.Top, Math.Min(monitor.Bottom - 1, target.Y));
-                float dx = x - target.X, dy = y - target.Y;
-                float distance = dx * dx + dy * dy;
-                if (distance < best) { nearest = new PointF(x, y); best = distance; }
+                if (OpenVR.Overlay.CreateOverlay(appKey + ".desktop.bar", "OSC Stats Desktop toolbar", ref bar) != EVROverlayError.None) { bar = 0; return; }
+                OpenVR.Overlay.SetOverlayInputMethod(bar, VROverlayInputMethod.Mouse);
+                OpenVR.Overlay.SetOverlayFlag(bar, VROverlayFlags.MakeOverlaysInteractiveIfVisible, true);
+                OpenVR.Overlay.SetOverlayFlag(bar, VROverlayFlags.NoBackside, true);
+                OpenVR.Overlay.SetOverlaySortOrder(bar, 20);
             }
-            if (float.IsPositiveInfinity(best)) return false;
-            target = nearest;
-            return true;
-        }
-
-        void AdvancePointer(long now)
-        {
-            if (!pointerTracked || pointerPosition == pointerTarget) return;
-            double elapsed = (now - pointerTime) / (double)Stopwatch.Frequency;
-            pointerTime = now;
-            pointerPosition = SmoothPointer(pointerPosition, pointerTarget, elapsed);
-            PointF physical = pointerPosition;
-            if (showAllMonitors) ConstrainToMonitor(ref physical, monitorBounds, true);
-            var pixel = new Point((int)Math.Floor(physical.X), (int)Math.Floor(physical.Y));
-            if (pixel == lastPointerPixel) return;
-            if (SetCursorPos(pixel.X, pixel.Y)) lastPointerPixel = pixel;
-        }
-
-        internal static PointF SmoothPointer(PointF current, PointF target, double elapsedSeconds)
-        {
-            float dx = target.X - current.X, dy = target.Y - current.Y;
-            if (dx * dx + dy * dy < 1) return target;
-            float amount = (float)(1 - Math.Exp(-Math.Max(0, elapsedSeconds) / .014));
-            return new PointF(current.X + dx * amount, current.Y + dy * amount);
-        }
-
-        internal bool Event(VREvent_t ev, bool dashboard, VrDashboard keyboard)
-        {
-            float x = ev.data.mouse.x, y = VrDashboard.H - ev.data.mouse.y;
-            switch ((EVREventType)ev.eventType)
+            barDrawn = drawKey;
+            barButtons.Clear();
+            const float pad = 10, gap = 8, buttonH = BarHeight - 2 * pad, statsGap = 14;
+            var widths = new float[items.Count];
+            float total = pad, statsWidth = 0;
+            using (var measure = new Bitmap(1, 1))
+            using (Graphics mg = Graphics.FromImage(measure))
             {
-                case EVREventType.VREvent_MouseMove: overDesktop = Move(x, y, false); break;
-                case EVREventType.VREvent_MouseButtonDown:
-                    if (Move(x, y))
+                for (int i = 0; i < items.Count; i++)
+                {
+                    float text = mg.MeasureString(items[i].Value, barFont).Width;
+                    widths[i] = items[i].Key == "menu" ? text + 76 : Math.Max(buttonH, text + 30);
+                    total += widths[i] + (i == items.Count - 1 ? pad : gap);
+                }
+                if (statsText.Length > 0) statsWidth = mg.MeasureString(statsText, statsFont).Width + 40;
+            }
+            float barWidth = total;
+            if (statsWidth > 0) total += statsGap + statsWidth;
+            // dashboard: sized to the desktop, in its pixels (so it stays sharp); in game: its own overlay
+            float k = 1;
+            if (inDashboard) k = Math.Min(monitor.Size.Width / BarPixelsPerDesktopWidth, 0.95f * monitor.Size.Width / total);
+            var size = new Size(Math.Max(1, (int)Math.Ceiling(total * k)), Math.Max(1, (int)Math.Ceiling(BarHeight * k)));
+            var bmp = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppArgb);
+            try
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    g.ScaleTransform(k, k);
+                    if (statsWidth > 0)
                     {
-                        uint flag = ev.data.mouse.button == (uint)EVRMouseButton.Right ? RightDown : LeftDown;
-                        mouse_event(flag, 0, 0, 0, UIntPtr.Zero);
-                        heldButtons |= flag;
+                        // usage readout, beside the toolbar
+                        var box = new RectangleF(barWidth + statsGap + 1, 1, statsWidth - 2, BarHeight - 2);
+                        using (var path = Theme.Round(box, 18))
+                        using (var back = new SolidBrush(Color.FromArgb(235, 20, 24, 33)))
+                        using (var edge = new Pen(Color.FromArgb(90, accent), 2))
+                        { g.FillPath(back, path); g.DrawPath(edge, path); }
+                        using (var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                        using (var text = new SolidBrush(Color.FromArgb(215, 222, 235)))
+                            g.DrawString(statsText, statsFont, text, box, center);
                     }
+                    using (var path = Theme.Round(new RectangleF(1, 1, barWidth - 2, BarHeight - 2), 18))
+                    using (var back = new SolidBrush(Color.FromArgb(235, 20, 24, 33)))
+                    using (var edge = new Pen(Color.FromArgb(150, accent), 2))
+                    { g.FillPath(back, path); g.DrawPath(edge, path); }
+                    float x = pad;
+                    using (var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                        for (int i = 0; i < items.Count; i++)
+                        {
+                            var r = new RectangleF(x, pad, widths[i], buttonH);
+                            string id = items[i].Key;
+                            if (id != "")
+                            {
+                                bool lit = id == barPressed || (id == "move" && Dragging) || (id == "pin" && Pinned) || (id == "keyboard" && KeyboardOpen) || (id == "viewall" && viewAll);
+                                Color fill = lit ? Color.FromArgb(120, accent) : id == barHover ? Color.FromArgb(70, 82, 110) : Color.FromArgb(45, 53, 75);
+                                using (var button = Theme.Round(r, 12))
+                                using (var brush = new SolidBrush(fill))
+                                    g.FillPath(brush, button);
+                                if (id == barHover || lit)
+                                    using (var button = Theme.Round(r, 12))
+                                    using (var pen = new Pen(accent, 2)) g.DrawPath(pen, button);
+                                barButtons.Add(new KeyValuePair<RectangleF, string>(r, id));
+                            }
+                            if (id == "menu")
+                            {
+                                if (inDashboard) DrawMonitorGlyph(g, new RectangleF(r.X + 16, r.Y + 15, 36, 30), accent);
+                                else DrawClose(g, new RectangleF(r.X + 20, r.Y + 18, 26, 26));
+                                g.DrawString(items[i].Value, barFont, Brushes.White, new RectangleF(r.X + 60, r.Y, r.Width - 64, r.Height), center);
+                            }
+                            else g.DrawString(items[i].Value, barFont, id == "" ? Brushes.Gainsboro : Brushes.White, r, center);
+                            x += widths[i] + gap;
+                        }
+                }
+                if (inDashboard)
+                {
+                    if (bar != 0) OpenVR.Overlay.HideOverlay(bar);
+                    int space = Math.Max(4, (int)Math.Round(monitor.Size.Width * BarGapShare));
+                    footerScale = k;
+                    footerHeight = space * 2 + size.Height;
+                    footerRect = new RectangleF((monitor.Size.Width - size.Width) / 2f, monitor.Size.Height + space, size.Width, size.Height);
+                    capture.SetFooter(bmp, footerHeight, footerRect);   // the capture keeps the picture
+                    bmp = null;
+                    return;
+                }
+                barTexture.Upload(bar, bmp);
+            }
+            finally { if (bmp != null) bmp.Dispose(); }
+            if (footerHeight != 0) { footerHeight = 0; capture.SetFooter(null, 0, RectangleF.Empty); }
+            if (size != barSize)
+            {
+                barSize = size;
+                var scale = new HmdVector2_t { v0 = size.Width, v1 = size.Height };
+                OpenVR.Overlay.SetOverlayMouseScale(bar, ref scale);
+            }
+            PlaceBar();
+            OpenVR.Overlay.ShowOverlay(bar);
+        }
+
+        static void DrawClose(Graphics g, RectangleF r)
+        {
+            using (var pen = new Pen(Color.White, 3.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                g.DrawLine(pen, r.Left, r.Top, r.Right, r.Bottom);
+                g.DrawLine(pen, r.Right, r.Top, r.Left, r.Bottom);
+            }
+        }
+
+        string BarHit(float x, float y)
+        {
+            foreach (var b in barButtons) if (b.Key.Contains(x, y)) return b.Value;
+            return null;
+        }
+
+        // in game the toolbar is its own overlay; in the dashboard its clicks come through Event
+        Command PollBar(VrDashboard keyboard)
+        {
+            if (inDashboard || bar == 0) return Command.None;
+            Command result = Command.None;
+            var ev = new VREvent_t();
+            uint size = (uint)Marshal.SizeOf(typeof(VREvent_t));
+            while (OpenVR.Overlay.PollNextOverlayEvent(bar, ref ev, size))
+            {
+                Command c = BarEvent((EVREventType)ev.eventType, ev.data.mouse.button, ev.data.mouse.x, barSize.Height - ev.data.mouse.y,
+                    ev.trackedDeviceIndex, keyboard);
+                if (c != Command.None) result = c;
+            }
+            return result;
+        }
+
+        // x, y: toolbar pixels from its top-left
+        Command BarEvent(EVREventType type, uint button, float x, float y, uint device, VrDashboard keyboard)
+        {
+            switch (type)
+            {
+                case EVREventType.VREvent_MouseMove: barHover = BarHit(x, y); break;
+                case EVREventType.VREvent_FocusLeave: barHover = null; if (barPressed != "move") barPressed = null; break;
+                case EVREventType.VREvent_MouseButtonDown:
+                    if (button != (uint)EVRMouseButton.Left) break;
+                    barPressed = BarHit(x, y);
+                    if (barPressed == "move") BeginDrag(device);
                     break;
                 case EVREventType.VREvent_MouseButtonUp:
-                    bool right = ev.data.mouse.button == (uint)EVRMouseButton.Right;
-                    if ((heldButtons & (right ? RightDown : LeftDown)) != 0)
-                    {
-                        Move(x, y);
-                        mouse_event(right ? RightUp : LeftUp, 0, 0, 0, UIntPtr.Zero);
-                        heldButtons &= ~(right ? RightDown : LeftDown);
-                        if (!right && viewport.Contains(x, y)) OpenKeyboard(keyboard, false);
-                    }
-                    else if (!right && ReturnButton.Contains(x, y))
-                    {
-                        if (dashboard) SettingsView = true;
-                        else Pinned = false;
-                        CloseKeyboard(keyboard);
-                        return !dashboard;
-                    }
-                    else if (!right && KeyboardButton.Contains(x, y))
-                    {
-                        if (KeyboardOpen) CloseKeyboard(keyboard); else OpenKeyboard(keyboard, true);
-                    }
-                    else if (!right && dashboard && PinButton.Contains(x, y)) Pinned = !Pinned;
-                    else if (!right && MonitorButton(dashboard).Contains(x, y) && monitors != null && monitors.Length > 1)
-                    {
-                        CloseKeyboard(keyboard);
-                        monitorIndex = (monitorIndex + 1) % monitors.Length;
-                        SelectDisplay(false);
-                    }
-                    else if (!right && AllMonitorsButton(dashboard).Contains(x, y) && monitors != null && monitors.Length > 1)
-                    {
-                        CloseKeyboard(keyboard);
-                        SelectDisplay(!showAllMonitors);
-                    }
-                    else if (!right && PerformanceButton(dashboard).Contains(x, y))
-                    {
-                        performanceOverride = !(performanceOverride ?? performanceVisible);
-                        if (PerformanceChanged != null) PerformanceChanged(performanceOverride.Value);
-                        nextFrame = 0;
-                    }
-                    break;
-                case EVREventType.VREvent_ScrollDiscrete:
-                case EVREventType.VREvent_ScrollSmooth:
-                    if (!overDesktop) break;
-                    Scroll(ref verticalWheel, ev.data.scroll.ydelta, 0x800);
-                    Scroll(ref horizontalWheel, ev.data.scroll.xdelta, 0x1000);
-                    break;
-                case EVREventType.VREvent_OverlayHidden:
-                    pointerTracked = false;
-                    ReleaseMouse();
+                    if (button != (uint)EVRMouseButton.Left) break;
+                    string hit = BarHit(x, y), pressed = barPressed;
+                    barPressed = null;
+                    if (pressed == "move") { EndDrag(); break; }
+                    if (hit == null || hit != pressed) break;
+                    return Press(hit, keyboard);
+            }
+            return Command.None;
+        }
+
+        Command Press(string id, VrDashboard keyboard)
+        {
+            switch (id)
+            {
+                case "menu":
                     CloseKeyboard(keyboard);
+                    // the overlay switches back to the menu (and its mouse input) when it gets this command
+                    if (inDashboard) return Command.Menu;
+                    Pinned = false;
+                    return Command.Hide;
+                case "prev": CloseKeyboard(keyboard); SelectMonitor(viewAll ? monitorIndex : monitorIndex - 1, true); break;
+                case "next": CloseKeyboard(keyboard); SelectMonitor(viewAll ? monitorIndex : monitorIndex + 1, true); break;
+                case "viewall": CloseKeyboard(keyboard); SetViewAll(!viewAll, true); break;
+                case "keyboard": if (KeyboardOpen) CloseKeyboard(keyboard); else OpenKeyboard(keyboard); break;
+                case "pin": Pinned = !Pinned; return Command.Pin;
+                case "recenter":
+                    if (Recenter() && GameHandle != 0)
+                        OpenVR.Overlay.SetOverlayTransformAbsolute(GameHandle, ETrackingUniverseOrigin.TrackingUniverseStanding, ref roomPlacement);
                     break;
-                case EVREventType.VREvent_FocusLeave:
-                    overDesktop = false;
-                    pointerTracked = false;
-                    ReleaseMouse();
+                case "smaller":
+                case "bigger":
+                    width = Math.Max(MinWidth, Math.Min(MaxWidth, (float)Math.Round(width * (id == "bigger" ? 1.15 : 1 / 1.15), 2)));
+                    ApplyLook();
+                    if (WidthChanged != null) WidthChanged(width);
                     break;
             }
-            return false;
+            return Command.None;
+        }
+
+        // ---- moving the in-game desktop: it follows the hand that holds "Move" until the trigger is released
+        void BeginDrag(uint device)
+        {
+            if (inDashboard || origin != 0 || GameHandle == 0 || device >= poses.Length) return;
+            OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseStanding, 0, poses);
+            if (!poses[device].bPoseIsValid) return;
+            if (!placed) Recenter();
+            dragDevice = device;
+            dragStartDevice = poses[device].mDeviceToAbsoluteTracking;
+            dragStartPlacement = roomPlacement;
+            barDrawn = null;
+        }
+
+        void UpdateDrag()
+        {
+            OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseStanding, 0, poses);
+            var state = new VRControllerState_t();
+            bool held = OpenVR.System.GetControllerState(dragDevice, ref state, (uint)Marshal.SizeOf(typeof(VRControllerState_t))) &&
+                (state.ulButtonPressed & (1UL << (int)EVRButtonId.k_EButton_SteamVR_Trigger)) != 0;
+            if (!held || !poses[dragDevice].bPoseIsValid) { EndDrag(); return; }
+            roomPlacement = Multiply(Multiply(poses[dragDevice].mDeviceToAbsoluteTracking, Invert(dragStartDevice)), dragStartPlacement);
+            OpenVR.Overlay.SetOverlayTransformAbsolute(GameHandle, ETrackingUniverseOrigin.TrackingUniverseStanding, ref roomPlacement);
+            RefreshSurface(Monitor);
+        }
+
+        void EndDrag()
+        {
+            if (!Dragging) return;
+            dragDevice = OpenVR.k_unTrackedDeviceIndexInvalid;
+            barPressed = null;
+            barDrawn = null;
+        }
+
+        static HmdMatrix34_t Invert(HmdMatrix34_t m)
+        {
+            // rigid transform: transpose the rotation, rotate the negated translation
+            return new HmdMatrix34_t
+            {
+                m0 = m.m0, m1 = m.m4, m2 = m.m8, m3 = -(m.m0 * m.m3 + m.m4 * m.m7 + m.m8 * m.m11),
+                m4 = m.m1, m5 = m.m5, m6 = m.m9, m7 = -(m.m1 * m.m3 + m.m5 * m.m7 + m.m9 * m.m11),
+                m8 = m.m2, m9 = m.m6, m10 = m.m10, m11 = -(m.m2 * m.m3 + m.m6 * m.m7 + m.m10 * m.m11)
+            };
+        }
+
+        static HmdMatrix34_t Multiply(HmdMatrix34_t a, HmdMatrix34_t b)
+        {
+            return new HmdMatrix34_t
+            {
+                m0 = a.m0 * b.m0 + a.m1 * b.m4 + a.m2 * b.m8,
+                m1 = a.m0 * b.m1 + a.m1 * b.m5 + a.m2 * b.m9,
+                m2 = a.m0 * b.m2 + a.m1 * b.m6 + a.m2 * b.m10,
+                m3 = a.m0 * b.m3 + a.m1 * b.m7 + a.m2 * b.m11 + a.m3,
+                m4 = a.m4 * b.m0 + a.m5 * b.m4 + a.m6 * b.m8,
+                m5 = a.m4 * b.m1 + a.m5 * b.m5 + a.m6 * b.m9,
+                m6 = a.m4 * b.m2 + a.m5 * b.m6 + a.m6 * b.m10,
+                m7 = a.m4 * b.m3 + a.m5 * b.m7 + a.m6 * b.m11 + a.m7,
+                m8 = a.m8 * b.m0 + a.m9 * b.m4 + a.m10 * b.m8,
+                m9 = a.m8 * b.m1 + a.m9 * b.m5 + a.m10 * b.m9,
+                m10 = a.m8 * b.m2 + a.m9 * b.m6 + a.m10 * b.m10,
+                m11 = a.m8 * b.m3 + a.m9 * b.m7 + a.m10 * b.m11 + a.m11
+            };
+        }
+
+        // ---- laser input on the desktop itself
+        internal void Event(VREvent_t ev, VrDashboard keyboard)
+        {
+            DesktopMonitor monitor = Monitor;
+            if (monitor == null) return;
+            long started = Stopwatch.GetTimestamp();
+            IntPtr dpi = DesktopCapture.PerMonitorDpi();
+            try
+            {
+                float x = ev.data.mouse.x, y = (mouseScale.Height > 0 ? mouseScale.Height : monitor.Size.Height) - ev.data.mouse.y;
+                var type = (EVREventType)ev.eventType;
+                bool pointer = type == EVREventType.VREvent_MouseMove || type == EVREventType.VREvent_MouseButtonDown || type == EVREventType.VREvent_MouseButtonUp;
+                if (inDashboard && footerHeight > 0 && pointer)
+                {
+                    // the toolbar strip under the desktop (unless a desktop button is held: that drag stays on the desktop)
+                    bool onFooter = y >= monitor.Size.Height && heldButtons == 0;
+                    if (onFooter)
+                    {
+                        laserOnFooter = true;
+                        overDesktop = false;
+                        Command c = BarEvent(type, ev.data.mouse.button, (x - footerRect.X) / footerScale, (y - footerRect.Y) / footerScale,
+                            ev.trackedDeviceIndex, keyboard);
+                        if (c != Command.None) pendingCommand = c;
+                        return;
+                    }
+                    if (laserOnFooter) { laserOnFooter = false; barHover = null; }
+                    if (type == EVREventType.VREvent_MouseButtonUp) barPressed = null;
+                }
+                switch (type)
+                {
+                    case EVREventType.VREvent_MouseMove:
+                        overDesktop = MoveTo(monitor, x, y);
+                        break;
+                    case EVREventType.VREvent_MouseButtonDown:
+                        if (MoveTo(monitor, x, y))
+                        {
+                            uint flag = ev.data.mouse.button == (uint)EVRMouseButton.Right ? RightDown : LeftDown;
+                            mouse_event(flag, 0, 0, 0, UIntPtr.Zero);
+                            heldButtons |= flag;
+                        }
+                        break;
+                    case EVREventType.VREvent_MouseButtonUp:
+                        bool right = ev.data.mouse.button == (uint)EVRMouseButton.Right;
+                        if ((heldButtons & (right ? RightDown : LeftDown)) != 0)
+                        {
+                            MoveTo(monitor, x, y);
+                            mouse_event(right ? RightUp : LeftUp, 0, 0, 0, UIntPtr.Zero);
+                            heldButtons &= ~(right ? RightDown : LeftDown);
+                            // the keyboard comes up only if this click landed in a text field (and goes away if not)
+                            if (!right) CheckTextClick(new Point(monitor.Bounds.X + (int)x, monitor.Bounds.Y + (int)y));
+                        }
+                        break;
+                    case EVREventType.VREvent_ScrollDiscrete:
+                    case EVREventType.VREvent_ScrollSmooth:
+                        if (!overDesktop) break;
+                        Scroll(ref verticalWheel, ev.data.scroll.ydelta, 0x800);
+                        Scroll(ref horizontalWheel, ev.data.scroll.xdelta, 0x1000);
+                        break;
+                    case EVREventType.VREvent_OverlayHidden:
+                        ReleaseMouse();
+                        CloseKeyboard(keyboard);
+                        break;
+                    case EVREventType.VREvent_FocusLeave:
+                        overDesktop = false;
+                        laserOnFooter = false;
+                        barHover = null; barPressed = null;
+                        ReleaseMouse();
+                        break;
+                }
+            }
+            finally
+            {
+                DesktopCapture.RestoreDpi(dpi);
+                busyTicks += Stopwatch.GetTimestamp() - started;
+            }
+        }
+
+        static bool MoveTo(DesktopMonitor monitor, float x, float y)
+        {
+            if (x < 0 || y < 0 || x >= monitor.Size.Width || y >= monitor.Size.Height) return false;
+            return SetCursorPos(monitor.Bounds.X + (int)x, monitor.Bounds.Y + (int)y);
         }
 
         static void Scroll(ref float pending, float delta, uint flag)
@@ -828,48 +1120,75 @@ namespace OscStats
             mouse_event(flag, 0, 0, unchecked((uint)amount), UIntPtr.Zero);
         }
 
-        void OpenKeyboard(VrDashboard keyboard, bool manual)
+        internal void ReleaseMouse()
         {
-            IntPtr target = GetForegroundWindow();
-            if (target == IntPtr.Zero) return;
-            if (!manual)
-            {
-                var info = new GuiThreadInfo { Size = Marshal.SizeOf(typeof(GuiThreadInfo)) };
-                if (!GetGUIThreadInfo(GetWindowThreadProcessId(target, IntPtr.Zero), ref info) || info.Caret == IntPtr.Zero)
-                {
-                    CloseKeyboard(keyboard);
-                    ProbeText(target);
-                    return;
-                }
-            }
-            keyboardWindow = target;
-            keyboard.FocusDesktopKeyboard(Type);
+            if ((heldButtons & LeftDown) != 0) mouse_event(LeftUp, 0, 0, 0, UIntPtr.Zero);
+            if ((heldButtons & RightDown) != 0) mouse_event(RightUp, 0, 0, 0, UIntPtr.Zero);
+            heldButtons = 0;
         }
 
-        void ProbeText(IntPtr window)
+        // ---- typing into Windows with the OSC Stats keyboard (the keyboard itself is unchanged)
+        void OpenKeyboard(VrDashboard keyboard)
         {
-            if (Interlocked.CompareExchange(ref textProbeRunning, 1, 0) != 0) return;
-            int generation = Volatile.Read(ref textProbeGeneration);
+            IntPtr window = GetForegroundWindow();
+            if (window == IntPtr.Zero) return;
+            keyboardWindow = window;
+            keyboard.FocusDesktopKeyboard(Type);
+            barDrawn = null;
+        }
+
+        // After a laser click: was it on an editable text field? UI Automation answers for every kind of app
+        // (Win32, browsers, Electron, UWP), off the VR thread. Only the newest click's answer counts.
+        void CheckTextClick(Point screen)
+        {
+            int generation = Interlocked.Increment(ref textProbeGeneration);
+            Interlocked.Exchange(ref observedTextWindow, IntPtr.Zero);
             ThreadPool.QueueUserWorkItem(delegate
             {
+                IntPtr dpi = DesktopCapture.PerMonitorDpi();   // physical pixels, like the click
                 try
                 {
-                    AutomationElement element = AutomationElement.FocusedElement;
-                    if (element == null || window != GetForegroundWindow()) return;
-                    ControlType type = element.Current.ControlType;
-                    if ((type == ControlType.Edit || type == ControlType.Document) && element.Current.IsKeyboardFocusable &&
-                        Volatile.Read(ref textProbeGeneration) == generation)
-                        Interlocked.Exchange(ref observedTextWindow, window);
+                    Thread.Sleep(60);   // let the app move focus to what was clicked
+                    if (Volatile.Read(ref textProbeGeneration) != generation) return;
+                    IntPtr window = GetForegroundWindow();
+                    bool text = window != IntPtr.Zero && IsTextInput(AutomationElement.FocusedElement, screen);
+                    if (Volatile.Read(ref textProbeGeneration) == generation)
+                        Interlocked.Exchange(ref observedTextWindow, text ? window : NotText);
                 }
                 catch (Exception e) { Debug.WriteLine(e.Message); }
-                finally { Interlocked.Exchange(ref textProbeRunning, 0); }
+                finally { DesktopCapture.RestoreDpi(dpi); }
             });
+        }
+
+        // The focused element is something you type into (not read-only, not a whole web page) and the click was on it.
+        static bool IsTextInput(AutomationElement element, Point click)
+        {
+            if (element == null) return false;
+            AutomationElement.AutomationElementInformation info = element.Current;
+            if (!info.IsEnabled || !info.IsKeyboardFocusable) return false;
+            System.Windows.Rect r = info.BoundingRectangle;
+            if (r.IsEmpty || click.X < r.Left - 4 || click.X > r.Right + 4 || click.Y < r.Top - 4 || click.Y > r.Bottom + 4) return false;
+            object pattern;
+            bool hasValue = element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern);
+            bool readOnly = hasValue && ((ValuePattern)pattern).Current.IsReadOnly;
+            ControlType type = info.ControlType;
+            if (type == ControlType.Edit) return !readOnly;
+            // documents: editors (Notepad, Word) say they're writable; a browser page says read-only
+            if (type == ControlType.Document) return hasValue && !readOnly;
+            return false;
         }
 
         internal void SyncKeyboard(VrDashboard keyboard)
         {
-            IntPtr target = Interlocked.Exchange(ref observedTextWindow, IntPtr.Zero);
-            if (target != IntPtr.Zero && target == GetForegroundWindow()) OpenKeyboard(keyboard, true);
+            IntPtr window = Interlocked.Exchange(ref observedTextWindow, IntPtr.Zero);
+            if (window == NotText) CloseKeyboard(keyboard);
+            else if (window != IntPtr.Zero && window == GetForegroundWindow()) OpenKeyboard(keyboard);
+            // just after the Windows key: keep typing into Start (or what it opened)
+            if (KeyboardOpen && Stopwatch.GetTimestamp() < followForegroundUntil)
+            {
+                IntPtr now = GetForegroundWindow();
+                if (now != IntPtr.Zero) keyboardWindow = now;
+            }
             if (KeyboardOpen && (!keyboard.DesktopKeyboardFocused || keyboardWindow != GetForegroundWindow())) CloseKeyboard(keyboard);
         }
 
@@ -879,12 +1198,23 @@ namespace OscStats
             Interlocked.Exchange(ref observedTextWindow, IntPtr.Zero);
             if (keyboardWindow == IntPtr.Zero) return;
             keyboardWindow = IntPtr.Zero;
+            barDrawn = null;
             if (keyboard.DesktopKeyboardFocused) keyboard.BlurText();
         }
 
         void Type(string value, bool control)
         {
             if (keyboardWindow == IntPtr.Zero || GetForegroundWindow() != keyboardWindow) return;
+            if (value == "win")
+            {
+                // the Windows key (Start); the keyboard stays open and types into whatever opens next
+                const uint Extended = 1, Up = 2;
+                byte scan = (byte)MapVirtualKey(0x5B, 0);
+                keybd_event(0x5B, scan, Extended, UIntPtr.Zero);
+                keybd_event(0x5B, scan, Extended | Up, UIntPtr.Zero);
+                followForegroundUntil = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 2;
+                return;
+            }
             byte key = 0;
             switch (value)
             {
@@ -900,10 +1230,10 @@ namespace OscStats
             if (control && value.Length == 1 && char.IsLetter(value[0])) key = (byte)char.ToUpperInvariant(value[0]);
             if (key != 0)
             {
-                if (control) keybd_event(17, 0, 0, UIntPtr.Zero);
-                keybd_event(key, 0, 0, UIntPtr.Zero);
-                keybd_event(key, 0, 2, UIntPtr.Zero);
-                if (control) keybd_event(17, 0, 2, UIntPtr.Zero);
+                if (control) Key(17, false);
+                Key(key, false);
+                Key(key, true);
+                if (control) Key(17, true);
             }
             else if (!control && value.Length != 0)
             {
@@ -922,34 +1252,79 @@ namespace OscStats
             return new Input { Type = 1, Data = new InputData { Key = new KeyInput { Scan = c, Flags = flags } } };
         }
 
-        internal void ReleaseMouse()
-        {
-            if ((heldButtons & LeftDown) != 0) mouse_event(LeftUp, 0, 0, 0, UIntPtr.Zero);
-            if ((heldButtons & RightDown) != 0) mouse_event(RightUp, 0, 0, 0, UIntPtr.Zero);
-            heldButtons = 0;
-        }
-
+        // ---- stopping
+        // Nothing shows the desktop any more: stop capturing and hide the cursor and toolbar (overlays are kept).
         internal void StopCapture()
         {
             if (shortTimer) { timeEndPeriod(1); shortTimer = false; }
-            Free(ref tintedCursor);
-            lastCursorIcon = IntPtr.Zero;
-            if (frame == null) return;
-            Free(ref frame);
-            Free(ref supersampled);
-            ClearCaptureBuffers();
-            texture.Dispose();
-            nextFrame = 0;
-            gpuRate = 1; nextGpuBudgetSample = 0;
-            cpuSecondsPerFrame = 0;
-            ResetPerformance(0);
+            EndDrag();
+            ReleaseMouse();
+            HideCursor();
+            ResetDashboardAlpha();
+            if (bar != 0) OpenVR.Overlay.HideOverlay(bar);
+            barDrawn = null; barHover = barPressed = null;
+            laserOnFooter = false;
+            pendingCommand = Command.None;
+            if (footerHeight != 0) { footerHeight = 0; capture.SetFooter(null, 0, RectangleF.Empty); }
+            mouseScale = Size.Empty;
+            statsSince = 0;
+            if (target == 0 && capturedId == null) return;
+            capture.Release();
+            capturedId = null;
+            target = 0;
+            scaledFor = Size.Empty;
+            nextFrame = nextMonitorCheck = 0;
+        }
+
+        // the OSC Stats menu is never see-through
+        void ResetDashboardAlpha()
+        {
+            if (alphaTarget == 0) return;
+            try { OpenVR.Overlay.SetOverlayAlpha(alphaTarget, 1); } catch { }
+            alphaTarget = 0; alphaApplied = 1;
+        }
+
+        // SteamVR is going away: its overlays are destroyed with the connection.
+        internal void DestroyOverlays()
+        {
+            StopCapture();
+            ulong[] handles = { GameHandle, cursorOverlay, bar };
+            foreach (ulong h in handles) if (h != 0) try { OpenVR.Overlay.DestroyOverlay(h); } catch { }
+            GameHandle = cursorOverlay = bar = 0;
+            GameVisible = cursorShown = false;
+            cursorIcon = IntPtr.Zero;
+            barSize = Size.Empty;
+            cursorTexture.Dispose(); barTexture.Dispose();
+            monitors = new DesktopMonitor[0];
+            nextMonitorCheck = 0;
+        }
+
+        // A small monitor: screen, neck and foot. Used by the menu header button, the toolbar and the desktop app.
+        internal static void DrawMonitorGlyph(Graphics g, RectangleF r, Color color)
+        {
+            SmoothingMode previous = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float screenHeight = r.Height * .72f;
+            using (var pen = new Pen(color, Math.Max(1.4f, r.Height / 11f)))
+            using (var screenPath = Theme.Round(new RectangleF(r.X, r.Y, r.Width, screenHeight), Math.Max(1.5f, r.Height / 8f)))
+            {
+                g.DrawPath(pen, screenPath);
+                float cx = r.X + r.Width / 2;
+                g.DrawLine(pen, cx, r.Y + screenHeight, cx, r.Bottom - pen.Width / 2);
+                g.DrawLine(pen, cx - r.Width * .24f, r.Bottom - pen.Width / 2, cx + r.Width * .24f, r.Bottom - pen.Width / 2);
+            }
+            g.SmoothingMode = previous;
         }
 
         public void Dispose()
         {
             ReleaseMouse();
-            StopCapture();
-            font.Dispose();
+            if (shortTimer) { timeEndPeriod(1); shortTimer = false; }
+            capture.Dispose();
+            cursorTexture.Dispose();
+            barTexture.Dispose();
+            barFont.Dispose();
+            statsFont.Dispose();
         }
     }
 }

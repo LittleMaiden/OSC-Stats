@@ -12,6 +12,15 @@ using System.Web.Script.Serialization;
 
 namespace OscStats
 {
+    // Discord popups come from: nothing (default), Vencord / Vesktop's XSOverlay add-on, or the normal Discord app.
+    internal static class PopupSources
+    {
+        internal static readonly string[] Keys = { "none", "vesktop", "app" };
+        internal static readonly string[] Names = { "None", "Vencord / Vesktop", "Discord app" };
+        internal static int Index(string key) { int i = Array.IndexOf(Keys, key); return i < 0 ? 0 : i; }
+        internal static string Key(int index) { return index >= 0 && index < Keys.Length ? Keys[index] : "none"; }
+    }
+
     public static class ProcessUtil
     {
         // Process objects own native handles. Always dispose every result, including simple running checks.
@@ -47,23 +56,17 @@ namespace OscStats
         internal string[] PreferredTabs = new string[0];
         internal int DesktopRefreshRate = 60;
         internal bool DesktopRenderBoost;
+        internal bool DesktopOpenOnStartup = true;   // the OSC Stats dashboard tab starts on the desktop, not the menu
         internal DesktopResourceBudgets DesktopBudgets = DesktopResourceBudgets.Unlimited;
         internal bool DesktopAdmin;
         internal string DesktopMonitor = "";
-        internal bool DesktopPerformance;
-        internal readonly Dictionary<string, MonitorRenderSettings> DesktopMonitorRendering =
-            new Dictionary<string, MonitorRenderSettings>(StringComparer.OrdinalIgnoreCase);
-
-        internal MonitorRenderSettings MonitorRendering(string id)
-        {
-            MonitorRenderSettings value;
-            DesktopMonitorRendering.TryGetValue(id, out value);
-            return value;
-        }
+        // VR desktop look: width in meters, curvature and opacity in %, where it sits in game (DesktopOrigins)
+        internal double DesktopWidth = VrDesktop.DefaultWidth, DesktopCurvature = 0, DesktopOpacity = 100;
+        internal string DesktopOrigin = "room";
         internal static int DesktopFpsLimit(string authenticatedUserId)
         {
             return authenticatedUserId == "usr_ce811bf1-9a2c-4245-ab3e-6e4c4bd130a5" ||
-                authenticatedUserId == "usr_9e7c0baa-a992-4c86-8272-f5311f01f037" ? 360 : 144;
+                authenticatedUserId == "usr_9e7c0baa-a992-4c86-8272-f5311f01f037" ? 360 : 240;
         }
         public string OutputMode = "both";        // chatbox | overlay | both
         public string OscIp = "127.0.0.1";
@@ -81,6 +84,7 @@ namespace OscStats
         public bool DiscordVoiceRpcEnabled;
         public bool DiscordAutoPtt = true, DiscordManualPtt = false, DiscordPttFollowsSteamVr = false;
         public bool DiscordPopups = true;
+        public string DiscordPopupSource = "none";   // "none" (off), "vesktop" (Vencord / Vesktop XSOverlay add-on) or "app" (normal Discord app, local RPC)
         public int DiscordPopupPort = 42070;   // the Vesktop add-on's default port: works without XSOverlay
         public string PopupAttach = "hmd";     // hmd | leftHand | rightHand
         public bool PopupEmoteLookup = true;   // find custom emote pictures by name on 7TV
@@ -118,6 +122,7 @@ namespace OscStats
         internal bool KeyboardPinned;
         internal int OverlayRenderScale = 200, OverlayAntialiasing;
         internal bool OverlayLowLatency;
+        internal bool MenuPanels60Fps;   // menus opened by keybinds (OSC Stats menu, instance players): 60 FPS, else 30
         internal OverlayRenderProfile[] OverlayProfiles = OverlayRenderProfile.Defaults();
         public string ColAccent = Theme.DefAccent, ColBg = Theme.DefBg, ColCard = Theme.DefCard, ColText = Theme.DefText;
         public bool AutoUpdates = true;
@@ -133,7 +138,7 @@ namespace OscStats
         public double BedHeight = 0.6;   // metres from the floor to the top of the bed
         public int CalibratedHeightCentimeters = -1;
         // VRChat tab
-        public bool VrcRelaunch = true, VrcAvatarOsc = true, VrcAutoInvite = false, VrcPromptInviteRequests = false, VrcReplyOthers = false, VrcAcceptInvites = false, VrcPromptInvites = true;
+        public bool VrcRelaunch = true, VrcAvatarOsc = true, VrcAutoInvite = false, VrcPromptInviteRequests = false, VrcReplyOthers = false, VrcPromptInvites = true;
         public bool VrcOscQuery = true;
         internal bool VrcSleepEnabled, VrcSleepAutoStatus, VrcSleepMute, VrcSleepChangeResolution, VrcAutoAvatar;
         internal const int MinVrcIdleSeconds = 10, MaxVrcIdleSeconds = 3600, VrcIdleStepSeconds = 5;
@@ -154,6 +159,14 @@ namespace OscStats
         public int VrcRelaunchDelay = 5, VrcReplySlot = 0;
         // VRChat's native OSC avatar eye-height endpoint, in metres.
         public bool VrcHeightOn = false; public double VrcHeightMeters = 1.6;
+        // "Use IRL height": the avatar's eye height follows your calibrated real height (Playspace), minus IrlEyeOffset.
+        public bool VrcIrlHeight = false;
+        internal const double IrlEyeOffset = 0.04;
+        internal double IrlAvatarHeight()
+        {
+            if (CalibratedHeightCentimeters < 50) return double.NaN;
+            return Math.Round(Math.Max(MinVrcHeight, Math.Min(MaxVrcHeight, CalibratedHeightCentimeters / 100.0 - IrlEyeOffset)), 2);
+        }
         internal const double MinVrcHeight = 0.03, MaxVrcHeight = 10.0;
         internal const int VrcHeightSteps = 997;
         public List<string> VrcWhitelist = new List<string>();
@@ -185,6 +198,7 @@ namespace OscStats
         public Placement PopupPlacement = DefaultPopupPlacement();
         public Placement NowPlayingPlacement = DefaultPopupPlacement();
         public bool NowPlayingOverlay = true;
+        internal string GamesVrChatPath = "", GamesSteamVrPath = "";   // Games tab: install folder or exe
         public static Placement DefaultPopupPlacement() { return new Placement(0f, -0.2f, -0.7f, -15f, 0f, 0f, 0.42f); }
         public string TwitchChannel = "", TwitchAttach = "hmd";
         public bool TwitchOverlay = true;
@@ -246,6 +260,10 @@ namespace OscStats
             { X = x; Y = y; Z = z; Pitch = pitch; Yaw = yaw; Roll = roll; Width = width; }
         }
 
+        internal bool PhoneNotificationsEnabled;
+        internal int PhoneNotificationPort = PhoneNotifications.DefaultPort;
+        internal string PhoneNotificationCode = "";
+
         public static Config Defaults() { return FromJson(ConfigStore.DefaultJson); }
 
         public static Config Load(string path)
@@ -266,6 +284,15 @@ namespace OscStats
             c.ChatboxOn = Bool(d, "chatboxEnabled", c.ChatboxOn);
             c.OscIp = Str(d, "oscIp", c.OscIp);
             c.OscPort = (int)Num(d, "oscPort", c.OscPort);
+            object phoneOptions;
+            if (d.TryGetValue("phoneNotifications", out phoneOptions) && phoneOptions is Dictionary<string, object>)
+            {
+                var phone = (Dictionary<string, object>)phoneOptions;
+                c.PhoneNotificationsEnabled = Bool(phone, "enabled", false);
+                double port = Num(phone, "port", PhoneNotifications.DefaultPort);
+                c.PhoneNotificationPort = port >= 1024 && port <= 65535 ? (int)port : PhoneNotifications.DefaultPort;
+                c.PhoneNotificationCode = Str(phone, "pairingCode", "");
+            }
             c.ChatboxSeconds = Math.Max(1.5, Num(d, "chatboxUpdateSeconds", c.ChatboxSeconds));
             c.FpsProcess = Str(d, "fpsProcess", c.FpsProcess);
             c.HideUnavailableLines = Bool(d, "hideUnavailableLines", c.HideUnavailableLines);
@@ -293,6 +320,7 @@ namespace OscStats
                 c.DiscordPttFollowsSteamVr = Bool(dc, "pushToTalkFollowsSteamVr", c.DiscordPttFollowsSteamVr);
                 c.DiscordPopups = Bool(dc, "popups", c.DiscordPopups);
                 c.DiscordPopupPort = (int)Num(dc, "popupPort", c.DiscordPopupPort);
+                c.DiscordPopupSource = PopupSources.Key(PopupSources.Index(Str(dc, "popupSource", "none")));
                 c.PopupEmoteLookup = Bool(dc, "customEmotes7tv", c.PopupEmoteLookup);
                 object po;
                 if (dc.TryGetValue("popupPlacement", out po) && po is Dictionary<string, object>)
@@ -362,18 +390,25 @@ namespace OscStats
                 c.BoundaryFadeBefore = Num(ps, "boundaryFadeBefore", c.BoundaryFadeBefore);
             }
 
+            object gamesSection;
+            if (d.TryGetValue("games", out gamesSection) && gamesSection is Dictionary<string, object>)
+            {
+                var gs = (Dictionary<string, object>)gamesSection;
+                c.GamesVrChatPath = Str(gs, "vrchatPath", "");
+                c.GamesSteamVrPath = Str(gs, "steamVrPath", "");
+            }
             if (d.TryGetValue("vrchat", out o) && o is Dictionary<string, object>)
             {
                 Dictionary<string, object> vc = (Dictionary<string, object>)o;
                 c.VrcRelaunch = Bool(vc, "relaunch", c.VrcRelaunch);
                 c.VrcRelaunchDelay = Math.Max(0, Math.Min(60, (int)Num(vc, "relaunchDelaySeconds", c.VrcRelaunchDelay)));
-                c.VrcAvatarOsc = Bool(vc, "avatarHeight", c.VrcAvatarOsc);
+                c.VrcAvatarOsc = true;   // the avatar height reading is always on now (its toggle became "Use IRL height")
+                c.VrcIrlHeight = Bool(vc, "irlHeight", c.VrcIrlHeight);
                 c.VrcOscQuery = Bool(vc, "oscQuery", c.VrcOscQuery);
                 c.VrcAutoInvite = Bool(vc, "autoInvite", c.VrcAutoInvite);
                 c.VrcPromptInviteRequests = Bool(vc, "promptInviteRequests", c.VrcPromptInviteRequests);
                 c.VrcReplyOthers = Bool(vc, "replyOthers", c.VrcReplyOthers);
                 c.VrcReplySlot = Math.Max(0, Math.Min(11, (int)Num(vc, "replySlot", c.VrcReplySlot)));
-                c.VrcAcceptInvites = Bool(vc, "acceptInvites", c.VrcAcceptInvites);
                 c.VrcPromptInvites = Bool(vc, "promptInvites", c.VrcPromptInvites);
                 c.VrcWhitelist = Lines(vc, "whitelist");
                 object whitelists;
@@ -513,7 +548,6 @@ namespace OscStats
             {
                 c.ChatboxTemplate = new List<string>();
                 c.OverlayTemplate = new List<string>();
-                string firstChatboxFallback = null;
                 foreach (object mo in (IEnumerable)o)
                 {
                     Dictionary<string, object> m = mo as Dictionary<string, object>;
@@ -528,13 +562,13 @@ namespace OscStats
                     string fmt = Str(m, "format", "");
                     string ofmt = Str(m, "overlayFormat", "");
                     if (string.IsNullOrEmpty(ofmt)) ofmt = fmt;
-                    if (firstChatboxFallback == null && fmt.Length > 0) firstChatboxFallback = fmt;
+                    // overlay-only modules never reach the chatbox (no fallback to the first module)
                     if (Bool(m, "chatbox", Str(m, "id", "") == "status") && fmt.Length > 0) c.ChatboxTemplate.Add(fmt);
                     if (Bool(m, "overlay", true) && ofmt.Length > 0) c.OverlayTemplate.Add(ofmt);
                 }
-                if (c.ChatboxTemplate.Count == 0 && firstChatboxFallback != null)
-                    c.ChatboxTemplate.Add(firstChatboxFallback);
             }
+            // overlay-only output: nothing is built for the chatbox
+            if (c.OutputMode == "overlay") c.ChatboxTemplate = new List<string>();
 
             if (d.TryGetValue("streaming", out o) && o is Dictionary<string, object>)
             {
@@ -572,8 +606,10 @@ namespace OscStats
                 c.OverlayRenderScale = VrKeyboard.RenderScale((int)Num(rendering, "resolutionPercent", 200));
                 c.OverlayAntialiasing = VrKeyboard.Antialiasing((int)Num(rendering, "antialiasing", 0));
                 c.OverlayLowLatency = Bool(rendering, "lowLatency", false);
+                c.MenuPanels60Fps = Bool(rendering, "menu60fps", false);
                 c.DesktopRefreshRate = Math.Max(30, Math.Min(360, (int)Num(rendering, "desktopFps", 60)));
                 c.DesktopRenderBoost = Bool(rendering, "desktopRenderBoost", false);
+                c.DesktopOpenOnStartup = Bool(rendering, "desktopOpenOnStartup", true);
                 object budgets;
                 if (rendering.TryGetValue("desktopBudgets", out budgets) && budgets is Dictionary<string, object>)
                 {
@@ -583,7 +619,7 @@ namespace OscStats
                 }
                 for (int i = 0; i < OverlayRenderProfile.Keys.Length; i++)
                 {
-                    bool fullSize = i == OverlayRenderProfile.TwitchChat || i == OverlayRenderProfile.Desktop;
+                    bool fullSize = i == OverlayRenderProfile.TwitchChat || i == OverlayRenderProfile.Desktop || i == OverlayRenderProfile.InstancePlayers || i == OverlayRenderProfile.Menu;
                     int resolution = fullSize ? 100 : c.OverlayRenderScale;
                     int samples = fullSize ? 0 : c.OverlayAntialiasing;
                     int upscaler = 0, version = 0;
@@ -595,10 +631,13 @@ namespace OscStats
                         samples = (int)Num(options, "antialiasing", samples);
                         upscaler = OverlayRenderProfile.UpscalerIndex(Str(options, "upscaler", "native"));
                         version = OverlayRenderProfile.VersionIndex(upscaler, Str(options, OverlayRenderProfile.VersionKey(upscaler), ""));
-                        object monitors;
-                        if (i == OverlayRenderProfile.Desktop && options.TryGetValue("monitors", out monitors) && monitors is Dictionary<string, object>)
-                            foreach (var entry in (Dictionary<string, object>)monitors)
-                                c.DesktopMonitorRendering[entry.Key] = MonitorRenderSettings.From(entry.Value as Dictionary<string, object>);
+                        if (i == OverlayRenderProfile.Desktop)
+                        {
+                            c.DesktopWidth = Math.Max(VrDesktop.MinWidth, Math.Min(VrDesktop.MaxWidth, Num(options, "widthMeters", VrDesktop.DefaultWidth)));
+                            c.DesktopCurvature = Math.Max(0, Math.Min(100, Num(options, "curvature", 0)));
+                            c.DesktopOpacity = Math.Max(20, Math.Min(100, Num(options, "opacity", 100)));
+                            c.DesktopOrigin = DesktopOrigins.Key(DesktopOrigins.Index(Str(options, "origin", "room")));
+                        }
                     }
                     c.OverlayProfiles[i] = new OverlayRenderProfile(resolution, samples, upscaler, version);
                 }
@@ -611,7 +650,6 @@ namespace OscStats
                 c.PreferredTabs = Lines(uiOptions, "tabOrder").ToArray();
                 c.DesktopAdmin = Bool(uiOptions, "desktopAdmin", false);
                 c.DesktopMonitor = Str(uiOptions, "desktopMonitor", "");
-                c.DesktopPerformance = Bool(uiOptions, "desktopPerformance", false);
             }
             if (d.TryGetValue("overlay", out o) && o is Dictionary<string, object>)
             {
