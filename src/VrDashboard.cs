@@ -95,7 +95,6 @@ namespace OscStats
         internal string RosterWorld = "", RosterPlayerId, RosterStatus = "";
         public bool GamesBusy, GameSteamVrRunning, GameVrChatRunning;
         internal string GamesVrChatPath = "", GamesSteamVrPath = "";
-        internal bool QuestLhSync;
         public string GamesStatus = "";
         public string VrcFaceStatus = "";
         public bool VcHeightOn; public double VcHeightMeters = 1.6;
@@ -140,7 +139,7 @@ namespace OscStats
                 string.Join("¦", Array.ConvertAll(RosterPlayers, p => p.Id + ":" + p.Name + ":" + p.Avatar)),
                 RosterWorld, RosterAccountName, RosterActionBusy, RosterFriendship, RosterPlayerId, RosterStatus, RosterPlayer == null ? "" : RosterPlayer.About + RosterPlayer.AvatarId + RosterPlayer.Friend,
                 SleepEnabled, SleepStatusEnabled, SleepMute, Sleeping, SleepGameRunning, IdleSeconds, WakeSeconds, SleepColor, SleepText, SleepChangeResolution, SleepResolution, SleepResolutionStatus, VrResolution.Label, AutoAvatar, ExitAvatar, ExitAvatarStatus, VrcAutomationStatus,
-                GamesBusy, GamesStatus, GameSteamVrRunning, GameVrChatRunning, GamesVrChatPath, GamesSteamVrPath, QuestLhSync,
+                GamesBusy, GamesStatus, GameSteamVrRunning, GameVrChatRunning, GamesVrChatPath, GamesSteamVrPath,
                 string.Join("¦", VcFriends.ToArray()), string.Join("¦", VcWhitelist.ToArray()), VcFriendsStatus, VrcFaceStatus })
                 b.Append(o).Append('|');
             foreach (VrDevice d in Devices) b.Append(d.Serial).Append('|').Append(d.Name).Append(d.Percent).Append(d.Charging).Append(d.Show).Append(d.CanPowerOff).Append(';');
@@ -204,7 +203,7 @@ namespace OscStats
         public bool Dirty = true;
         DateTime quitArmedUntil = DateTime.MinValue, clearArmedUntil = DateTime.MinValue;
         bool wasArmed;
-        bool spaceHelpOpen, questLhHelpOpen;
+        bool spaceHelpOpen;
         bool optionsOpen;
         int renderTarget;
         string gameRestartPending;
@@ -489,8 +488,6 @@ namespace OscStats
             }
             else if (a == "space-help" && a == pressed) spaceHelpOpen = true;
             else if (a == "space-help-close" && a == pressed) spaceHelpOpen = false;
-            else if (a == "lhsync-help" && a == pressed) questLhHelpOpen = true;
-            else if (a == "lhsync-help-close" && a == pressed) questLhHelpOpen = false;
             else if (a != null && a == pressed && a.StartsWith("maintenance:", StringComparison.Ordinal))
             {
                 string choice = a.Substring(12);
@@ -954,12 +951,10 @@ namespace OscStats
                 }
                 if (focusedText != null)
                 {
-                    if (!textFields.ContainsKey(focusedText.Id) || optionsOpen || spaceHelpOpen || questLhHelpOpen || maintenancePrompt.HasValue || s.UpdatePrompt) BlurText();
+                    if (!textFields.ContainsKey(focusedText.Id) || optionsOpen || spaceHelpOpen || maintenancePrompt.HasValue || s.UpdatePrompt) BlurText();
                     else if (!SpatialKeyboard) RenderKeyboard(g, s, small, pill);
                 }
                 if (spaceHelpOpen) RenderSpaceHelp(g, section, body, small, pill);
-                if (questLhHelpOpen && s.QuestLhSync) RenderQuestLhHelp(g, section, small, pill);
-                else questLhHelpOpen = false;
                 if (optionsOpen)
                 {
                     hits.Clear();
@@ -1501,24 +1496,6 @@ namespace OscStats
             AddHitTop(new RectangleF(0, 0, W, H), "space-help-block"); AddHitTop(close, "space-help-close");
         }
 
-        void RenderQuestLhHelp(Graphics g, Font section, Font small, Font pill)
-        {
-            using (SolidBrush shade = new SolidBrush(Color.FromArgb(210, 0, 0, 0))) g.FillRectangle(shade, 0, 0, W, H);
-            RectangleF panel = new RectangleF(230, 150, 820, 510);
-            FillRound(g, panel, 22, Card, Warn);
-            Center(g, "QUESTLHSYNC IS RUNNING", section, Warn, new RectangleF(panel.X + 30, panel.Y + 28, panel.Width - 60, 36));
-            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                g.DrawString(Engine.QuestLhSyncNote, small, Brush(Text), new RectangleF(panel.X + 48, panel.Y + 92, panel.Width - 96, 315), wrap);
-            RectangleF close = new RectangleF(panel.X + 210, panel.Bottom - 78, panel.Width - 420, 54);
-            Button(g, pill, close, "GOT IT", true, "lhsync-help-close");
-            AddHitTop(new RectangleF(0, 0, W, H), "lhsync-help-block"); AddHitTop(close, "lhsync-help-close");
-        }
-
-        void QuestLhSyncHelpButton(Graphics g, Font pill, RectangleF card, float y)
-        {
-            Button(g, pill, new RectangleF(card.Right - 66, y - 5, 42, 38), "?", true, "lhsync-help");
-        }
-
         void DecisionButton(Graphics g, Font font, RectangleF bounds, string label, string action, bool primary)
         {
             Color fill = primary ? DecisionColors.Accent : DecisionColors.Button;
@@ -1800,7 +1777,6 @@ namespace OscStats
             FillRound(g, right, 18, Card, Border);
             float ry = right.Y + 18;
             g.DrawString("SPACE CALIBRATION", section, Brush(Muted), right.X + 24, ry);
-            if (s.QuestLhSync) QuestLhSyncHelpButton(g, pill, right, ry);
             ry += 40;
             DrawCalibrationStatus(g, s.CalStatus, new RectangleF(right.X + 24, ry, right.Width - 48, 50), small, pill,
                 s.CalBusy || s.CalQuick, Accent);
@@ -1925,7 +1901,6 @@ namespace OscStats
             FillRound(g, left, 18, Card, Border);
             float y = left.Y + 18;
             g.DrawString("SPACE DRAG", section, Brush(Muted), left.X + 24, y);
-            if (s.QuestLhSync) QuestLhSyncHelpButton(g, pill, left, y);
             y += 40;
             g.DrawString(s.SpStatus, s.SpStatus.Length > 40 ? small : body, Brush(s.SpStatus.StartsWith("Dragging") || s.SpStatus.StartsWith("Falling") ? Warn : Accent),
                          new RectangleF(left.X + 24, y, left.Width - 48, 48)); y += 48;

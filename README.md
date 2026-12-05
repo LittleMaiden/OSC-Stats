@@ -6,8 +6,8 @@ OSC Stats is a Windows companion for VRChat. It puts live stats and activity in 
 
 ## What's new in 1.3.81
 
-- **Space Drag fix:** dragging no longer snaps you back to your real space or jumps back and forth. A headset recenter or another app changing the playspace keeps your drag on top of it.
-- **Removed** the playspace **Recenter** button. **Go to center** and **Reset space** are unchanged.
+- **Space Drag fix:** drag works like 1.3.7 again, without snapping you back to your real space or jumping back and forth.
+- **Removed** the playspace **Recenter** button and the QuestLHSync warning. **Go to center** and **Reset space** are unchanged.
 
 ## What's new in 1.3.8 ([full notes](RELEASE_NOTES_1.3.8.md))
 

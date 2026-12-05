@@ -3304,7 +3304,6 @@ namespace OscStats
             spaceStatus = Ui.Label("", Theme.Body, Theme.Accent);
             spaceStatus.MaximumSize = new Size(Theme.S(640), 0);
             d.Wide(spaceStatus);
-            questLhSpace = d.Wide(QuestLhSyncButton());
             BoolSetting(d, "Space drag", "Turns the drag buttons on", "playspace.drag", true);
             dragSens = new ValueSlider(Config.MinDragSensitivity, Config.MaxDragSensitivity, Config.DragSensitivityStep,
                 2, store.GetNum("playspace.dragSensitivity", 1.0));
@@ -3424,21 +3423,10 @@ namespace OscStats
             RefreshFloorControls();
         }
 
-        FlatButton questLhSpace, questLhCal;
-
-        // shown only while QuestLHSync runs; the button opens the explanation
-        FlatButton QuestLhSyncButton()
-        {
-            var button = new FlatButton("QuestLHSync is running  ?", false) { Width = Theme.S(260), Visible = false };
-            button.Click += delegate { PromptDialog.Ask(this, "QuestLHSync is running", Engine.QuestLhSyncNote, "Got it"); };
-            return button;
-        }
-
         void RefreshPlayspace()
         {
             if (spaceStatus == null) return;
             string s = !engine.VrConnected ? "SteamVR isn't running" : engine.Space.Status;
-            questLhSpace.Visible = engine.QuestLhSyncRunning;
             if (spaceStatus.Text != s) { spaceStatus.Text = s; spaceStatus.Size = spaceStatus.PreferredSize; }
             string fs = engine.Space.FixFloorStatus;
             if (floorStatus.Text != fs) floorStatus.Text = fs;
@@ -4162,7 +4150,6 @@ namespace OscStats
             calStatus = Ui.Label("", Theme.Body, Theme.Accent);
             calStatus.MaximumSize = new Size(Theme.S(640), 0);
             c.Wide(calStatus);
-            questLhCal = c.Wide(QuestLhSyncButton());
             calWarn = Ui.Label("", Theme.Small, Theme.Warn);
             calWarn.MaximumSize = new Size(Theme.S(640), 0);
             c.Wide(calWarn);
@@ -5047,7 +5034,6 @@ namespace OscStats
             string ls = !engine.VrConnected ? "SteamVR isn't running" : (!cal.DriverFound ? "Needs Space Calibrator's driver" : cal.LossStatus);
             if (lossStatus.Text != ls) { lossStatus.Text = ls; lossStatus.Size = lossStatus.PreferredSize; lossStatus.Left = lossStatus.Parent.Width - Theme.S(18) - lossStatus.Width; }
             string st = !engine.VrConnected ? "SteamVR isn't running" : (cal.Status.Length > 0 ? cal.Status : "Starting…");
-            questLhCal.Visible = engine.QuestLhSyncRunning;
             if (calStatus.Text != st) { calStatus.Text = st; calStatus.Size = calStatus.PreferredSize; }
             string bt = cal.Busy ? "Cancel" : "Calibrate (15 s)";
             if (calButton.Text != bt) { calButton.Text = bt; calButton.Invalidate(); }

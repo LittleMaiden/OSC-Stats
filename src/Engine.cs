@@ -218,13 +218,6 @@ namespace OscStats
         static readonly InstancePlayer[] emptyRoster = new InstancePlayer[0];
         internal bool RosterActionBusy { get { return Volatile.Read(ref rosterActionBusy) != 0; } }
         internal volatile bool DesktopRosterVisible;
-        // QuestLHSync (github.com/CreoleVR/QuestLHSync) moves lighthouse devices itself and hides controllers while
-        // it places them, so it fights OSC Stats' calibration and can stall Space Drag.
-        internal volatile bool QuestLhSyncRunning;
-        DateTime nextQuestLhSyncCheck;
-        internal const string QuestLhSyncNote =
-            "Calibration: QuestLHSync lines up your lighthouse trackers and controllers with the Quest itself. OSC Stats calibration does the same job, and two tools correcting the same devices fight each other, so trackers drift or jump. Use one or the other: turn off Space calibration on the Tracking tab, or close QuestLHSync.\n\n" +
-            "Space Drag: while QuestLHSync places your devices it hides their tracking, and it keeps nudging lighthouse devices into place, so drag can stop or jump until it finishes. If drag doesn't respond, wait for QuestLHSync to finish placing, or close it while you drag.";
         InstanceInfo seenRosterRoom;
         InstancePlayer[] seenRosterPlayers;
         string seenRosterAccount;
@@ -645,12 +638,6 @@ namespace OscStats
                     vr.TryConnect();
                     Games.VrChatPath = cfg.GamesVrChatPath; Games.SteamVrPath = cfg.GamesSteamVrPath;
                     Games.Poll();
-                    if (DateTime.UtcNow >= nextQuestLhSyncCheck)
-                    {
-                        nextQuestLhSyncCheck = DateTime.UtcNow.AddSeconds(5);
-                        bool lh = ProcessUtil.IsRunning("QuestLHSync");
-                        if (lh != QuestLhSyncRunning) { QuestLhSyncRunning = lh; Log(lh ? "QuestLHSync detected: it conflicts with calibration and can stall Space Drag." : "QuestLHSync closed."); }
-                    }
                     vr.Poll(); // always: SteamVR FPS works even when the overlay is off
                     if (wasConnected != vr.Connected) sleepResolutionOverride.RetryNow();
                     vr.UpdateDesktop(Config.DesktopFpsLimit(Vrc.Api.UserId), CurrentDesktopBudgets(cfg));
@@ -1301,7 +1288,7 @@ namespace OscStats
             s.StatusOn = cfg.StatusOn; s.StatusNow = Chat.CurrentStatus(cfg) ?? ""; s.StatusSeconds = cfg.StatusSeconds;
             // Playspace
             s.SpDrag = cfg.DragEnabled; s.SpGravity = cfg.GravityOn; s.SpHideBoundary = cfg.HideBoundary; s.SpCenter = cfg.MarkCenter;
-            s.SpSens = cfg.DragSensitivity; s.SpGrav = cfg.Gravity; s.SpBed = cfg.BedOn; s.SpBedH = cfg.BedHeight; s.SpStatus = Space.Status ?? ""; s.QuestLhSync = QuestLhSyncRunning; s.SpFloor = Space.FixFloorStatus ?? "";
+            s.SpSens = cfg.DragSensitivity; s.SpGrav = cfg.Gravity; s.SpBed = cfg.BedOn; s.SpBedH = cfg.BedHeight; s.SpStatus = Space.Status ?? ""; s.SpFloor = Space.FixFloorStatus ?? "";
             s.SpMeasuredHeight = Space.CalibratedHeightCentimeters < 0 ? double.NaN : Space.CalibratedHeightCentimeters / 100.0;
             s.SpCalActive = Space.FloorCalibrationActive; s.SpTriggerDetected = Space.FloorTriggerDetected; s.SpStandPhase = Space.FloorStandPhase; s.SpCalProgress = Space.FloorCalibrationProgress;
             s.SpAutoHeight = cfg.AutoHeightCalibration;

@@ -176,33 +176,12 @@ namespace OscStats
             if (revision != playspaceRevision)
             {
                 playspaceRevision = revision;
-                bool newRoom = vr.ConsumeRoomSetupChanged(), universe = vr.ConsumeUniverseChanged();
-                // SteamVR sends zero-pose resets for OSC Stats' own drag preview and commits as well. Those aren't news:
-                // reacting to them re-reads the room and re-applies the drag, which sends them again (a feedback loop).
-                if (!newRoom && !universe && RecentOwnChange(1000)) goto playspaceKnown;
+                DragDebug("playspace changed by SteamVR: clearing preview and drag (offset " + Vec(offset) + ")");
                 nextRoomCheck = 0;
-                Engine.Log("Playspace: SteamVR changed the playspace (" + vr.LastPlayspaceEvent + ").");
-                // SteamVR changed the playspace (a headset recenter, another app). Read the room again but keep the drag
-                // and height on top of it; only a new Room Setup starts from the real space.
-                double[] kept = (double[])offset.Clone();
-                bool hadDrag = haveBase && !newRoom && Math.Abs(kept[0]) + Math.Abs(kept[1]) + Math.Abs(kept[2]) > 0.00001;
                 ClearPreview();
                 InvalidateBase();
                 suppressDrag = true;
-                if (hadDrag)
-                {
-                    CaptureBase();
-                    if (haveBase)
-                    {
-                        Array.Copy(kept, offset, offset.Length);
-                        height = ManualFloorOffset(c) - (c.BedOn ? c.BedHeight : 0);
-                        Apply();
-                        Moved = true;
-                        Engine.Log("Playspace: the drag offset was kept.");
-                    }
-                }
             }
-            playspaceKnown:
             if (now >= nextRoomCheck)
             {
                 nextRoomCheck = now + 500;
@@ -231,6 +210,7 @@ namespace OscStats
                 suppressDrag = true;
                 vr.ReleaseSpaceDrag();
                 Engine.Log("Playspace reset.");
+                DragDebug("reset (" + (resetFromBinding ? "keybind" : "button") + ")");
             }
             if (Interlocked.Exchange(ref wantGoToCenter, 0) != 0 && GoToCenter(poses)) changed = true;
             // Keep the configured height and bed adjustment when resetting drag.
@@ -280,6 +260,7 @@ namespace OscStats
                     nextDriverProbe = now + 1000;
                 }
             }
+            DebugDragTick(hand, tracked, now);
             activeHand = hand;
 
             // Gravity follows the standing origin's up axis.
@@ -344,7 +325,6 @@ namespace OscStats
             return true;
         }
 
-
         void SetControllerBasis(HmdMatrix34_t controllerToStanding)
         {
             SetBasisRow(0, baseZ.m0, baseZ.m1, baseZ.m2, controllerToStanding);
@@ -374,7 +354,6 @@ namespace OscStats
             cs.GetWorkingCollisionBoundsInfo(out b);
             baseZ = z; baseBounds = b ?? new HmdQuad_t[0];
             haveSeated = cs.GetWorkingSeatedZeroPoseToRawTrackingPose(ref baseSeated);
-            MarkOwnChange();
             // Older builds wrote drag to the live chaperone. Restore their saved room before using a preview.
             if (LoadBackup(out z, out b))
             {
@@ -386,6 +365,7 @@ namespace OscStats
                 Engine.Log("Playspace: restored the room setup from the previous version's backup.");
             }
             haveBase = true;
+            DragDebug("captured the room: zero pose at " + Pos(baseZ) + ", " + baseBounds.Length + " boundary quads");
         }
 
         void InvalidateBase()
@@ -464,14 +444,8 @@ namespace OscStats
             }
             preview = true;
             cs.ShowWorkingSetPreview();
-            MarkOwnChange();
+            debugIntended = z; debugHaveIntended = true; debugWatchUntil = Environment.TickCount + 3000;
         }
-
-        // When OSC Stats itself last changed SteamVR's playspace (preview, revert or commit).
-        static int ownChangeAt;
-        static bool ownChangeKnown;
-        static void MarkOwnChange() { ownChangeAt = Environment.TickCount; ownChangeKnown = true; }
-        static bool RecentOwnChange(int ms) { return ownChangeKnown && unchecked(Environment.TickCount - ownChangeAt) < ms; }
 
         static HmdMatrix34_t Translate(HmdMatrix34_t transform, double[] delta)
         {
@@ -491,20 +465,67 @@ namespace OscStats
         void ClearPreview()
         {
             if (!preview) return;
+            DragDebug("preview cleared (back to the real room)");
+            debugHaveIntended = false; debugWatchUntil = Environment.TickCount + 3000;
             CVRChaperoneSetup cs = OpenVR.ChaperoneSetup;
             cs.HideWorkingSetPreview();
             cs.RevertWorkingCopy();
             preview = false;
-            MarkOwnChange();
         }
 
         static void CommitLive(CVRChaperoneSetup cs)
         {
-            MarkOwnChange();
-            if (cs.CommitWorkingCopy(EChaperoneConfigFile.Live)) { MarkOwnChange(); return; }
+            if (cs.CommitWorkingCopy(EChaperoneConfigFile.Live)) return;
             cs.RevertWorkingCopy();
             throw new InvalidOperationException("SteamVR rejected the floor change. Finish Room Setup and try again.");
         }
+
+        // ---- TEMP Space Drag debug log (remove before release) ----
+        internal static void DragDebug(string s) { Engine.Log("[drag debug] " + s); }
+        static string Vec(double[] v) { return string.Format(System.Globalization.CultureInfo.InvariantCulture, "({0:F3}, {1:F3}, {2:F3})", v[0], v[1], v[2]); }
+        static string Pos(HmdMatrix34_t m) { return Vec(new double[] { m.m3, m.m7, m.m11 }); }
+        ETrackedControllerRole debugHand = ETrackedControllerRole.Invalid;
+        bool debugTracked, debugDriverReady = true, debugHaveIntended;
+        HmdMatrix34_t debugIntended;
+        int debugWatchUntil, debugNextLog;
+        readonly TrackedDevicePose_t[] debugRaw = new TrackedDevicePose_t[1], debugStanding = new TrackedDevicePose_t[1];
+
+        void DebugDragTick(ETrackedControllerRole hand, bool tracked, long now)
+        {
+            if (hand != debugHand)
+            {
+                DragDebug(hand == ETrackedControllerRole.Invalid ? "drag released (offset " + Vec(offset) + ")" :
+                    "drag started: " + hand + " (held L=" + vr.DragLeftHeld + " R=" + vr.DragRightHeld + ")");
+                debugHand = hand;
+                debugWatchUntil = Environment.TickCount + 3000;
+            }
+            else if (hand == ETrackedControllerRole.Invalid && (vr.DragLeftHeld || vr.DragRightHeld) && suppressDrag && unchecked(Environment.TickCount - debugNextLog) >= 0)
+                { DragDebug("button held but drag is suppressed until it's released"); debugNextLog = Environment.TickCount + 1000; }
+            if (hand != ETrackedControllerRole.Invalid && tracked != debugTracked) { DragDebug(tracked ? "controller tracked" : "controller NOT tracked (driver sees no pose)"); debugTracked = tracked; }
+            if (driverReady != debugDriverReady) { DragDebug(driverReady ? "driver connected" : "driver NOT answering"); debugDriverReady = driverReady; }
+            bool watch = hand != ETrackedControllerRole.Invalid || unchecked(Environment.TickCount - debugWatchUntil) < 0;
+            if (!watch || unchecked(Environment.TickCount - debugNextLog) < 0) return;
+            debugNextLog = Environment.TickCount + 250;
+            // where SteamVR really has the standing zero pose: raw = Z * standing, so Z.t = raw.t - raw.R * standing.R^T * standing.t
+            string actual = "unknown (headset not tracking)";
+            double miss = -1;
+            OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseRawAndUncalibrated, 0, debugRaw);
+            OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseStanding, 0, debugStanding);
+            if (debugRaw[0].bPoseIsValid && debugStanding[0].bPoseIsValid)
+            {
+                HmdMatrix34_t r = debugRaw[0].mDeviceToAbsoluteTracking, s = debugStanding[0].mDeviceToAbsoluteTracking;
+                double[] st = RotT(s, new double[] { s.m3, s.m7, s.m11 });
+                double[] z = { r.m3 - (r.m0 * st[0] + r.m1 * st[1] + r.m2 * st[2]), r.m7 - (r.m4 * st[0] + r.m5 * st[1] + r.m6 * st[2]), r.m11 - (r.m8 * st[0] + r.m9 * st[1] + r.m10 * st[2]) };
+                actual = Vec(z);
+                HmdMatrix34_t want = debugHaveIntended ? debugIntended : baseZ;
+                miss = Math.Sqrt((z[0] - want.m3) * (z[0] - want.m3) + (z[1] - want.m7) * (z[1] - want.m7) + (z[2] - want.m11) * (z[2] - want.m11));
+            }
+            DragDebug(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "{0} offset {1} | wanted zero pose {2} | SteamVR has {3} | off by {4} | preview={5}",
+                hand == ETrackedControllerRole.Invalid ? "idle" : hand.ToString(), Vec(offset), Pos(debugHaveIntended ? debugIntended : baseZ), actual,
+                miss < 0 ? "?" : miss.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + " m", preview));
+        }
+        // ---- end TEMP ----
 
         static double[] RotT(HmdMatrix34_t m, double[] v)
         {
