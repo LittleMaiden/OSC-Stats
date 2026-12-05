@@ -814,7 +814,6 @@ namespace OscStats
                             else if (act == "discord:ptt:set:0") Discord.SetPushToTalk(false);
                             else if (act == "chat:status:next") Chat.NextStatus();
                             else if (act == "space:reset") Space.RequestReset();
-                            else if (act == "space:recenter") Space.RequestRecenter();
                             else if (act == "space:gocenter") Space.RequestGoToCenter();
                             else if (act == "space:fixfloor" || act == "space:heightcal") UiRequests.Enqueue("dash:" + act);
                             else if (act == "space:bedmeasure") Space.RequestBedMeasure();

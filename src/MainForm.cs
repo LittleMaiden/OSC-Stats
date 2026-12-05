@@ -3313,9 +3313,6 @@ namespace OscStats
             FlatButton reset = new FlatButton("Reset space", true);
             reset.Click += delegate { engine.Space.RequestReset(); };
             d.Row("Reset", "Back to your real space (also a SteamVR keybind: “Playspace: reset the space”)", reset);
-            FlatButton recenter = new FlatButton("Recenter playspace", false);
-            recenter.Click += delegate { engine.Space.RequestRecenter(); };
-            d.Row("Recenter", "Moves the playspace so where you're standing becomes its center", recenter);
             FlatButton binds = new FlatButton("SteamVR keybinds", false);
             binds.Click += delegate { OpenSteamVrBindings(); };
             d.Row("Keybinds", "Bind the drag buttons (e.g. the grip on each hand)", binds);

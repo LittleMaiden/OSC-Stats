@@ -1937,11 +1937,10 @@ namespace OscStats
             DrawHeightRail(g, new RectangleF(left.X + 24, y + 32, left.Width - 48, 32), "space:sens",
                 (float)sensitivityStep / Config.DragSensitivitySteps, true, 0);
             y += 72;
-            float quarter = (left.Width - 48 - 24) / 4;
-            Button(g, pill, new RectangleF(left.X + 24, y + 4, quarter, 52), "RESET", true, "space:reset");
-            Button(g, pill, new RectangleF(left.X + 32 + quarter, y + 4, quarter, 52), "RECENTER", false, "space:recenter");
-            Button(g, pill, new RectangleF(left.X + 40 + quarter * 2, y + 4, quarter, 52), "GO TO CENTER", false, "space:gocenter");
-            Button(g, pill, new RectangleF(left.X + 48 + quarter * 3, y + 4, quarter, 52), "KEYBINDS", false, "bindings");
+            float third = (left.Width - 48 - 16) / 3;
+            Button(g, pill, new RectangleF(left.X + 24, y + 4, third, 52), "RESET", true, "space:reset");
+            Button(g, pill, new RectangleF(left.X + 32 + third, y + 4, third, 52), "GO TO CENTER", false, "space:gocenter");
+            Button(g, pill, new RectangleF(left.X + 40 + third * 2, y + 4, third, 52), "KEYBINDS", false, "bindings");
             g.DrawString("Hold to drag. Release to stop.", small, Brush(Muted), left.X + 24, y + 61);
             y += 88;
             y = SwitchRow(g, body, left, y, "Hide the boundary", s.SpHideBoundary, "dash:space:hideboundary", 46);

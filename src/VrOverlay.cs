@@ -1124,6 +1124,13 @@ namespace OscStats
                     case EVREventType.VREvent_ChaperoneRoomSetupCommitted:
                     case EVREventType.VREvent_SeatedZeroPoseReset:
                     case EVREventType.VREvent_StandingZeroPoseReset:
+                        LastPlayspaceEvent = ((EVREventType)ev.eventType).ToString();
+                        if (ev.eventType == (uint)EVREventType.VREvent_ChaperoneRoomSetupStarting ||
+                            ev.eventType == (uint)EVREventType.VREvent_ChaperoneRoomSetupCommitted)
+                            Interlocked.Exchange(ref roomSetupChanged, 1);
+                        // zero pose resets also come from OSC Stats' own drag preview; the playspace thread tells them apart
+                        else if (ev.eventType == (uint)EVREventType.VREvent_ChaperoneUniverseHasChanged)
+                            Interlocked.Exchange(ref universeChanged, 1);
                         PlayspaceRevision++;
                         ClearSpaceDrag();
                         break;
@@ -1200,6 +1207,11 @@ namespace OscStats
 
         public void ReleaseSpaceDrag() { Interlocked.Exchange(ref releaseSpaceDrag, 1); }
         public bool ConsumeSpaceReset() { return Interlocked.Exchange(ref resetSpaceRequested, 0) != 0; }
+        int roomSetupChanged, universeChanged;
+        public volatile string LastPlayspaceEvent = "";
+        public bool ConsumeUniverseChanged() { return Interlocked.Exchange(ref universeChanged, 0) != 0; }
+        // a new Room Setup started or was saved: the drag starts over from the real space
+        public bool ConsumeRoomSetupChanged() { return Interlocked.Exchange(ref roomSetupChanged, 0) != 0; }
 
         void ClearSpaceDrag()
         {

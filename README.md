@@ -1,17 +1,22 @@
 # OSC Stats
 
-[A quick guide to OSC Stats features](#feature-guide) · [v1.3.8 changes](#whats-new-in-138) · [Download v1.3.8](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.3.8) · [Full release notes](RELEASE_NOTES_1.3.8.md)
+[A quick guide to OSC Stats features](#feature-guide) · [v1.3.81 changes](#whats-new-in-1381) · [Download v1.3.81](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.3.81) · [Full release notes](RELEASE_NOTES_1.3.81.md)
 
 OSC Stats is a Windows companion for VRChat. It puts live stats and activity in the VRChat chatbox and SteamVR, with tools for tracking, playspace, Discord, media, streaming, and more.
 
-## What's new in 1.3.8
+## What's new in 1.3.81
+
+- **Space Drag fix:** dragging no longer snaps you back to your real space or jumps back and forth. A headset recenter or another app changing the playspace keeps your drag on top of it.
+- **Removed** the playspace **Recenter** button. **Go to center** and **Reset space** are unchanged.
+
+## What's new in 1.3.8 ([full notes](RELEASE_NOTES_1.3.8.md))
 
 - **New VR desktop:** rebuilt from scratch in the style of [Desktop+](https://github.com/elvissteinjr/DesktopPlus). Each monitor is captured on the GPU at its own resolution and sent to SteamVR only when the screen changes. In the SteamVR dashboard, the **monitor icon** next to the instance button swaps the OSC Stats tab to the desktop; in game, the **Open desktop** keybind opens it. The toolbar under the desktop scales with the window and has **View all** for every monitor in your Windows layout. A readout beside it shows the desktop's CPU, GPU, VRAM, RAM and FPS.
 - **Desktop tab** in the VR menu: frame rate (30–240 FPS), **Open on desktop on startup** (on by default), size, curvature, transparency and position.
 - **Smarter keyboard:** the OSC Stats keyboard opens on its own only when you click into a text field, and its **Win** keys press the Windows key on the desktop.
 - **OSC Stats menu keybind:** **Open / close the OSC Stats menu** opens the full menu in game, with OSC Stats' own laser so VRChat keeps full resolution. Keybind menus have their own rendering settings and a 60 FPS toggle.
 - **VRChat:** invites open in the VRChat you're already running; **Use IRL height** follows your calibrated height; the Games tab can launch VRChat and SteamVR from install folders you set.
-- **Playspace:** **Recenter** and **Go to center** buttons.
+- **Playspace:** a **Go to center** button moves you to the center of your playspace.
 - **Discord popups from the Discord app:** **Popups from** picks None, Vencord / Vesktop, or the normal Discord app. See [Discord popups in VR](#discord-popups-in-vr).
 - **Safer installs:** Setup offers to close a running OSC Stats, checks every file by SHA-256 hash, and never replaces your settings or keybinds. Uninstalling can also remove drivers and LibreHardwareMonitor.
 - **Also:** accent color by hex code, Windows clipboard in the keyboard, resource usage presets, and fixes for the clock card in the chatbox and Virtual Desktop latency reading GPU memory.
@@ -43,7 +48,7 @@ OSC Stats is a Windows companion for VRChat. It puts live stats and activity in 
 
 - Smooth headset, controller, and tracker movement; estimate tracker movement during tracking loss; and calibrate mixed tracking systems continuously or manually.
 - Hide a calibration tracker from games while still using it for calibration. Align a tracker set and recover automatically from calibration drift.
-- Drag or recenter the playspace, adjust drag sensitivity and floor height, use gravity or bed height, fix the floor, calibrate standing height, hide the boundary, and mark the room center.
+- Drag the playspace or go to its center, adjust drag sensitivity and floor height, use gravity or bed height, fix the floor, calibrate standing height, hide the boundary, and mark the room center.
 
 ### Devices and battery
 
@@ -136,7 +141,7 @@ Get **OSC Stats Setup.exe** or the portable **zip** from [Releases](https://gith
   - **DEVICES:** every device's battery with a per-device switch, plus the battery overlay switch, wrist (left / right), low-battery popup and its % − / +
   - **CHAT:** type and send a message, view the session transcript, and change rotating status messages
   - **TRACKING:** smoothing sliders, Tracking Estimation, and space calibration. The **Reference** and **Target** dropdowns use names from **Devices** and remember the selected pair across restarts and reconnects. OSC Stats starts one calibration at launch when both saved devices are tracking. Hold them together and slowly move and turn them during the 15-second capture.
-  - **PLAYSPACE:** space drag and sensitivity, gravity and strength, **RESET SPACE**, **RECENTER**, **FIX FLOOR**, **CALIBRATE HEIGHT**, **Use both controllers for the floor**, a **Calibrated standing height** slider from 0.50 to 2.50 m in 0.01 m steps, **Bed Height** and **MEASURE**, hide the boundary and mark the center
+  - **PLAYSPACE:** space drag and sensitivity, gravity and strength, **RESET SPACE**, **GO TO CENTER**, **FIX FLOOR**, **CALIBRATE HEIGHT**, **Use both controllers for the floor**, a **Calibrated standing height** slider from 0.50 to 2.50 m in 0.01 m steps, **Bed Height** and **MEASURE**, hide the boundary and mark the center
   - **VRCHAT:** crash relaunch and **REJOIN LAST INSTANCE**, avatar height with **Use IRL height** or the **height slider**, and auto invite / reply / accept invites
   - **DISCORD:** **MUTE** / **DEAFEN**, the Push-to-talk switch controlling Discord RPC mode, auto push-to-talk in VR, Discord popups, custom emotes, Rich Presence, and a test popup
   - **OPTIONS:** start with SteamVR, automatic updates, SteamVR keybinds, tracking drivers, app maintenance, **Resource usage**, and **Light mode**. Light mode is the default on desktop and in the SteamVR dashboard. Floating stats and battery overlays default to white text on black in light mode.

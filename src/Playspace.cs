@@ -16,9 +16,7 @@ namespace OscStats
     {
         public volatile string Status = "";
         public volatile bool Moved;              // the space is offset from where it started
-        int wantReset, wantRecenter, wantGoToCenter;
-        // Recenter: moves the playspace so where you stand now becomes its center (height unchanged).
-        public void RequestRecenter() { Interlocked.Exchange(ref wantRecenter, 1); }
+        int wantReset, wantGoToCenter;
         public void RequestGoToCenter() { Interlocked.Exchange(ref wantGoToCenter, 1); }
         volatile bool wantFixFloor;
         public void RequestReset() { Interlocked.Exchange(ref wantReset, 1); }
@@ -178,11 +176,33 @@ namespace OscStats
             if (revision != playspaceRevision)
             {
                 playspaceRevision = revision;
+                bool newRoom = vr.ConsumeRoomSetupChanged(), universe = vr.ConsumeUniverseChanged();
+                // SteamVR sends zero-pose resets for OSC Stats' own drag preview and commits as well. Those aren't news:
+                // reacting to them re-reads the room and re-applies the drag, which sends them again (a feedback loop).
+                if (!newRoom && !universe && RecentOwnChange(1000)) goto playspaceKnown;
                 nextRoomCheck = 0;
+                Engine.Log("Playspace: SteamVR changed the playspace (" + vr.LastPlayspaceEvent + ").");
+                // SteamVR changed the playspace (a headset recenter, another app). Read the room again but keep the drag
+                // and height on top of it; only a new Room Setup starts from the real space.
+                double[] kept = (double[])offset.Clone();
+                bool hadDrag = haveBase && !newRoom && Math.Abs(kept[0]) + Math.Abs(kept[1]) + Math.Abs(kept[2]) > 0.00001;
                 ClearPreview();
                 InvalidateBase();
                 suppressDrag = true;
+                if (hadDrag)
+                {
+                    CaptureBase();
+                    if (haveBase)
+                    {
+                        Array.Copy(kept, offset, offset.Length);
+                        height = ManualFloorOffset(c) - (c.BedOn ? c.BedHeight : 0);
+                        Apply();
+                        Moved = true;
+                        Engine.Log("Playspace: the drag offset was kept.");
+                    }
+                }
             }
+            playspaceKnown:
             if (now >= nextRoomCheck)
             {
                 nextRoomCheck = now + 500;
@@ -212,7 +232,6 @@ namespace OscStats
                 vr.ReleaseSpaceDrag();
                 Engine.Log("Playspace reset.");
             }
-            if (Interlocked.Exchange(ref wantRecenter, 0) != 0 && Recenter(poses)) changed = true;
             if (Interlocked.Exchange(ref wantGoToCenter, 0) != 0 && GoToCenter(poses)) changed = true;
             // Keep the configured height and bed adjustment when resetting drag.
             double newHeight = ManualFloorOffset(c) - (c.BedOn ? c.BedHeight : 0);
@@ -303,9 +322,6 @@ namespace OscStats
             return hand;
         }
 
-        // Recenter: moves the playspace itself (its center, the boundary and the seated origin) so its center is
-        // where you're standing now, and saves that to SteamVR like Room Setup would. Facing direction and floor
-        // height stay the same. Any drag offset is kept on top of the new center.
         // Go to center: moves you to the center of the playspace (like a drag), without changing the saved center
         // or boundary. Reset space undoes it.
         bool GoToCenter(TrackedDevicePose_t[] poses)
@@ -328,36 +344,6 @@ namespace OscStats
             return true;
         }
 
-        bool Recenter(TrackedDevicePose_t[] poses)
-        {
-            OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseRawAndUncalibrated, 0, poses);
-            if (!poses[0].bPoseIsValid) { Status = "Recenter: the headset isn't tracking"; return false; }
-            HmdMatrix34_t raw = poses[0].mDeviceToAbsoluteTracking;
-            // where you stand in the saved room's own coordinates: p = R^T (raw - t0)
-            double[] p = RotT(baseZ, new double[] { raw.m3 - baseZ.m3, raw.m7 - baseZ.m7, raw.m11 - baseZ.m11 });
-            double px = p[0], pz = p[2];
-            // move the room's origin there (horizontally only): t0' = t0 + R (px, 0, pz)
-            double[] delta = { baseZ.m0 * px + baseZ.m2 * pz, baseZ.m4 * px + baseZ.m6 * pz, baseZ.m8 * px + baseZ.m10 * pz };
-
-            CVRChaperoneSetup cs = OpenVR.ChaperoneSetup;
-            CancelPairedFloorCapture("playspace was recentered");
-            if (preview) { cs.HideWorkingSetPreview(); preview = false; }
-            cs.RevertWorkingCopy();
-            HmdMatrix34_t z = Translate(baseZ, delta);
-            cs.SetWorkingStandingZeroPoseToRawTrackingPose(ref z);
-            HmdMatrix34_t seated = baseSeated;
-            if (haveSeated) { seated = Translate(baseSeated, delta); cs.SetWorkingSeatedZeroPoseToRawTrackingPose(ref seated); }
-            // the boundary is stored relative to the center, so keeping it unchanged moves it along with the center
-            if (baseBounds.Length > 0) cs.SetWorkingCollisionBoundsInfo(baseBounds);
-            CommitLive(cs);
-            baseZ = z;
-            if (haveSeated) baseSeated = seated;
-            vy = 0;
-            suppressDrag = true;
-            vr.ReleaseSpaceDrag();
-            Engine.Log(string.Format("Playspace recentered: the center moved {0:F2} m to where you're standing.", Math.Sqrt(px * px + pz * pz)));
-            return true;   // re-applies any drag offset on top of the new center
-        }
 
         void SetControllerBasis(HmdMatrix34_t controllerToStanding)
         {
@@ -388,6 +374,7 @@ namespace OscStats
             cs.GetWorkingCollisionBoundsInfo(out b);
             baseZ = z; baseBounds = b ?? new HmdQuad_t[0];
             haveSeated = cs.GetWorkingSeatedZeroPoseToRawTrackingPose(ref baseSeated);
+            MarkOwnChange();
             // Older builds wrote drag to the live chaperone. Restore their saved room before using a preview.
             if (LoadBackup(out z, out b))
             {
@@ -477,7 +464,14 @@ namespace OscStats
             }
             preview = true;
             cs.ShowWorkingSetPreview();
+            MarkOwnChange();
         }
+
+        // When OSC Stats itself last changed SteamVR's playspace (preview, revert or commit).
+        static int ownChangeAt;
+        static bool ownChangeKnown;
+        static void MarkOwnChange() { ownChangeAt = Environment.TickCount; ownChangeKnown = true; }
+        static bool RecentOwnChange(int ms) { return ownChangeKnown && unchecked(Environment.TickCount - ownChangeAt) < ms; }
 
         static HmdMatrix34_t Translate(HmdMatrix34_t transform, double[] delta)
         {
@@ -501,11 +495,13 @@ namespace OscStats
             cs.HideWorkingSetPreview();
             cs.RevertWorkingCopy();
             preview = false;
+            MarkOwnChange();
         }
 
         static void CommitLive(CVRChaperoneSetup cs)
         {
-            if (cs.CommitWorkingCopy(EChaperoneConfigFile.Live)) return;
+            MarkOwnChange();
+            if (cs.CommitWorkingCopy(EChaperoneConfigFile.Live)) { MarkOwnChange(); return; }
             cs.RevertWorkingCopy();
             throw new InvalidOperationException("SteamVR rejected the floor change. Finish Room Setup and try again.");
         }
