@@ -1,24 +1,19 @@
 # OSC Stats
 
-[A quick guide to OSC Stats features](#feature-guide) · [v1.3.81 changes](#whats-new-in-1381) · [Download v1.3.81](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.3.81) · [Full release notes](RELEASE_NOTES_1.3.81.md)
+[A quick guide to OSC Stats features](#feature-guide) · [v1.3.8 changes](#whats-new-in-138) · [Download v1.3.8](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.3.8) · [Full release notes](RELEASE_NOTES_1.3.8.md)
 
 OSC Stats is a Windows companion for VRChat. It puts live stats and activity in the VRChat chatbox and SteamVR, with tools for tracking, playspace, Discord, media, streaming, and more.
 
-## What's new in 1.3.81
-
-- **Space Drag fix:** drag works like 1.3.7 again, without snapping you back to your real space or jumping back and forth.
-- **Removed** the playspace **Recenter** button and the QuestLHSync warning. **Go to center** and **Reset space** are unchanged.
-
 ## What's new in 1.3.8 ([full notes](RELEASE_NOTES_1.3.8.md))
 
-- **New VR desktop:** rebuilt from scratch in the style of [Desktop+](https://github.com/elvissteinjr/DesktopPlus). Each monitor is captured on the GPU at its own resolution and sent to SteamVR only when the screen changes. In the SteamVR dashboard, the **monitor icon** next to the instance button swaps the OSC Stats tab to the desktop; in game, the **Open desktop** keybind opens it. The toolbar under the desktop scales with the window and has **View all** for every monitor in your Windows layout. A readout beside it shows the desktop's CPU, GPU, VRAM, RAM and FPS.
+- **New VR desktop:** rebuilt from scratch in the style of [Desktop+](https://github.com/elvissteinjr/DesktopPlus). Each monitor is captured on the GPU at its own resolution and sent to SteamVR only when the screen changes. In the SteamVR dashboard, the **monitor icon** next to the instance button swaps the OSC Stats tab to the desktop; in game, the **Open desktop** keybind opens it. The toolbar under the desktop scales with the desktop, in the dashboard and in game, and has **View all** for every monitor in your Windows layout and **Switch task** (Win+Tab). A readout beside it shows the desktop's CPU, GPU, VRAM, RAM and FPS.
 - **Desktop tab** in the VR menu: frame rate (30–240 FPS), **Open on desktop on startup** (on by default), size, curvature, transparency and position.
 - **Smarter keyboard:** the OSC Stats keyboard opens on its own only when you click into a text field, and its **Win** keys press the Windows key on the desktop.
 - **OSC Stats menu keybind:** **Open / close the OSC Stats menu** opens the full menu in game, with OSC Stats' own laser so VRChat keeps full resolution. Keybind menus have their own rendering settings and a 60 FPS toggle.
 - **VRChat:** invites open in the VRChat you're already running; **Use IRL height** follows your calibrated height; the Games tab can launch VRChat and SteamVR from install folders you set.
-- **Playspace:** a **Go to center** button moves you to the center of your playspace.
+- **Playspace:** Space Drag was rebuilt to work like OpenVR Advanced Settings'. It no longer needs a driver, doesn't snap you back or flicker, and is smoothed so high sensitivities don't jitter. **Recenter playspace** and **Go to center** buttons are on the desktop and in VR.
 - **Discord popups from the Discord app:** **Popups from** picks None, Vencord / Vesktop, or the normal Discord app. See [Discord popups in VR](#discord-popups-in-vr).
-- **Safer installs:** Setup offers to close a running OSC Stats, checks every file by SHA-256 hash, and never replaces your settings or keybinds. Uninstalling can also remove drivers and LibreHardwareMonitor.
+- **Safer installs:** Setup offers to close a running OSC Stats, installs LibreHardwareMonitor if it's missing, checks every file by SHA-256 hash, and never replaces your settings or keybinds. Uninstalling can also remove drivers and LibreHardwareMonitor.
 - **Also:** accent color by hex code, Windows clipboard in the keyboard, resource usage presets, and fixes for the clock card in the chatbox and Virtual Desktop latency reading GPU memory.
 
 ## Feature guide
@@ -69,13 +64,13 @@ OSC Stats is a Windows companion for VRChat. It puts live stats and activity in 
 ### Desktop and app tools
 
 - Choose a tab order that is shared with SteamVR. Customize the app theme, keyboard layout, overlay rendering, and hardware-monitor sensors.
-- Check for updates and install, repair, reinstall, or uninstall OSC Stats, optionally with its settings, drivers, and LibreHardwareMonitor. Install a version from a local setup file; your settings are kept.
+- Check for updates and install, repair, reinstall, or uninstall OSC Stats, optionally with its settings, drivers, and LibreHardwareMonitor. Install a version from a local OSC Stats Setup .exe or OSC Stats .zip; your settings are kept.
 - Pick a **Resource usage** preset (Low, Medium, High, Ultra) to cap the VR desktop's frame rate.
 - **VR desktop** (a built-in take on [Desktop+](https://github.com/elvissteinjr/DesktopPlus)): in the SteamVR dashboard, the **monitor icon** next to the instance button swaps the OSC Stats tab for your desktop, and the **Menu** button on the desktop toolbar swaps back. With **Open on desktop on startup** (on by default), the tab starts on the desktop. In game, bind **Open / close the desktop** under SteamVR keybinds to float it in front of you.
   - **Fast:** each monitor is captured on the GPU with Desktop Duplication at its own resolution and handed straight to SteamVR. Nothing passes through the CPU, and a frame is only sent when the screen changes, at most at the frame rate you set. Moving the mouse doesn't redraw the desktop. A monitor on a different GPU from the headset uses a slower screen copy (30 FPS).
-  - **Toolbar:** Menu / Hide, previous and next monitor, **View all** (every monitor in your Windows layout), Keyboard, Pin in game (dashboard), and in game Move (hold the trigger on it and carry the desktop), Recenter, and − / + for size. In the dashboard it sits under the desktop and scales with the window when you resize it.
+  - **Toolbar:** Menu / Hide, previous and next monitor, **View all** (every monitor in your Windows layout), Keyboard, **Switch task** (Win+Tab, Windows' Task View), Pin in game (dashboard), and in game Move (hold the trigger on it and carry the desktop), Recenter, and − / + for size. It sits under the desktop and scales with it, in the dashboard and in game, and is never wider than the desktop.
   - **Usage readout:** beside the toolbar, what the desktop costs right now: CPU, GPU, VRAM, RAM and frames sent per second.
-  - **Desktop tab** in the VR menu: frame rate (30–240 FPS), **Open on desktop on startup**, **Prioritize desktop rendering**, size, curvature, transparency (in the dashboard too) and position (in the room, or on your left or right hand). The same look settings are under Overlay rendering → **Desktop environment** on the desktop.
+  - **Desktop tab** in the VR menu: frame rate (30–240 FPS), **Open on desktop on startup**, **Prioritize desktop rendering**, size, curvature, transparency (in the dashboard too) and position (in the room, or on your left or right hand). In the room it always turns and tilts to face you. In game it only takes your controllers while you point at it or its toolbar, so you can still move and turn. The same look settings are under Overlay rendering → **Desktop environment** on the desktop.
   - Point with SteamVR's laser and pull the trigger to click (hold to drag); the stick or touchpad scrolls. The OSC Stats keyboard comes up only when you click into a text field, and its **Win** keys press the Windows key.
 - OSC Stats' own laser (in-game menu and Instance Players panels) now starts from the controller tip at the same angle as SteamVR's laser.
 
@@ -115,7 +110,7 @@ OSC Stats is a Windows companion for VRChat. It puts live stats and activity in 
 
 ## Download
 
-Get **OSC Stats Setup.exe** or the portable **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats/releases). Setup installs for your Windows account in `%LOCALAPPDATA%\OSC Stats` without administrator access. If OSC Stats is running, it offers to close it first. Every file is checked against its SHA-256 hash after installing, and your `config.json` and SteamVR keybinds are never replaced. For the zip, unzip it anywhere and run `OscStats.exe`. Windows 10/11 with .NET Framework 4.7 or newer is needed, and that's built into Windows. SteamVR and LibreHardwareMonitor are optional.
+Get **OSC Stats Setup.exe** or the portable **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats/releases). Setup installs for your Windows account in `%LOCALAPPDATA%\OSC Stats` without administrator access. If OSC Stats is running, it offers to close it first. Every file is checked against its SHA-256 hash after installing, and your `config.json` and SteamVR keybinds are never replaced. For the zip, unzip it anywhere and run `OscStats.exe`. Windows 10/11 with .NET Framework 4.7 or newer is needed, and that's built into Windows. SteamVR and LibreHardwareMonitor are optional. Setup installs LibreHardwareMonitor with winget unless you untick it.
 
 ## Start
 
@@ -124,12 +119,12 @@ Get **OSC Stats Setup.exe** or the portable **zip** from [Releases](https://gith
    To quit for real, use any of these:
    - **✕ Quit** in the window's top bar
    - right-click the tray icon → **Quit OSC Stats**
-   - **✕ Close OSC Stats** in the SteamVR dashboard panel (click it twice)
+   - the red **✕** button in the SteamVR dashboard panel's header (click it twice)
 
    On quitting, the chatbox is cleared. The app waits about 1.5 s after the last stats message so VRChat doesn't drop the clear. That's the only time OSC Stats empties it, besides turning **Send to VRChat** off. Pausing for chatting or switching to overlay-only leaves whatever is in the chatbox alone, and VRChat hides it on its own.
 3. For desktop-mode FPS, click **Restart as administrator** in the window.
 
-**Building from source:** close the app and run `build.bat` with Visual Studio or Build Tools for Visual Studio (Desktop development with C++ and CMake). The build downloads a pinned OpenVR driver header on first use. Set `OPENVR_SDK` to an existing SDK to build offline. The app embeds the Space Drag driver, and the build also makes **`OSC Stats.zip`** and **`OSC Stats Setup.exe`** without a personal `config.json`. Bump the version in `src\Program.cs` and `src\Installer.cs` before a release.
+**Building from source:** close the app and run `build.bat`. It uses the C# compiler that comes with the .NET Framework, so no Visual Studio is needed. The build also makes **`OSC Stats.zip`** and **`OSC Stats Setup.exe`** without a personal `config.json`. Bump the version in `src\Program.cs` and `src\Installer.cs` before a release.
 
 `OscStats.exe` is all you need to copy. On startup it creates any missing files next to itself: `openvr_api.dll`, `actions.json` and `oscstats.vrmanifest` are built into the exe, and `config.json` gets default settings. If local hardware monitoring is enabled, OSC Stats starts an existing LibreHardwareMonitor installation in the tray.
 
@@ -191,9 +186,11 @@ Get **OSC Stats Setup.exe** or the portable **zip** from [Releases](https://gith
        - **Hide that tracker from games** (on by default): while continuous calibration is on, the target tracker is moved far out of reach for games. VRChat and other games can't see it or pick it in full-body calibration (T-pose). OSC Stats still reads its real position for the calibration.
     4. **Clear calibration** removes the offset again.
 - **Playspace**:
-  - **Space Drag** uses the bundled OSC Stats SteamVR driver. Open **Options → Tracking drivers** on the desktop or in the VR dashboard to install or repair it, then restart SteamVR. Bind **Playspace: drag the space (left hand)** or **(right hand)** to a button under **SteamVR keybinds**. Press and hold the button to drag, and release it to stop. Press the other hand's button to switch hands. **Drag sensitivity** ranges from 0.1× to 20×.
-  - **Reset space** clears the drag offset and keeps your configured height and bed settings. You can also bind **Playspace: reset the space** in SteamVR. Drag uses a temporary SteamVR chaperone preview, with the boundary anchored to the room. The saved room setup stays intact.
-  - Space Drag behavior follows [OpenVR Advanced Settings](https://github.com/openvr-advanced-settings/openvr-advancedsettings). OSC Stats uses its own implementation and driver.
+  - **Space Drag** needs no driver. Bind **Playspace: drag the space (left hand)** or **(right hand)** to a button under **SteamVR keybinds**. Press and hold the button to drag, and release it to stop. Press the other hand's button to switch hands. **Drag sensitivity** ranges from 0.1× to 20×.
+  - **Recenter playspace** moves your saved playspace so where you're standing becomes its center, and saves it to SteamVR like Room Setup would. Facing direction, floor height and the boundary's place on your real walls stay the same.
+  - **Go to center** moves you to the center of your playspace, like a drag.
+  - **Reset space** clears the drag offset and keeps your configured height and bed settings. You can also bind **Playspace: reset the space** in SteamVR. Drag moves only SteamVR's standing origin, like OpenVR Advanced Settings, so the boundary moves with the dragged world until you reset. OSC Stats backs up your real room before the first move and puts it back on **Reset space**, when it closes, or the next time it starts if it stopped while you were moved. The hand is smoothed, so high sensitivities don't jitter.
+  - Space Drag works like [OpenVR Advanced Settings](https://github.com/openvr-advanced-settings/openvr-advancedsettings)': the drag hand is read from SteamVR's raw tracking space. OSC Stats uses its own implementation. Don't use Advanced Settings' Space Drag at the same time, because both move SteamVR's playspace.
   - **Gravity** (off by default; strength slider in m/s², Earth = 9.8): after you drag yourself up, you fall back to the floor, never below it.
   - **Floor height offset** (−2 to +2 m): use **−** and **+** to lower or raise the floor by 0.01 m per click on desktop or in VR.
   - **Fix floor**: click, wait for the 2-second arming countdown, put the controller with the calibration binding on the floor, then click its trigger once. **Playspace calibration: trigger click** defaults to the right trigger and can be remapped in SteamVR Controller Bindings.

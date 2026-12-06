@@ -113,7 +113,7 @@ namespace OscStats
         internal bool OverlayLowLatency, MenuPanels60Fps;
         internal OverlayRenderProfile[] OverlayProfiles = OverlayRenderProfile.Defaults();
         internal VrKeyboard.Rotation KeyboardRotation;
-        public bool SpaceDragDriverInstalled, CalibrationDriverInstalled, ExternalCalibrationDriver;
+        public bool CalibrationDriverInstalled, ExternalCalibrationDriver;
         internal Engine.DriverInstall InstallingDriver;
         public string DriverInstallStatus = "";
 
@@ -132,7 +132,7 @@ namespace OscStats
                 CalCheck, CalMm, CalQuickContactCm, CalOffsetSystem, string.Join(",", CalOffset), LossOn, LossStatus, LossStrength, DcVoiceEnabled, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcPopupSource, DcEmotes, DcRpc, DcPopupStatus, DcVoiceStatus,
                 CheckUpdates, Version, UpdateStatus, UpdatePrompt, UpdateTag, UpdateNotes, KeyboardLayout, KeyboardScale, KeyboardColor, KeyboardRotation,
                 string.Join(",", KeyboardOffset), KeyboardSavedPin,
-                OverlayRenderScale, OverlayAntialiasing, OverlayLowLatency, MenuPanels60Fps, DesktopFps, DesktopMaxFps, DesktopAdmin, DesktopRenderBoost, string.Join(",", OverlayProfiles), SpaceDragDriverInstalled, CalibrationDriverInstalled, ExternalCalibrationDriver, InstallingDriver, DriverInstallStatus,
+                OverlayRenderScale, OverlayAntialiasing, OverlayLowLatency, MenuPanels60Fps, DesktopFps, DesktopMaxFps, DesktopAdmin, DesktopRenderBoost, string.Join(",", OverlayProfiles), CalibrationDriverInstalled, ExternalCalibrationDriver, InstallingDriver, DriverInstallStatus,
                 StatusOn, StatusNow, string.Join("¦", ChatLines.ToArray()), StatusSeconds, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpStatus, SpFloor, SpMeasuredHeight, SpHeightOffset, SpBed, SpBedH, SpCalActive, SpTriggerDetected, SpStandPhase, SpAutoHeight, SpBothFloor, SpCapturingBoth, SpCalProgress,
                 VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcPromptInviteRequests, VcReply, VcPromptInvites, VcEye, VcWhitelistCount, VcRelaunchStatus, VcLastWorld, VcAvatarStatus, VcAccount, VcInviteStatus, VcHeightOn, VcHeightMeters, VcHeightStatus, VcIrlHeight, VcIrlMeters,
                 VcUserId, string.Join("¦", Array.ConvertAll(VcSavedAccounts, a => a.Key + ":" + a.Value)),
@@ -852,14 +852,28 @@ namespace OscStats
                 g.DrawString("OSC Stats", title, Brush(Text), 102, 43);
                 // close button: first click arms it, second click (within 4 s) closes OSC Stats
                 bool armed = DateTime.Now < quitArmedUntil;
-                string qt = armed ? "CLICK AGAIN TO CLOSE" : "✕  CLOSE OSC STATS";
-                float qw = g.MeasureString(qt, pill).Width + 36;
-                RectangleF qr = new RectangleF(OptionsGear.Left - 12 - qw, 26, qw, 48);
+                // a red X in a circle; filled red once armed
+                RectangleF qr = new RectangleF(OptionsGear.Left - 12 - 48, 26, 48, 48);
                 bool qh = Hover(qr);
-                FillRound(g, qr, 12, armed ? Danger : (qh ? CardHover : Bg), armed || qh ? Danger : Border);
-                Center(g, qt, pill, armed ? Text : Danger, qr);
+                RectangleF ring = RectangleF.Inflate(qr, -4, -4);
+                using (var fill = new SolidBrush(armed ? Danger : qh ? Color.FromArgb(60, Danger) : Bg)) g.FillEllipse(fill, ring);
+                using (var pen = new Pen(armed ? Text : Danger, 3f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    g.DrawEllipse(pen, ring);
+                    float cx = ring.X + ring.Width / 2, cy = ring.Y + ring.Height / 2, a = ring.Width * 0.2f;
+                    g.DrawLine(pen, cx - a, cy - a, cx + a, cy + a);
+                    g.DrawLine(pen, cx - a, cy + a, cx + a, cy - a);
+                }
                 AddHit(qr, armed ? "quit" : "arm-quit");
                 float headerRight = qr.Left;
+                if (armed)
+                {
+                    // second click within 4 s closes OSC Stats
+                    const string hint = "CLICK AGAIN TO CLOSE";
+                    float hw = g.MeasureString(hint, pill).Width;
+                    g.DrawString(hint, pill, Brush(Danger), qr.Left - 8 - hw, qr.Top + (qr.Height - pill.Height) / 2);
+                    headerRight = qr.Left - 8 - hw;
+                }
                 DrawOptionsGear(g, gear);
                 var discord = new RectangleF(107, 11, 40, 29);
                 FillRound(g, discord, 8, Hover(discord) ? CardHover : Card, Hover(discord) ? Accent : Border);
@@ -1912,10 +1926,11 @@ namespace OscStats
             DrawHeightRail(g, new RectangleF(left.X + 24, y + 32, left.Width - 48, 32), "space:sens",
                 (float)sensitivityStep / Config.DragSensitivitySteps, true, 0);
             y += 72;
-            float third = (left.Width - 48 - 16) / 3;
-            Button(g, pill, new RectangleF(left.X + 24, y + 4, third, 52), "RESET", true, "space:reset");
-            Button(g, pill, new RectangleF(left.X + 32 + third, y + 4, third, 52), "GO TO CENTER", false, "space:gocenter");
-            Button(g, pill, new RectangleF(left.X + 40 + third * 2, y + 4, third, 52), "KEYBINDS", false, "bindings");
+            float quarter = (left.Width - 48 - 24) / 4;
+            Button(g, pill, new RectangleF(left.X + 24, y + 4, quarter, 52), "RESET", true, "space:reset");
+            Button(g, pill, new RectangleF(left.X + 32 + quarter, y + 4, quarter, 52), "RECENTER", false, "space:recenter");
+            Button(g, pill, new RectangleF(left.X + 40 + quarter * 2, y + 4, quarter, 52), "GO TO CENTER", false, "space:gocenter");
+            Button(g, pill, new RectangleF(left.X + 48 + quarter * 3, y + 4, quarter, 52), "KEYBINDS", false, "bindings");
             g.DrawString("Hold to drag. Release to stop.", small, Brush(Muted), left.X + 24, y + 61);
             y += 88;
             y = SwitchRow(g, body, left, y, "Hide the boundary", s.SpHideBoundary, "dash:space:hideboundary", 46);
@@ -2489,10 +2504,6 @@ namespace OscStats
             string calibration = s.InstallingDriver == Engine.DriverInstall.Calibration ? "CHECKING CALIBRATION DRIVER…" :
                 s.ExternalCalibrationDriver ? "CHECK EXISTING CALIBRATION DRIVER" : s.CalibrationDriverInstalled ? "REPAIR CALIBRATION DRIVER" : "INSTALL CALIBRATION DRIVER";
             Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 48), calibration, false, "tracking:space:install", driversIdle);
-            y += 56;
-            string drag = s.InstallingDriver == Engine.DriverInstall.SpaceDrag ? "INSTALLING SPACE DRAG DRIVER…" :
-                s.SpaceDragDriverInstalled ? "REPAIR SPACE DRAG DRIVER" : "INSTALL SPACE DRAG DRIVER";
-            Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 48), drag, false, "tracking:drag:install", driversIdle);
             y += 54;
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
                 g.DrawString(s.DriverInstallStatus, small, Brush(Muted), new RectangleF(left.X + 24, y, left.Width - 48, 46), wrap);

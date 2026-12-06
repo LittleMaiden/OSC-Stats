@@ -1119,14 +1119,21 @@ namespace OscStats
                 switch ((EVREventType)ev.eventType)
                 {
                     case EVREventType.VREvent_DashboardDeactivated: Dash.BlurText(); break;
-                    case EVREventType.VREvent_ChaperoneUniverseHasChanged:
                     case EVREventType.VREvent_ChaperoneRoomSetupStarting:
-                    case EVREventType.VREvent_ChaperoneRoomSetupCommitted:
-                    case EVREventType.VREvent_SeatedZeroPoseReset:
-                    case EVREventType.VREvent_StandingZeroPoseReset:
-                        Playspace.DragDebug("SteamVR event " + (EVREventType)ev.eventType);   // TEMP drag debug
                         PlayspaceRevision++;
                         ClearSpaceDrag();
+                        break;
+                    // Sent for every playspace commit, OSC Stats' own drag included: the playspace thread checks whether
+                    // the saved room is still one OSC Stats wrote, and only starts over for a real Room Setup.
+                    case EVREventType.VREvent_ChaperoneRoomSetupCommitted:
+                        RoomCommitRevision++;
+                        break;
+                    // SteamVR also sends these when OSC Stats shows or hides its own drag preview, so they must not let go
+                    // of a held drag here: the playspace thread checks whether the playspace really moved.
+                    case EVREventType.VREvent_ChaperoneUniverseHasChanged:   // also sent for OSC Stats' own playspace commits
+                    case EVREventType.VREvent_SeatedZeroPoseReset:
+                    case EVREventType.VREvent_StandingZeroPoseReset:
+                        ZeroPoseRevision++;
                         break;
                 }
             }
@@ -1167,7 +1174,9 @@ namespace OscStats
             bool resetSpace = Pressed(actSpaceReset);
             bool releaseDrag = Interlocked.Exchange(ref releaseSpaceDrag, 0) != 0;
             if (resetSpace || releaseDrag || keyboard.Grabbed || cfg == null || !cfg.DragEnabled)
+            {
                 ClearSpaceDrag();
+            }
             else
             {
                 DragLeftHeld = ReadSpaceDragButton(actDragLeft, leftDrag);
@@ -1195,7 +1204,7 @@ namespace OscStats
         ulong actDragLeft, actDragRight, actSpaceReset;
         ulong actKeyboardGripLeft, actKeyboardGripRight;
         public volatile bool DragLeftHeld, DragRightHeld, CalibrationClickPressed;
-        public volatile int PlayspaceRevision;
+        public volatile int PlayspaceRevision, ZeroPoseRevision, RoomCommitRevision;
         int releaseSpaceDrag, resetSpaceRequested;
         readonly SpaceDragButton leftDrag = new SpaceDragButton(), rightDrag = new SpaceDragButton();
 

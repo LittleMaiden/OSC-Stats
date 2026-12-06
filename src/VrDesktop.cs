@@ -311,7 +311,9 @@ namespace OscStats
                 if (VrOverlay.CreateFrontFacingOverlay(appKey + ".desktop", "OSC Stats Desktop", ref GameHandle) != EVROverlayError.None)
                 { GameHandle = 0; return false; }
                 overlay.SetOverlayInputMethod(GameHandle, VROverlayInputMethod.Mouse);
-                overlay.SetOverlayFlag(GameHandle, VROverlayFlags.MakeOverlaysInteractiveIfVisible, true);
+                // interactive (SteamVR's laser, which takes input from the game) only while you point at it
+                overlay.SetOverlayFlag(GameHandle, VROverlayFlags.MakeOverlaysInteractiveIfVisible, false);
+                gameInteractive = false;
                 overlay.SetOverlayFlag(GameHandle, VROverlayFlags.SendVRDiscreteScrollEvents, true);
                 overlay.SetOverlayFlag(GameHandle, VROverlayFlags.EnableClickStabilization, true);
                 overlay.SetOverlayFlag(GameHandle, VROverlayFlags.HideLaserIntersection, true);   // the Windows cursor shows where you point
@@ -327,6 +329,7 @@ namespace OscStats
         internal void HideInGame()
         {
             EndDrag();
+            SetGameInteractive(false);
             if (GameHandle != 0) OpenVR.Overlay.HideOverlay(GameHandle);
             GameVisible = false;
             ReleaseMouse();
@@ -414,6 +417,11 @@ namespace OscStats
                     OpenVR.Overlay.SetOverlayMouseScale(target, ref scale);
                     surfaceKnown = false;
                     lastCursor = new Point(int.MinValue, 0);
+                }
+                if (!inDashboard && target == GameHandle)
+                {
+                    FacePlayer(now);
+                    UpdateGameInteractive(now);
                 }
                 RefreshSurface(monitor);
                 if (forceFrame || now >= nextFrame)
@@ -732,12 +740,14 @@ namespace OscStats
             if (bar == 0 || target == 0 || barSize.IsEmpty || !surfaceKnown || inDashboard) return;
             DesktopMonitor monitor = Monitor;
             float aspect = monitor == null ? 9f / 16 : monitor.Size.Height / (float)monitor.Size.Width;
-            float metersPerPixel = surfaceWidth / BarPixelsPerDesktopWidth, gap = surfaceWidth * BarGapShare;
+            // same scale as the dashboard's toolbar: follows the desktop's width, and never wider than 95% of it
+            float metersPerPixel = surfaceWidth * Math.Min(1f / BarPixelsPerDesktopWidth, 0.95f / barSize.Width), gap = surfaceWidth * BarGapShare;
             float h = surfaceWidth * aspect, barW = barSize.Width * metersPerPixel, barH = barSize.Height * metersPerPixel;
             OpenVR.Overlay.SetOverlayWidthInMeters(bar, barW);
             // below the desktop in game
             var below = new HmdMatrix34_t { m0 = 1, m5 = 1, m7 = -(h / 2 + barH / 2 + gap), m10 = 1, m11 = 0.01f };
             SetOnSurface(bar, below);
+            barLocal = below; barMetersW = barW; barMetersH = barH;
         }
 
         List<KeyValuePair<string, string>> BarItems()
@@ -752,6 +762,7 @@ namespace OscStats
                 items.Add(new KeyValuePair<string, string>("viewall", viewAll ? "One monitor" : "View all"));
             }
             items.Add(new KeyValuePair<string, string>("keyboard", KeyboardOpen ? "Close keyboard" : "Keyboard"));
+            items.Add(new KeyValuePair<string, string>("tasks", "Switch task"));
             if (inDashboard) items.Add(new KeyValuePair<string, string>("pin", Pinned ? "Unpin from game" : "Pin in game"));
             else
             {
@@ -779,7 +790,7 @@ namespace OscStats
             {
                 if (OpenVR.Overlay.CreateOverlay(appKey + ".desktop.bar", "OSC Stats Desktop toolbar", ref bar) != EVROverlayError.None) { bar = 0; return; }
                 OpenVR.Overlay.SetOverlayInputMethod(bar, VROverlayInputMethod.Mouse);
-                OpenVR.Overlay.SetOverlayFlag(bar, VROverlayFlags.MakeOverlaysInteractiveIfVisible, true);
+                OpenVR.Overlay.SetOverlayFlag(bar, VROverlayFlags.MakeOverlaysInteractiveIfVisible, gameInteractive);
                 OpenVR.Overlay.SetOverlayFlag(bar, VROverlayFlags.NoBackside, true);
                 OpenVR.Overlay.SetOverlaySortOrder(bar, 20);
             }
@@ -950,6 +961,7 @@ namespace OscStats
                 case "next": CloseKeyboard(keyboard); SelectMonitor(viewAll ? monitorIndex : monitorIndex + 1, true); break;
                 case "viewall": CloseKeyboard(keyboard); SetViewAll(!viewAll, true); break;
                 case "keyboard": if (KeyboardOpen) CloseKeyboard(keyboard); else OpenKeyboard(keyboard); break;
+                case "tasks": TaskView(); break;
                 case "pin": Pinned = !Pinned; return Command.Pin;
                 case "recenter":
                     if (Recenter() && GameHandle != 0)
@@ -963,6 +975,111 @@ namespace OscStats
                     break;
             }
             return Command.None;
+        }
+
+        // ---- in game: always turned (and tilted) toward your head, so you can look at it from any angle, above or
+        // below. It stays where it is; only its facing changes, with a little smoothing so head bobbing doesn't wobble it.
+        long lastFace;
+        void FacePlayer(long now)
+        {
+            double dt = lastFace == 0 ? 0 : (now - lastFace) / (double)Stopwatch.Frequency;
+            lastFace = now;
+            if (origin != 0 || !placed || Dragging || GameHandle == 0) return;
+            OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseStanding, 0, poses);
+            if (!poses[0].bPoseIsValid) return;
+            HmdMatrix34_t head = poses[0].mDeviceToAbsoluteTracking;
+            double dx = head.m3 - roomPlacement.m3, dy = head.m7 - roomPlacement.m7, dz = head.m11 - roomPlacement.m11;
+            double length = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            if (length < 0.05) return;
+            dx /= length; dy /= length; dz /= length;
+            // ease the facing toward the head (about a tenth of a second); snaps when it's far off (just shown)
+            double cx = roomPlacement.m2, cy = roomPlacement.m6, cz = roomPlacement.m10;
+            double dot = cx * dx + cy * dy + cz * dz;
+            if (dot > 0.99999) return;   // already facing you (within ~0.25 degrees)
+            double k = dot < 0.5 || dt <= 0 ? 1 : 1 - Math.Exp(-dt * 12);
+            double zx = cx + (dx - cx) * k, zy = cy + (dy - cy) * k, zz = cz + (dz - cz) * k;
+            double zl = Math.Sqrt(zx * zx + zy * zy + zz * zz);
+            zx /= zl; zy /= zl; zz /= zl;
+            // no roll: the desktop's x axis stays level
+            double xx = zz, xz = -zx, xl = Math.Sqrt(xx * xx + xz * xz);
+            if (xl < 0.01) return;   // straight above or below it: keep the last facing
+            xx /= xl; xz /= xl;
+            double yx = zy * xz, yy = zz * xx - zx * xz, yz = -zy * xx;   // y = z cross x
+            roomPlacement.m0 = (float)xx; roomPlacement.m4 = 0; roomPlacement.m8 = (float)xz;
+            roomPlacement.m1 = (float)yx; roomPlacement.m5 = (float)yy; roomPlacement.m9 = (float)yz;
+            roomPlacement.m2 = (float)zx; roomPlacement.m6 = (float)zy; roomPlacement.m10 = (float)zz;
+            OpenVR.Overlay.SetOverlayTransformAbsolute(GameHandle, ETrackingUniverseOrigin.TrackingUniverseStanding, ref roomPlacement);
+        }
+
+        // SteamVR's laser needs MakeOverlaysInteractiveIfVisible, and while that's on SteamVR takes the controllers from
+        // the game (you couldn't walk or turn). So it's only on while a controller points at the desktop or its toolbar,
+        // a mouse button is held on it, or it's being moved, plus a short grace period so the laser doesn't flicker.
+        bool gameInteractive;
+        long interactiveUntil;
+        ulong leftHandSource, rightHandSource;
+        HmdMatrix34_t barLocal;   // the toolbar on the desktop's surface, and both sizes in meters (from PlaceBar)
+        float barMetersW, barMetersH;
+
+        void UpdateGameInteractive(long now)
+        {
+            bool want = heldButtons != 0 || Dragging || Aimed();
+            if (want) interactiveUntil = now + Stopwatch.Frequency * 2 / 5;
+            SetGameInteractive(want || now < interactiveUntil);
+        }
+
+        void SetGameInteractive(bool on)
+        {
+            if (on == gameInteractive) return;
+            gameInteractive = on;
+            if (GameHandle != 0) OpenVR.Overlay.SetOverlayFlag(GameHandle, VROverlayFlags.MakeOverlaysInteractiveIfVisible, on);
+            if (bar != 0) OpenVR.Overlay.SetOverlayFlag(bar, VROverlayFlags.MakeOverlaysInteractiveIfVisible, on);
+            if (!on) { ReleaseMouse(); HideCursor(); }
+        }
+
+        bool Aimed()
+        {
+            if (leftHandSource == 0)
+            {
+                OpenVR.Input.GetInputSourceHandle("/user/hand/left", ref leftHandSource);
+                OpenVR.Input.GetInputSourceHandle("/user/hand/right", ref rightHandSource);
+            }
+            OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseStanding, 0, poses);
+            for (int hand = 0; hand < 2; hand++)
+            {
+                uint device = OpenVR.System.GetTrackedDeviceIndexForControllerRole(hand == 0 ? ETrackedControllerRole.LeftHand : ETrackedControllerRole.RightHand);
+                if (device >= poses.Length || !poses[device].bPoseIsValid) continue;
+                HmdMatrix34_t m = ControllerTip.Laser(device, poses[device].mDeviceToAbsoluteTracking, hand == 0 ? leftHandSource : rightHandSource);
+                // SteamVR's own hit test only works on overlays that are already interactive, so the rectangles are
+                // tested here: the desktop (a little larger, for its curve) and the toolbar under it
+                double[] from = { m.m3, m.m7, m.m11 }, dir = { -m.m2, -m.m6, -m.m10 };   // the tip's forward, like SteamVR's laser
+                if (!surfaceKnown) continue;
+                HmdMatrix34_t frame = surface;
+                if (surfaceDevice != OpenVR.k_unTrackedDeviceIndexInvalid)
+                {
+                    if (surfaceDevice >= poses.Length || !poses[surfaceDevice].bPoseIsValid) continue;
+                    frame = Multiply(poses[surfaceDevice].mDeviceToAbsoluteTracking, surface);
+                }
+                DesktopMonitor monitor = Monitor;
+                float desktopH = surfaceWidth * (monitor == null ? 9f / 16 : monitor.Size.Height / (float)monitor.Size.Width);
+                if (HitsRect(frame, surfaceWidth * 1.1f, desktopH * 1.1f + 0.02f, from, dir)) return true;
+                if (bar != 0 && barMetersW > 0 && HitsRect(Multiply(frame, barLocal), barMetersW + 0.04f, barMetersH + 0.04f, from, dir)) return true;
+            }
+            return false;
+        }
+
+        // Whether a ray hits a w x h rectangle centered on frame, in its x-y plane, in front of the ray.
+        static bool HitsRect(HmdMatrix34_t frame, float w, float h, double[] from, double[] dir)
+        {
+            if (w <= 0 || h <= 0) return false;
+            double nx = frame.m2, ny = frame.m6, nz = frame.m10;   // the surface's normal (z axis)
+            double denom = dir[0] * nx + dir[1] * ny + dir[2] * nz;
+            if (Math.Abs(denom) < 1e-6) return false;
+            double px = frame.m3 - from[0], py = frame.m7 - from[1], pz = frame.m11 - from[2];
+            double t = (px * nx + py * ny + pz * nz) / denom;
+            if (t <= 0 || t > 10) return false;
+            double hx = from[0] + dir[0] * t - frame.m3, hy = from[1] + dir[1] * t - frame.m7, hz = from[2] + dir[2] * t - frame.m11;
+            double x = hx * frame.m0 + hy * frame.m4 + hz * frame.m8, y = hx * frame.m1 + hy * frame.m5 + hz * frame.m9;
+            return Math.Abs(x) <= w / 2 && Math.Abs(y) <= h / 2;
         }
 
         // ---- moving the in-game desktop: it follows the hand that holds "Move" until the trigger is released
@@ -1200,6 +1317,17 @@ namespace OscStats
             keyboardWindow = IntPtr.Zero;
             barDrawn = null;
             if (keyboard.DesktopKeyboardFocused) keyboard.BlurText();
+        }
+
+        // Win+Tab: Windows' Task View, to pick a window or desktop
+        static void TaskView()
+        {
+            const uint Extended = 1, Up = 2;
+            byte win = (byte)MapVirtualKey(0x5B, 0), tab = (byte)MapVirtualKey(0x09, 0);
+            keybd_event(0x5B, win, Extended, UIntPtr.Zero);
+            keybd_event(0x09, tab, 0, UIntPtr.Zero);
+            keybd_event(0x09, tab, Up, UIntPtr.Zero);
+            keybd_event(0x5B, win, Extended | Up, UIntPtr.Zero);
         }
 
         void Type(string value, bool control)

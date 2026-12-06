@@ -54,11 +54,6 @@ namespace OscStats
         int driverInstalling;
         internal DriverInstall InstallingDriver { get { return (DriverInstall)Volatile.Read(ref driverInstalling); } }
 
-        public void InstallSpaceDragDriver(Action<string, string> completed = null)
-        {
-            InstallDriver(DriverInstall.SpaceDrag, "Space Drag", SpaceDragDriver.Install, completed);
-        }
-
         public void InstallCalibrationDriver(Action<string, string> completed = null)
         {
             bool useExisting = false;
@@ -802,6 +797,7 @@ namespace OscStats
                             else if (act == "chat:status:next") Chat.NextStatus();
                             else if (act == "space:reset") Space.RequestReset();
                             else if (act == "space:gocenter") Space.RequestGoToCenter();
+                            else if (act == "space:recenter") Space.RequestRecenter();
                             else if (act == "space:fixfloor" || act == "space:heightcal") UiRequests.Enqueue("dash:" + act);
                             else if (act == "space:bedmeasure") Space.RequestBedMeasure();
                             else if (act == "vrc:rejoin") Vrc.RequestRejoin();
@@ -811,7 +807,6 @@ namespace OscStats
                             else if (act == "test-popup") Popups.Handle("{\"command\":\"SendNotification\",\"jsonData\":\"{\\\"title\\\":\\\"OSC Stats\\\",\\\"content\\\":\\\"This is how Discord messages will pop up in VR.\\\",\\\"timeout\\\":5}\"}", false);
                             else if (act == "cal:calibrate") UiRequests.Enqueue("dash:cal:calibrate");
                             else if (act == "cal:clear") Calibration.RequestClear();
-                            else if (act == "tracking:drag:install") InstallSpaceDragDriver();
                             else if (act == "tracking:space:install") InstallCalibrationDriver();
                             else UiRequests.Enqueue(act); // mode:..., module:N, dash:... (settings: saved by the window)
                             vr.Dash.Dirty = true;
@@ -1365,7 +1360,6 @@ namespace OscStats
             s.VcFriendsStatus = s.VcLoggedIn ? dashFriendsStatus : "Log in on the desktop VRChat tab to load friends";
             // Options
             s.CheckUpdates = cfg.AutoUpdates; s.Version = Updater.CurrentText; s.UpdateStatus = UpdateStatus ?? "";
-            s.SpaceDragDriverInstalled = SpaceDragDriver.Installed;
             s.CalibrationDriverInstalled = SpaceCalibrator.ManagedInstalled;
             s.ExternalCalibrationDriver = SpaceCalibrator.ExternalInstalled;
             s.InstallingDriver = InstallingDriver;

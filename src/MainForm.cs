@@ -2086,7 +2086,7 @@ namespace OscStats
         }
 
         // ------------------------------------------------------------ Options page
-        FlatButton dragInstall, calibrationInstall, driversUninstall;
+        FlatButton calibrationInstall, driversUninstall;
 
         ComboBox keyboardLayout;
         ValueSlider keyboardScale;
@@ -2683,10 +2683,7 @@ namespace OscStats
             h.Wide(sensors);
             page.Controls.Add(h.Finish());
 
-            SettingsSection drivers = new SettingsSection("Tracking drivers", "Install or repair drivers for Space Drag and calibration.");
-            dragInstall = new FlatButton(SpaceDragDriver.Installed ? "Repair driver" : "Install driver", false);
-            dragInstall.Click += delegate { engine.InstallSpaceDragDriver((error, status) => ShowDriverInstallResult("Space Drag", error, status)); };
-            drivers.Row("OSC Stats Space Drag", "Restart SteamVR after installing or repairing the driver", dragInstall);
+            SettingsSection drivers = new SettingsSection("Tracking drivers", "Install or repair the calibration driver. Space Drag doesn't need a driver.");
             calibrationInstall = new FlatButton(CalibrationDriverButtonLabel(), false);
             calibrationInstall.Click += delegate { engine.InstallCalibrationDriver((error, status) => ShowDriverInstallResult("Calibration", error, status)); };
             drivers.Row("Space Calibrator", "Uses an existing compatible driver or installs our fork for calibration and tracking estimation", calibrationInstall);
@@ -2694,8 +2691,8 @@ namespace OscStats
             driversUninstall.Click += delegate
             {
                 if (PromptDialog.Ask(this, "Uninstall drivers",
-                    "Remove every SteamVR driver OSC Stats installed (Space Drag and the Space Calibrator fork)? " +
-                    "Space Drag, calibration and tracking estimation stop working until you install them again. " +
+                    "Remove every SteamVR driver OSC Stats installed (the Space Calibrator fork, and the Space Drag driver older versions used)? " +
+                    "Calibration and tracking estimation stop working until you install the driver again. " +
                     "A separately installed Space Calibrator is not touched. Exit SteamVR first.",
                     "Uninstall", "Cancel") != 0) return;
                 engine.UninstallDrivers((error, status) => ShowDriverInstallResult("Uninstall", error, status));
@@ -2763,7 +2760,7 @@ namespace OscStats
             }
             var setup = new FlatButton("Choose setup file", false);
             setup.Click += delegate { InstallSelectedSetup(); };
-            maintenance.Row("Install from setup file", "Install a version from an OSC Stats Setup .exe on this PC", setup);
+            maintenance.Row("Install from setup file", "Install a version from an OSC Stats Setup .exe or OSC Stats .zip on this PC", setup);
             page.Controls.Add(maintenance.Finish());
             BuildPhoneNotifications(page);
         }
@@ -2871,7 +2868,8 @@ namespace OscStats
             Form owner = optionsPopup ?? this;
             using (var picker = new OpenFileDialog
             {
-                Title = "Choose an OSC Stats Setup file", Filter = "Setup executable (*.exe)|*.exe",
+                Title = "Choose an OSC Stats Setup .exe or OSC Stats .zip",
+                Filter = "OSC Stats Setup or zip (*.exe;*.zip)|*.exe;*.zip|Setup executable (*.exe)|*.exe|Release zip (*.zip)|*.zip",
                 CheckFileExists = true, DereferenceLinks = true
             })
             {
@@ -2879,8 +2877,11 @@ namespace OscStats
                 try
                 {
                     Version version = AppMaintenance.SetupVersion(picker.FileName);
-                    string message = "Install OSC Stats " + version.ToString(3) + "?\n\nOSC Stats will close and uninstall this copy (your settings are kept), " +
-                        "then open the setup you picked so you can install it like normal.";
+                    string message = AppMaintenance.IsZip(picker.FileName)
+                        ? "Install OSC Stats " + version.ToString(3) + "?\n\nOSC Stats will close, replace its files with the ones in the zip you picked " +
+                          "(your settings, bindings and shortcuts are kept), then start again."
+                        : "Install OSC Stats " + version.ToString(3) + "?\n\nOSC Stats will close and uninstall this copy (your settings are kept), " +
+                          "then open the setup you picked so you can install it like normal.";
                     if (PromptDialog.Ask(owner, "Install selected version", message, "Cancel", "Install") != 1) return;
                     if (!SaveNow()) throw new IOException("Could not save settings. " + lastSaveError);
                     AppMaintenance.StartSetup(picker.FileName, version);
@@ -3312,6 +3313,12 @@ namespace OscStats
             FlatButton reset = new FlatButton("Reset space", true);
             reset.Click += delegate { engine.Space.RequestReset(); };
             d.Row("Reset", "Back to your real space (also a SteamVR keybind: “Playspace: reset the space”)", reset);
+            FlatButton recenter = new FlatButton("Recenter playspace", false);
+            recenter.Click += delegate { engine.Space.RequestRecenter(); };
+            d.Row("Recenter", "Moves the saved playspace so where you're standing becomes its center", recenter);
+            FlatButton goCenter = new FlatButton("Go to center", false);
+            goCenter.Click += delegate { engine.Space.RequestGoToCenter(); };
+            d.Row("Go to center", "Moves you to the center of your playspace, like a drag. Reset undoes it", goCenter);
             FlatButton binds = new FlatButton("SteamVR keybinds", false);
             binds.Click += delegate { OpenSteamVrBindings(); };
             d.Row("Keybinds", "Bind the drag buttons (e.g. the grip on each hand)", binds);
@@ -5130,7 +5137,6 @@ namespace OscStats
             RefreshStreaming();
             RefreshGames();
             Engine.DriverInstall installing = engine.InstallingDriver;
-            RefreshDriverButton(dragInstall, SpaceDragDriver.Installed ? "Repair driver" : "Install driver", installing, Engine.DriverInstall.SpaceDrag);
             RefreshDriverButton(calibrationInstall, CalibrationDriverButtonLabel(), installing, Engine.DriverInstall.Calibration);
             RefreshDriverButton(driversUninstall, "Uninstall drivers", installing, Engine.DriverInstall.Uninstall);
             ApplyQueuedSettings();

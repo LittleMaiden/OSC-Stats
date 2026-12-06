@@ -19,7 +19,7 @@ namespace OscStatsSetup
 {
     static class Program
     {
-        internal const string Version = "1.3.81";
+        internal const string Version = "1.3.8";
 
         [STAThread]
         static void Main()
@@ -33,17 +33,68 @@ namespace OscStatsSetup
         internal static string VersionText { get { return Version; } }
     }
 
+    // Installs LibreHardwareMonitor with winget (Windows Package Manager), like OSC Stats' Options does.
+    static class Lhm
+    {
+        const string WingetId = "LibreHardwareMonitor.LibreHardwareMonitor";
+
+        internal static string Find()
+        {
+            try
+            {
+                string packages = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WinGet\Packages");
+                if (Directory.Exists(packages))
+                    foreach (string d in Directory.GetDirectories(packages, WingetId + "*"))
+                        foreach (string f in Directory.GetFiles(d, "LibreHardwareMonitor.exe", SearchOption.AllDirectories)) return f;
+            }
+            catch { }
+            foreach (string g in new[] {
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"LibreHardwareMonitor\LibreHardwareMonitor.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"LibreHardwareMonitor\LibreHardwareMonitor.exe"),
+                Path.Combine(Program.InstallDir, @"LibreHardwareMonitor\LibreHardwareMonitor.exe") })
+                if (File.Exists(g)) return g;
+            return null;
+        }
+
+        // null when installed, otherwise why not. The setup window stays responsive while winget runs.
+        internal static string Install()
+        {
+            string error = null;
+            var done = new ManualResetEvent(false);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    var psi = new ProcessStartInfo("winget", "install --id " + WingetId + " -e --silent --accept-source-agreements --accept-package-agreements --disable-interactivity")
+                    { UseShellExecute = false, CreateNoWindow = true };
+                    using (Process p = Process.Start(psi))
+                    {
+                        if (!p.WaitForExit(600000)) { try { p.Kill(); } catch { } error = "winget took too long"; }
+                        // 0 = installed; 0x8A15002B = already installed
+                        else if (p.ExitCode != 0 && p.ExitCode != -1978335189) error = "winget returned " + p.ExitCode;
+                    }
+                }
+                catch (System.ComponentModel.Win32Exception) { error = "winget isn't available on this PC"; }
+                catch (Exception e) { error = e.Message; }
+                done.Set();
+            });
+            while (!done.WaitOne(50)) Application.DoEvents();
+            if (error == null && Find() == null) error = "winget finished but LibreHardwareMonitor wasn't found";
+            return error;
+        }
+    }
+
     sealed class SetupForm : Form
     {
         readonly Label status = new Label();
         readonly Button install = new Button(), cancel = new Button();
-        readonly CheckBox desktop = new CheckBox();
+        readonly CheckBox desktop = new CheckBox(), lhm = new CheckBox();
         Icon setupIcon;
 
         public SetupForm()
         {
             Text = "OSC Stats " + Program.VersionText + " Setup";
-            ClientSize = new Size(560, 300); MinimumSize = MaximumSize = Size;
+            ClientSize = new Size(560, 328); MinimumSize = MaximumSize = Size;
             FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(14, 19, 22); ForeColor = Color.FromArgb(230, 238, 242); Font = new Font("Segoe UI", 10f);
             try
@@ -58,13 +109,17 @@ namespace OscStatsSetup
             Label pathTitle = new Label { Text = "Install location", AutoSize = true, Location = new Point(31, 112) };
             TextBox path = new TextBox { Text = Program.InstallDir, ReadOnly = true, Location = new Point(34, 137), Width = 492, BackColor = Color.FromArgb(25, 36, 44), ForeColor = ForeColor, BorderStyle = BorderStyle.FixedSingle };
             desktop.Text = "Create a desktop shortcut"; desktop.Checked = true; desktop.AutoSize = true; desktop.Location = new Point(31, 177);
+            // LibreHardwareMonitor gives OSC Stats CPU temperature, power and clocks. Installed by default when it's missing.
+            bool haveLhm = Lhm.Find() != null;
+            lhm.Text = haveLhm ? "LibreHardwareMonitor is already installed" : "Install LibreHardwareMonitor (CPU temperature, power and clocks)";
+            lhm.Checked = !haveLhm; lhm.Enabled = !haveLhm; lhm.AutoSize = true; lhm.Location = new Point(31, 204);
             // Keep the status label clear of the action buttons. WinForms labels paint their full
             // bounds, so an overlapping transparent-looking label can cover the button text.
-            status.Text = "Ready to install"; status.AutoSize = false; status.Size = new Size(250, 38); status.Location = new Point(31, 221); status.TextAlign = ContentAlignment.MiddleLeft; status.ForeColor = Color.FromArgb(160, 174, 182);
-            install.Text = "Install"; install.Size = new Size(105, 38); install.Location = new Point(307, 221); install.FlatStyle = FlatStyle.Flat; install.BackColor = Color.FromArgb(45, 212, 191); install.ForeColor = Color.FromArgb(14, 19, 22); install.Font = new Font("Segoe UI Semibold", 10f);
-            cancel.Text = "Cancel"; cancel.Size = new Size(105, 38); cancel.Location = new Point(421, 221); cancel.FlatStyle = FlatStyle.Flat; cancel.ForeColor = ForeColor;
+            status.Text = "Ready to install"; status.AutoSize = false; status.Size = new Size(250, 38); status.Location = new Point(31, 249); status.TextAlign = ContentAlignment.MiddleLeft; status.ForeColor = Color.FromArgb(160, 174, 182);
+            install.Text = "Install"; install.Size = new Size(105, 38); install.Location = new Point(307, 249); install.FlatStyle = FlatStyle.Flat; install.BackColor = Color.FromArgb(45, 212, 191); install.ForeColor = Color.FromArgb(14, 19, 22); install.Font = new Font("Segoe UI Semibold", 10f);
+            cancel.Text = "Cancel"; cancel.Size = new Size(105, 38); cancel.Location = new Point(421, 249); cancel.FlatStyle = FlatStyle.Flat; cancel.ForeColor = ForeColor;
             install.Click += delegate { Install(); }; cancel.Click += delegate { Close(); };
-            Controls.AddRange(new Control[] { title, desc, pathTitle, path, desktop, status, install, cancel });
+            Controls.AddRange(new Control[] { title, desc, pathTitle, path, desktop, lhm, status, install, cancel });
             AcceptButton = install; CancelButton = cancel;
         }
 
@@ -87,8 +142,16 @@ namespace OscStatsSetup
                 CreateShortcut(Path.Combine(programs, "OSC Stats.lnk"), exe, target);
                 if (desktop.Checked) CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "OSC Stats.lnk"), exe, target);
 
+                string lhmNote = "";
+                if (lhm.Checked && lhm.Enabled && Lhm.Find() == null)
+                {
+                    SetStatus("Installing LibreHardwareMonitor…");
+                    string error = Lhm.Install();
+                    lhmNote = error == null ? "\n\nLibreHardwareMonitor was installed too. OSC Stats turns on its sensor server and starts it (Windows asks for administrator permission)."
+                        : "\n\nLibreHardwareMonitor wasn't installed (" + error + "). You can install it later from OSC Stats' Options.";
+                }
                 status.Text = "Installed successfully"; UseWaitCursor = false;
-                if (PromptDialog.Ask(this, "OSC Stats installed", "OSC Stats " + Program.VersionText + " was installed to:\n\n" + target + "\n\nLaunch it now?", "Yes", "No") == 0)
+                if (PromptDialog.Ask(this, "OSC Stats installed", "OSC Stats " + Program.VersionText + " was installed to:\n\n" + target + lhmNote + "\n\nLaunch it now?", "Yes", "No") == 0)
                     Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = target });
                 Close();
             }

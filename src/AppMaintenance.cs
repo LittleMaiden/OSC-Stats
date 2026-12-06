@@ -149,6 +149,13 @@ namespace OscStats
                 if (!File.Exists(executable)) throw new IOException("The current OSC Stats executable was not found.");
                 if (!File.Exists(setup)) throw new IOException("The selected setup file was not found.");
                 WaitForExit(parent);
+                if (IsZip(setup))
+                {
+                    // the release zip: its files replace this copy's in place (settings, bindings and shortcuts are kept)
+                    ApplySetup(setup, executable);
+                    using (Process.Start(new ProcessStartInfo(executable) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(executable) })) { }
+                    return 0;
+                }
                 string target = Path.GetDirectoryName(executable);
                 bool installed = string.Equals(executable, Path.Combine(InstallDir, AppName), StringComparison.OrdinalIgnoreCase);
                 Uninstall(target, executable, installed);   // settings (config.json) are kept for the new install
@@ -192,6 +199,11 @@ namespace OscStats
             }
         }
 
+        internal static bool IsZip(string path)
+        {
+            return string.Equals(Path.GetExtension(path), ".zip", StringComparison.OrdinalIgnoreCase);
+        }
+
         static SetupPackage LoadSetup(string path, bool includeFiles)
         {
             // Reflection-only loads of the same version cannot coexist reliably in a single AppDomain.
@@ -217,28 +229,30 @@ namespace OscStats
             public SetupPackage Read(string path, bool includeFiles)
             {
                 var file = new FileInfo(path);
-                if (!file.Exists || !string.Equals(file.Extension, ".exe", StringComparison.OrdinalIgnoreCase) || file.Length > SetupSizeLimit)
-                    throw new IOException("Choose an OSC Stats Setup executable.");
-                var installer = Assembly.ReflectionOnlyLoad(File.ReadAllBytes(file.FullName));
-                using (Stream payload = installer.GetManifestResourceStream("OscStats.Payload.zip"))
+                bool zip = IsZip(path);
+                if (!file.Exists || !(zip || string.Equals(file.Extension, ".exe", StringComparison.OrdinalIgnoreCase)) || file.Length > SetupSizeLimit)
+                    throw new IOException("Choose an OSC Stats Setup .exe or an OSC Stats .zip.");
+                Assembly installer = zip ? null : Assembly.ReflectionOnlyLoad(File.ReadAllBytes(file.FullName));
+                using (Stream payload = zip ? (Stream)File.OpenRead(file.FullName) : installer.GetManifestResourceStream("OscStats.Payload.zip"))
                 {
                     if (payload == null) throw new IOException("The selected executable has no OSC Stats setup payload.");
                     using (var archive = new ZipArchive(payload, ZipArchiveMode.Read))
                     {
                         string root = "OSC Stats/";
-                        ZipArchiveEntry entry = archive.GetEntry(root + AppName);
-                        if (entry == null) { root = ""; entry = archive.GetEntry(AppName); }
-                        if (entry == null) throw new IOException("The setup payload is missing OscStats.exe.");
+                        ZipArchiveEntry entry = Entry(archive, root + AppName);
+                        if (entry == null) { root = ""; entry = Entry(archive, AppName); }
+                        if (entry == null) throw new IOException(zip ? "The zip doesn't contain OscStats.exe." : "The setup payload is missing OscStats.exe.");
                         byte[] executable = ReadPayloadFile(entry);
                         AssemblyName name = Assembly.ReflectionOnlyLoad(executable).GetName();
                         if (!string.Equals(name.Name, "OscStats", StringComparison.OrdinalIgnoreCase) ||
-                            name.Version != installer.GetName().Version)
+                            (installer != null && name.Version != installer.GetName().Version))
                             throw new IOException("The application version does not match the setup file.");
                         var package = new SetupPackage { Version = name.Version };
                         if (!includeFiles) return package;
                         package.Application = executable;
                         foreach (string filename in new[] { "openvr_api.dll", "oscstats.vrmanifest" }) AddPackageFile(archive, root, filename, package);
                         foreach (string filename in PackageFiles) AddPackageFile(archive, root, filename, package);
+                        if (zip) AddPackageFile(archive, root, "actions.json", package);   // must match the new OscStats.exe
                         return package;
                     }
                 }
@@ -246,9 +260,19 @@ namespace OscStats
 
             static void AddPackageFile(ZipArchive archive, string root, string filename, SetupPackage package)
             {
-                ZipArchiveEntry entry = archive.GetEntry(root + filename);
+                ZipArchiveEntry entry = Entry(archive, root + filename);
                 if (entry != null) package.Files.Add(filename, ReadPayloadFile(entry));
             }
+        }
+
+        // PowerShell 5's Compress-Archive (used by build.bat) stores paths with backslashes: accept either slash.
+        static ZipArchiveEntry Entry(ZipArchive archive, string name)
+        {
+            ZipArchiveEntry entry = archive.GetEntry(name) ?? archive.GetEntry(name.Replace('/', (char)92));
+            if (entry != null) return entry;
+            foreach (ZipArchiveEntry e in archive.Entries)
+                if (string.Equals(e.FullName.Replace((char)92, '/'), name, StringComparison.OrdinalIgnoreCase)) return e;
+            return null;
         }
 
         static byte[] ReadPayloadFile(ZipArchiveEntry entry)
