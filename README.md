@@ -89,43 +89,6 @@ OSC Stats is a Windows companion for VRChat. It puts live stats and activity in 
 **Quick links:** [Download and start](#download) · [Screenshots](#screenshots) · [SteamVR controls](#in-vr) · [Window settings](#the-window) · [Placeholders](#placeholders) · [Discord setup](#discord) · [Twitch](#stream)
 
 ## Screenshots
-
-### Desktop window
-
-| | |
-|---|---|
-| ![Stats](screenshots/desktop-stats.png) | ![Overlay](screenshots/desktop-overlay.png) |
-| **Stats** | **Overlay** |
-| ![Devices](screenshots/desktop-devices.png) | ![Tracking](screenshots/desktop-tracking.png) |
-| **Devices** | **Tracking** |
-| ![Playspace](screenshots/desktop-playspace.png) | ![Chat](screenshots/desktop-chat.png) |
-| **Playspace** | **Chat** |
-| ![VRChat](screenshots/desktop-vrchat.png) | ![Games](screenshots/desktop-games.png) |
-| **VRChat** | **Games** |
-| ![Discord](screenshots/desktop-discord.png) | ![Overlay Rendering](screenshots/desktop-overlay-rendering.png) |
-| **Discord** | **Overlay Rendering** |
-| ![Input](screenshots/desktop-input.png) | ![Stream](screenshots/desktop-stream.png) |
-| **Input** | **Stream** |
-
-### SteamVR dashboard panel
-
-| | |
-|---|---|
-| ![STATS](screenshots/vr-stats.png) | ![OVERLAY](screenshots/vr-overlay.png) |
-| **STATS** | **OVERLAY** |
-| ![DEVICES](screenshots/vr-devices.png) | ![TRACKING](screenshots/vr-tracking.png) |
-| **DEVICES** | **TRACKING** |
-| ![PLAYSPACE](screenshots/vr-playspace.png) | ![CHAT](screenshots/vr-chat.png) |
-| **PLAYSPACE** | **CHAT** |
-| ![VRCHAT](screenshots/vr-vrchat.png) | ![GAMES](screenshots/vr-games.png) |
-| **VRCHAT** | **GAMES** |
-| ![DISCORD](screenshots/vr-discord.png) | ![STREAM](screenshots/vr-streaming.png) |
-| **DISCORD** | **STREAM** |
-| ![DESKTOP](screenshots/vr-desktop.png) | ![OVERLAY RENDERING](screenshots/vr-rendering.png) |
-| **DESKTOP** | **OVERLAY RENDERING** |
-| ![INPUT](screenshots/vr-input.png) |  |
-| **INPUT** |  |
-
 ## Download
 
 Get **OSC Stats Setup.exe** or the portable **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats/releases). Setup installs for your Windows account in `%LOCALAPPDATA%\OSC Stats` without administrator access. If OSC Stats is running, it offers to close it first. Every file is checked against its SHA-256 hash after installing, and your `config.json` and SteamVR keybinds are never replaced. For the zip, unzip it anywhere and run `OscStats.exe`. Windows 10/11 with .NET Framework 4.7 or newer is needed, and that's built into Windows. SteamVR and LibreHardwareMonitor are optional. Setup installs LibreHardwareMonitor with winget unless you untick it.
