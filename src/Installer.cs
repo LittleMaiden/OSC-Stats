@@ -19,7 +19,7 @@ namespace OscStatsSetup
 {
     static class Program
     {
-        internal const string Version = "1.3.9";
+        internal const string Version = "1.4.0";
 
         [STAThread]
         static void Main()

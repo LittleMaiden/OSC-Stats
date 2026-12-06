@@ -1,10 +1,10 @@
 # OSC Stats
 
-[A quick guide to OSC Stats features](#feature-guide) · [v1.3.9 changes](#whats-new-in-139) · [Download v1.3.9](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.3.9) · [Full release notes](RELEASE_NOTES_1.3.9.md)
+[A quick guide to OSC Stats features](#feature-guide) · [v1.4.0 changes](#whats-new-in-140) · [Download v1.4.0](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.4.0) · [Full release notes](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.4.0)
 
 OSC Stats is a Windows companion for VRChat. It puts live stats and activity in the VRChat chatbox and SteamVR, with tools for tracking, playspace, Discord, media, streaming, and more.
 
-## What's new in 1.3.9 ([full notes](RELEASE_NOTES_1.3.9.md))
+## What's new in 1.4.0 ([full notes](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.4.0))
 
 - **Space Calibrator is built in:** the calibration driver now comes inside OSC Stats. It's pushrax's [OpenVR Space Calibrator](https://github.com/pushrax/OpenVR-SpaceCalibrator) driver, extended for OSC Stats. Nothing is downloaded any more. **Install driver** installs it straight from the app, and a driver installed by an older OSC Stats is updated automatically the next time OSC Stats starts while SteamVR is closed.
 - **Redesigned desktop window:** the tabs are now a sidebar on the left, so every tab fits without scrolling sideways, and the window opens wider (1440 × 800).
