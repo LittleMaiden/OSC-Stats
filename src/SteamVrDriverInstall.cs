@@ -50,7 +50,7 @@ namespace OscStats
             return null;
         }
 
-        // Removes every SteamVR driver OSC Stats installed (Space Drag, its Space Calibrator fork) from SteamVR and disk.
+        // Removes every SteamVR driver OSC Stats installed (Space Drag, its built-in Space Calibrator driver) from SteamVR and disk.
         // Drivers installed separately (e.g. the official Space Calibrator) are left alone.
         public static string UninstallAll(string runtime, out int removed)
         {

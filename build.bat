@@ -39,6 +39,11 @@ if errorlevel 1 ( echo ICON BUILD FAILED & pause & exit /b 1 )
   /resource:bindings\oculus_touch.json,OscStats.bindings.oculus_touch.json /resource:bindings\knuckles.json,OscStats.bindings.knuckles.json ^
   /resource:bindings\vive_controller.json,OscStats.bindings.vive_controller.json /resource:bindings\holographic_controller.json,OscStats.bindings.holographic_controller.json ^
   /resource:bindings\hpmotioncontroller.json,OscStats.bindings.hpmotioncontroller.json /resource:bindings\vd_hand_controller.json,OscStats.bindings.vd_hand_controller.json ^
+  /resource:native\spacecalibrator-driver\01spacecalibrator\bin\win64\driver_01spacecalibrator.dll,OscStats.SpaceCalibrator.driver.dll ^
+  /resource:native\spacecalibrator-driver\01spacecalibrator\driver.vrdrivermanifest,OscStats.SpaceCalibrator.driver.vrdrivermanifest ^
+  /resource:native\spacecalibrator-driver\01spacecalibrator\resources\driver.vrresources,OscStats.SpaceCalibrator.driver.vrresources ^
+  /resource:native\spacecalibrator-driver\01spacecalibrator\resources\settings\default.vrsettings,OscStats.SpaceCalibrator.default.vrsettings ^
+  /resource:native\spacecalibrator-driver\LICENSE,OscStats.SpaceCalibrator.LICENSE ^
   /resource:bindings\pico_controller.json,OscStats.bindings.pico_controller.json /resource:bindings\frame_controller.json,OscStats.bindings.frame_controller.json ^
   src\Program.cs src\AppMaintenance.cs src\Engine.cs src\Core.cs src\ConfigStore.cs src\Stats.cs src\VrOverlay.cs src\VrKeyboardWindow.cs ^
 src\UiControls.cs src\DecisionPopup.cs src\MainForm.cs src\LhmSetup.cs src\ChatGuard.cs src\VdOcr.cs src\WindowCapture.cs src\VrDashboard.cs src\VrDesktop.cs src\DesktopCapture.cs src\VrKeyboard.cs src\OverlayTexture.cs src\NowPlaying.cs src\TwitchStreaming.cs src\TwitchChatDisplay.cs src\Hotkeys.cs src\VrcVideo.cs src\Discord.cs src\DiscordPopups.cs src\DiscordRpcPopups.cs src\PhoneNotifications.cs src\RichPresence.cs src\PopupMedia.cs src\Devices.cs src\Updater.cs src\Tracking.cs src\Calibration.cs src\Chat.cs src\Playspace.cs src\ControllerCatalog.cs src\DebugLog.cs src\SteamVrDriverInstall.cs src\Vrc.cs src\VrcOscQuery.cs src\VrGames.cs src\VrcAutomation.cs src\WindowsClipboard.cs src\PanelPointer.cs src\openvr_api.cs

@@ -11,6 +11,7 @@ OscStats.optimized.exe
 /openvr_api.dll
 *.zip
 /native/oscstats-driver/build*/
+/native/spacecalibrator-driver/build/
 
 # editor / OS clutter
 .vs/

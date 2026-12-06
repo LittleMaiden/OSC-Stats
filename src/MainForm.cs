@@ -2713,12 +2713,12 @@ namespace OscStats
             SettingsSection drivers = new SettingsSection("Tracking drivers", "Install or repair the calibration driver. Space Drag doesn't need a driver.");
             calibrationInstall = new FlatButton(CalibrationDriverButtonLabel(), false);
             calibrationInstall.Click += delegate { engine.InstallCalibrationDriver((error, status) => ShowDriverInstallResult("Calibration", error, status)); };
-            drivers.Row("Space Calibrator", "Uses an existing compatible driver or installs our fork for calibration and tracking estimation", calibrationInstall);
+            drivers.Row("Space Calibrator", "Installs the Space Calibrator driver built into OSC Stats (based on pushrax's OpenVR Space Calibrator) for calibration and tracking estimation", calibrationInstall);
             driversUninstall = new FlatButton("Uninstall drivers", false);
             driversUninstall.Click += delegate
             {
                 if (PromptDialog.Ask(this, "Uninstall drivers",
-                    "Remove every SteamVR driver OSC Stats installed (the Space Calibrator fork, and the Space Drag driver older versions used)? " +
+                    "Remove every SteamVR driver OSC Stats installed (its built-in Space Calibrator driver, and the Space Drag driver older versions used)? " +
                     "Calibration and tracking estimation stop working until you install the driver again. " +
                     "A separately installed Space Calibrator is not touched. Exit SteamVR first.",
                     "Uninstall", "Cancel") != 0) return;
@@ -5168,7 +5168,7 @@ namespace OscStats
 
         static string CalibrationDriverButtonLabel()
         {
-            return SpaceCalibrator.ExternalInstalled ? "Check existing driver" : SpaceCalibrator.ManagedInstalled ? "Repair driver" : "Install driver";
+            return !SpaceCalibrator.ManagedInstalled ? "Install driver" : SpaceCalibrator.UpToDate ? "Repair driver" : "Update driver";
         }
 
         void ShowDriverInstallResult(string name, string error, string status)

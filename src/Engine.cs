@@ -56,9 +56,10 @@ namespace OscStats
 
         public void InstallCalibrationDriver(Action<string, string> completed = null)
         {
-            bool useExisting = false;
-            InstallDriver(DriverInstall.Calibration, "Calibration", () => SpaceCalibrator.Install(out useExisting), completed,
-                () => useExisting ? ExistingCalibrationDriverStatus() : null);
+            string note = null;
+            InstallDriver(DriverInstall.Calibration, "Calibration", () => SpaceCalibrator.Install(out note), completed,
+                () => note != null ? "Calibration driver installed. " + note :
+                      Calibration.DriverFound && SpaceCalibrator.UpToDate ? "The calibration driver is installed, connected and ready." : null);
         }
 
         public void UninstallDrivers(Action<string, string> completed = null)
@@ -82,13 +83,6 @@ namespace OscStats
                 Log("Driver uninstall: " + status);
                 if (completed != null) completed(error, status);
             });
-        }
-
-        string ExistingCalibrationDriverStatus()
-        {
-            if (Calibration.DriverFound) return "The existing Space Calibrator driver is connected and ready.";
-            if (!VrConnected) return "Existing Space Calibrator driver found. Start SteamVR to check compatibility.";
-            return Calibration.DriverConnectionError ?? "Existing driver found. Enable it in SteamVR's Manage Add-ons and restart if needed.";
         }
 
         void InstallDriver(DriverInstall driver, string name, Func<string> install, Action<string, string> completed,
@@ -511,6 +505,8 @@ namespace OscStats
             thread.IsBackground = true;
             thread.Name = "OscStatsEngine";
             thread.Start();
+            // an installed calibration driver from an older OSC Stats is replaced by the built-in one
+            ThreadPool.QueueUserWorkItem(delegate { SpaceCalibrator.UpdateIfOutdated(); });
         }
 
         public void Stop()
@@ -1364,7 +1360,7 @@ namespace OscStats
             // Options
             s.CheckUpdates = cfg.AutoUpdates; s.Version = Updater.CurrentText; s.UpdateStatus = UpdateStatus ?? "";
             s.CalibrationDriverInstalled = SpaceCalibrator.ManagedInstalled;
-            s.ExternalCalibrationDriver = SpaceCalibrator.ExternalInstalled;
+            s.CalibrationDriverOutdated = s.CalibrationDriverInstalled && !SpaceCalibrator.UpToDate;
             s.InstallingDriver = InstallingDriver;
             s.DriverInstallStatus = DriverInstallStatus;
             s.UpdatePrompt = UpdatePromptVisible; s.UpdateTag = UpdatePromptTag ?? ""; s.UpdateNotes = UpdatePromptNotes ?? "";

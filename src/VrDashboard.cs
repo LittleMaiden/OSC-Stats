@@ -115,7 +115,7 @@ namespace OscStats
         internal bool OverlayLowLatency, MenuPanels60Fps;
         internal OverlayRenderProfile[] OverlayProfiles = OverlayRenderProfile.Defaults();
         internal VrKeyboard.Rotation KeyboardRotation;
-        public bool CalibrationDriverInstalled, ExternalCalibrationDriver;
+        public bool CalibrationDriverInstalled, CalibrationDriverOutdated;
         internal Engine.DriverInstall InstallingDriver;
         public string DriverInstallStatus = "";
 
@@ -134,7 +134,7 @@ namespace OscStats
                 CalCheck, CalMm, CalQuickContactCm, CalOffsetSystem, string.Join(",", CalOffset), LossOn, LossStatus, LossStrength, DcVoiceEnabled, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcPopupSource, DcEmotes, DcRpc, DcPopupStatus, DcVoiceStatus,
                 CheckUpdates, Version, UpdateStatus, UpdatePrompt, UpdateTag, UpdateNotes, KeyboardLayout, KeyboardScale, KeyboardColor, KeyboardRotation,
                 string.Join(",", KeyboardOffset), KeyboardSavedPin,
-                OverlayRenderScale, OverlayAntialiasing, OverlayLowLatency, MenuPanels60Fps, DesktopFps, DesktopMaxFps, DesktopAdmin, DesktopRenderBoost, string.Join(",", OverlayProfiles), CalibrationDriverInstalled, ExternalCalibrationDriver, InstallingDriver, DriverInstallStatus,
+                OverlayRenderScale, OverlayAntialiasing, OverlayLowLatency, MenuPanels60Fps, DesktopFps, DesktopMaxFps, DesktopAdmin, DesktopRenderBoost, string.Join(",", OverlayProfiles), CalibrationDriverInstalled, CalibrationDriverOutdated, InstallingDriver, DriverInstallStatus,
                 StatusOn, StatusNow, string.Join("¦", ChatLines.ToArray()), StatusSeconds, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpStatus, SpFloor, SpMeasuredHeight, SpHeightOffset, SpBed, SpBedH, SpCalActive, SpTriggerDetected, SpStandPhase, SpAutoHeight, SpBothFloor, SpCapturingBoth, SpCalProgress,
                 VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcPromptInviteRequests, VcReply, VcPromptInvites, VcEye, VcWhitelistCount, VcRelaunchStatus, VcLastWorld, VcAvatarStatus, VcAccount, VcInviteStatus, VcHeightOn, VcHeightMeters, VcHeightStatus, VcIrlHeight, VcIrlMeters,
                 VcUserId, string.Join("¦", Array.ConvertAll(VcSavedAccounts, a => a.Key + ":" + a.Value)),
@@ -2530,8 +2530,8 @@ namespace OscStats
             y += 60;
             g.DrawString("TRACKING DRIVERS", small, Brush(Muted), left.X + 24, y); y += 32;
             bool driversIdle = s.InstallingDriver == Engine.DriverInstall.None;
-            string calibration = s.InstallingDriver == Engine.DriverInstall.Calibration ? "CHECKING CALIBRATION DRIVER…" :
-                s.ExternalCalibrationDriver ? "CHECK EXISTING CALIBRATION DRIVER" : s.CalibrationDriverInstalled ? "REPAIR CALIBRATION DRIVER" : "INSTALL CALIBRATION DRIVER";
+            string calibration = s.InstallingDriver == Engine.DriverInstall.Calibration ? "INSTALLING CALIBRATION DRIVER…" :
+                !s.CalibrationDriverInstalled ? "INSTALL CALIBRATION DRIVER" : s.CalibrationDriverOutdated ? "UPDATE CALIBRATION DRIVER" : "REPAIR CALIBRATION DRIVER";
             Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 48), calibration, false, "tracking:space:install", driversIdle);
             y += 54;
             using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })

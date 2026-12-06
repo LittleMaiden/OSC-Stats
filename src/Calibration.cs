@@ -1,7 +1,7 @@
 // Space calibration built into OSC Stats (C# 5). Lines up devices from a second tracking system (e.g. Lighthouse /
 // Tundra trackers) with the headset's system (e.g. Quest via Virtual Desktop).
 //
-// Uses the separately installed Space Calibrator driver (v1.5.x, protocol 4):
+// Uses the Space Calibrator driver built into OSC Stats (native\spacecalibrator-driver, protocol 4):
 //  - raw (uncalibrated) poses: shared memory "OpenVRSpaceCalibratorPoseMemoryV1" =
 //      uint64 writeIndex, then 65536 x { int64 sampleTime; int32 deviceId; pad; DriverPose_t (280 bytes) }
 //  - offsets: named pipe \\.\pipe\OpenVRSpaceCalibratorDriver (message mode), 88-byte Request -> 8-byte Response;

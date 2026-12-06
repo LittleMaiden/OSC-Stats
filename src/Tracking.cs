@@ -2,15 +2,12 @@
 //  - OpenVR-SmoothTracking: its SteamVR driver listens on UDP 127.0.0.1:7629 for
 //      <h>START</h><HMDS>30</HMDS><ControllerS>10</ControllerS><TrackerS>30</TrackerS><lefth>1</lefth><righth>2</righth>
 //    (0-100 smoothing per device type; lefth/righth = the controllers' device indexes). Same message its own app sends.
-//  - OpenVR Space Calibrator's protocol 4 driver is installed separately from the OSC Stats fork.
+//  - SpaceCalibrator: installs the Space Calibrator driver built into OscStats.exe (protocol 4).
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
-using System.Net;
 using System.Net.Sockets;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
@@ -83,99 +80,128 @@ namespace OscStats
         }
     }
 
+    // The Space Calibrator driver is built into OscStats.exe: pushrax's OpenVR-SpaceCalibrator driver, extended to
+    // protocol 4 (native\spacecalibrator-driver). Nothing is downloaded. It's installed to
+    // %LOCALAPPDATA%\OSC Stats\drivers\01spacecalibrator and registered with SteamVR.
     public static class SpaceCalibrator
     {
         const string DriverName = "01spacecalibrator";
         const string DriverDll = @"bin\win64\driver_01spacecalibrator.dll";
-        const string PackageUrl = "https://github.com/darkwolfie37/OpenVR-SpaceCalibrator/releases/download/oscstats-calibration-v1.5.1/OSC-Stats-Calibration-Driver-x64.zip";
-        const string PackageSha256 = "820704CAF9A11813A34FF3F559C382D36A32B4FA2510C9FA83E59BD9301CE6AC";
-        const int MaxPackageBytes = 1024 * 1024;
         static readonly string DriverDirectory = SteamVrDriverInstall.DirectoryFor(DriverName);
+        // file in the driver folder -> resource name in OscStats.exe
+        static readonly string[,] BuiltIn =
+        {
+            { DriverDll, "OscStats.SpaceCalibrator.driver.dll" },
+            { SteamVrDriverInstall.Manifest, "OscStats.SpaceCalibrator.driver.vrdrivermanifest" },
+            { @"resources\driver.vrresources", "OscStats.SpaceCalibrator.driver.vrresources" },
+            { @"resources\settings\default.vrsettings", "OscStats.SpaceCalibrator.default.vrsettings" },
+            { "LICENSE", "OscStats.SpaceCalibrator.LICENSE" },
+        };
 
         public static bool ManagedInstalled { get { return HasDriverFiles(DriverDirectory); } }
 
-        public static string Install(out bool useExisting)
+        static byte[] builtInDll;
+        static byte[] BuiltInDll { get { return builtInDll ?? (builtInDll = ReadBuiltIn()[DriverDll]); } }
+
+        static readonly object driverCheckLock = new object();
+        static DateTime nextDriverCheck;
+        static bool upToDate;
+
+        // the installed driver is the one built into this version of OSC Stats
+        public static bool UpToDate
         {
-            useExisting = false;
+            get
+            {
+                lock (driverCheckLock)
+                {
+                    if (DateTime.UtcNow < nextDriverCheck) return upToDate;
+                    try
+                    {
+                        string dll = Path.Combine(DriverDirectory, DriverDll);
+                        upToDate = File.Exists(dll) && File.ReadAllBytes(dll).SequenceEqual(BuiltInDll);
+                    }
+                    catch { upToDate = false; }
+                    nextDriverCheck = DateTime.UtcNow.AddSeconds(2);
+                    return upToDate;
+                }
+            }
+        }
+
+        static Dictionary<string, byte[]> ReadBuiltIn()
+        {
+            var payload = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+            System.Reflection.Assembly asm = typeof(SpaceCalibrator).Assembly;
+            for (int i = 0; i < BuiltIn.GetLength(0); i++)
+                using (Stream source = asm.GetManifestResourceStream(BuiltIn[i, 1]))
+                {
+                    if (source == null) throw new InvalidDataException("This copy of OSC Stats is missing its calibration driver (" + BuiltIn[i, 0] + ").");
+                    using (var output = new MemoryStream()) { source.CopyTo(output); payload.Add(BuiltIn[i, 0], output.ToArray()); }
+                }
+            return payload;
+        }
+
+        // Installs (or repairs / updates) the built-in driver. note: anything else the user should know.
+        public static string Install(out string note)
+        {
+            note = null;
             try
             {
                 string runtime = OpenVR.RuntimePath();
                 Engine.Log("Calibration driver: SteamVR runtime " + (string.IsNullOrEmpty(runtime) ? "could not be located." : "at " + runtime + "."));
-                string existing = FindInstalledDriver(runtime, NormalizeDirectory(DriverDirectory));
-                if (existing != null)
-                {
-                    Engine.Log("Calibration driver: found existing driver at " + existing + ". Checking the driver SteamVR loads.");
-                    useExisting = true;
-                    return null;
-                }
                 string vrpathreg = SteamVrDriverInstall.RegistrationTool(runtime);
                 if (vrpathreg == null) return "Install and start SteamVR once before installing the calibration driver.";
 
-                Engine.Log("Calibration driver: downloading the OSC Stats fork.");
-                Dictionary<string, byte[]> payload = ReadPackage(DownloadPackage());
-                Engine.Log("Calibration driver: verified the package checksum. Destination: " + DriverDirectory);
+                Dictionary<string, byte[]> payload = ReadBuiltIn();
+                Engine.Log("Calibration driver: installing the built-in driver to " + DriverDirectory);
                 string dllPath = Path.Combine(DriverDirectory, DriverDll);
                 if (File.Exists(dllPath) && !File.ReadAllBytes(dllPath).SequenceEqual(payload[DriverDll]) && ProcessUtil.IsRunning("vrserver"))
-                    return "Exit SteamVR before replacing the calibration driver.";
+                    return "Exit SteamVR, then install the calibration driver again (the old one is still loaded).";
 
                 foreach (var file in payload)
                     if (file.Key != SteamVrDriverInstall.Manifest)
                         SteamVrDriverInstall.InstallFile(Path.Combine(DriverDirectory, file.Key), file.Value);
                 SteamVrDriverInstall.InstallFile(Path.Combine(DriverDirectory, SteamVrDriverInstall.Manifest), payload[SteamVrDriverInstall.Manifest]);
+                lock (driverCheckLock) nextDriverCheck = DateTime.MinValue;
                 Engine.Log("Calibration driver: registering with SteamVR.");
-                return SteamVrDriverInstall.Register(vrpathreg, DriverDirectory);
-            }
-            catch (WebException e)
-            {
-                using (e.Response) return "Couldn't download the calibration driver (" + e.Message + ").";
+                string error = SteamVrDriverInstall.Register(vrpathreg, DriverDirectory);
+                if (error != null) return error;
+                note = SetOthersAside(runtime, vrpathreg);
+                return null;
             }
             catch (Exception e) { return e.Message; }
         }
 
-        static byte[] DownloadPackage()
+        // SteamVR should load the built-in driver, not another Space Calibrator driver with the same name:
+        // other registered copies are unregistered (their files are left alone).
+        static string SetOthersAside(string runtime, string vrpathreg)
         {
-            PopupMedia.EnableModernTls();
-            var request = (HttpWebRequest)WebRequest.Create(PackageUrl);
-            request.UserAgent = "OSC-Stats";
-            request.Timeout = request.ReadWriteTimeout = 15000;
-            using (WebResponse response = request.GetResponse())
-            using (Stream source = response.GetResponseStream())
-            using (var output = new MemoryStream())
+            string ours = NormalizeDirectory(DriverDirectory);
+            string inSteamVr = null;
+            foreach (string other in OtherDrivers(runtime, ours))
             {
-                var buffer = new byte[8192];
-                int count;
-                while ((count = source.Read(buffer, 0, buffer.Length)) > 0)
-                {
-                    if (output.Length + count > MaxPackageBytes) throw new InvalidDataException("The calibration driver download is too large.");
-                    output.Write(buffer, 0, count);
-                }
-                return output.ToArray();
+                if (!string.IsNullOrEmpty(runtime) && string.Equals(NormalizeDirectory(other), NormalizeDirectory(Path.Combine(runtime, "drivers", DriverName)), StringComparison.OrdinalIgnoreCase))
+                { inSteamVr = other; continue; }
+                string error = SteamVrDriverInstall.Unregister(vrpathreg, other);
+                Engine.Log("Calibration driver: " + (error == null ? "unregistered the separately installed copy at " + other + " so SteamVR loads the built-in one."
+                                                                   : "couldn't unregister the separately installed copy at " + other + ": " + error));
             }
+            if (inSteamVr == null) return null;
+            Engine.Log("Calibration driver: another copy is in SteamVR's own drivers folder (" + inSteamVr + ").");
+            return "Space Calibrator's own driver is also in SteamVR's drivers folder. Uninstall Space Calibrator in Windows Settings → Apps so SteamVR uses the built-in one.";
         }
 
-        static Dictionary<string, byte[]> ReadPackage(byte[] bytes)
+        // Called at start: an installed driver from an older OSC Stats (or the old download) is replaced while SteamVR is closed.
+        public static void UpdateIfOutdated()
         {
-            using (SHA256 sha = SHA256.Create())
-                if (BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "") != PackageSha256)
-                    throw new InvalidDataException("The calibration driver download failed verification.");
-
-            var payload = new Dictionary<string, byte[]>();
-            using (var archive = new ZipArchive(new MemoryStream(bytes, false)))
+            try
             {
-                foreach (string file in new[] { DriverDll, SteamVrDriverInstall.Manifest, @"resources\driver.vrresources", @"resources\settings\default.vrsettings", "LICENSE", "NOTICE" })
-                {
-                    string entryName = file == "LICENSE" || file == "NOTICE" ? file : DriverName + "\\" + file;
-                    ZipArchiveEntry entry = archive.GetEntry(entryName) ?? archive.GetEntry(entryName.Replace('\\', '/'));
-                    if (entry == null) throw new InvalidDataException("The calibration driver ZIP is missing " + file + ".");
-                    using (Stream source = entry.Open())
-                    using (var output = new MemoryStream())
-                    {
-                        source.CopyTo(output);
-                        payload.Add(file, output.ToArray());
-                    }
-                }
+                if (!ManagedInstalled || UpToDate) return;
+                if (ProcessUtil.IsRunning("vrserver")) { Engine.Log("Calibration driver: an older driver is installed; it's updated the next time OSC Stats starts while SteamVR is closed (or use Install driver)."); return; }
+                string note;
+                string error = Install(out note);
+                Engine.Log("Calibration driver: " + (error == null ? "updated to the built-in driver." + (note != null ? " " + note : "") : "couldn't update (" + error + ")"));
             }
-            return payload;
+            catch (Exception e) { Engine.Log("Calibration driver: couldn't check for an update (" + e.Message + ")"); }
         }
 
         static bool HasDriverFiles(string path)
@@ -186,55 +212,38 @@ namespace OscStats
 
         static string NormalizeDirectory(string path) { return Path.GetFullPath(path).TrimEnd('\\', '/'); }
 
-        static string FindInstalledDriver(string runtime, string exclude = null)
+        static List<string> OtherDrivers(string runtime, string exclude)
         {
+            var found = new List<string>();
             if (!string.IsNullOrEmpty(runtime))
             {
                 string builtIn = Path.Combine(runtime, "drivers", DriverName);
-                if (HasDriverFiles(builtIn)) return builtIn;
+                if (HasDriverFiles(builtIn)) found.Add(builtIn);
             }
             string paths = Environment.GetEnvironmentVariable("VR_PATHREG_OVERRIDE");
             if (string.IsNullOrEmpty(paths))
                 paths = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"openvr\openvrpaths.vrpath");
-            if (!File.Exists(paths)) return null;
+            if (!File.Exists(paths)) return found;
             var registry = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(paths));
             object external;
-            if (registry == null || !registry.TryGetValue("external_drivers", out external)) return null;
+            if (registry == null || !registry.TryGetValue("external_drivers", out external)) return found;
             var entries = external as System.Collections.IEnumerable;
-            if (entries == null) return null;
+            if (entries == null) return found;
             foreach (object entry in entries)
             {
                 string path = entry as string;
                 if (!string.IsNullOrEmpty(path) && HasDriverFiles(path) &&
-                    !string.Equals(NormalizeDirectory(path), exclude, StringComparison.OrdinalIgnoreCase)) return path;
+                    !string.Equals(NormalizeDirectory(path), exclude, StringComparison.OrdinalIgnoreCase)) found.Add(path);
             }
-            return null;
-        }
-
-        static readonly object driverCheckLock = new object();
-        static DateTime nextDriverCheck;
-        static bool externalInstalled;
-
-        public static bool ExternalInstalled
-        {
-            get
-            {
-                lock (driverCheckLock)
-                {
-                    if (DateTime.UtcNow < nextDriverCheck) return externalInstalled;
-                    try { externalInstalled = FindInstalledDriver(SmoothTracking.SteamVrDir(), NormalizeDirectory(DriverDirectory)) != null; }
-                    catch { externalInstalled = false; }
-                    nextDriverCheck = DateTime.UtcNow.AddSeconds(2);
-                    return externalInstalled;
-                }
-            }
+            return found;
         }
 
         public static bool Installed
         {
             get
             {
-                try { return FindInstalledDriver(SmoothTracking.SteamVrDir()) != null; }
+                if (ManagedInstalled) return true;
+                try { return OtherDrivers(SmoothTracking.SteamVrDir(), NormalizeDirectory(DriverDirectory)).Count > 0; }
                 catch { return false; }
             }
         }
