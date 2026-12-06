@@ -77,37 +77,6 @@ OSC Stats is a Windows companion for VRChat. It puts live stats and activity in 
 **Quick links:** [Download and start](#download) · [Screenshots](#screenshots) · [SteamVR controls](#in-vr) · [Window settings](#the-window) · [Placeholders](#placeholders) · [Discord setup](#discord) · [Twitch](#stream)
 
 ## Screenshots
-
-### Desktop window
-
-| | |
-|---|---|
-| ![Stats](screenshots/desktop-1-stats.png) | ![Overlay](screenshots/desktop-2-overlay.png) |
-| **Stats** | **Overlay** |
-| ![Devices](screenshots/desktop-3-devices.png) | ![Tracking](screenshots/desktop-4-tracking.png) |
-| **Devices** | **Tracking** |
-| ![Playspace](screenshots/desktop-5-playspace.png) | ![Chat](screenshots/desktop-6-chat.png) |
-| **Playspace** | **Chat** |
-| ![VRChat](screenshots/desktop-7-vrchat.png) | ![Discord](screenshots/desktop-8-discord.png) |
-| **VRChat** | **Discord** |
-| ![Options](screenshots/desktop-9-options.png) | |
-| **Options** | |
-
-### SteamVR dashboard panel
-
-| | |
-|---|---|
-| ![Stats](screenshots/vr-1-stats.png) | ![Overlay](screenshots/vr-2-overlay.png) |
-| **STATS** | **OVERLAY** |
-| ![Devices](screenshots/vr-3-devices.png) | ![Tracking](screenshots/vr-4-tracking.png) |
-| **DEVICES** | **TRACKING** |
-| ![Playspace](screenshots/vr-5-playspace.png) | ![Chat](screenshots/vr-6-chat.png) |
-| **PLAYSPACE** | **CHAT** |
-| ![VRChat](screenshots/vr-7-vrchat.png) | ![Discord](screenshots/vr-8-discord.png) |
-| **VRCHAT** | **DISCORD** |
-| ![Options](screenshots/vr-9-options.png) | |
-| **OPTIONS** | |
-
 ## Download
 
 Get **OSC Stats Setup.exe** or the portable **zip** from [Releases](https://github.com/LittleMaiden/OSC-Stats/releases). Setup installs for your Windows account in `%LOCALAPPDATA%\OSC Stats` without administrator access. If OSC Stats is running, it offers to close it first. Every file is checked against its SHA-256 hash after installing, and your `config.json` and SteamVR keybinds are never replaced. For the zip, unzip it anywhere and run `OscStats.exe`. Windows 10/11 with .NET Framework 4.7 or newer is needed, and that's built into Windows. SteamVR and LibreHardwareMonitor are optional. Setup installs LibreHardwareMonitor with winget unless you untick it.
