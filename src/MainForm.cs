@@ -575,8 +575,8 @@ namespace OscStats
             BackColor = Theme.Bg; ForeColor = Theme.Text; Font = Theme.Body;
             ApplyThemeIcons(Theme.Accent, Theme.Bg);
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(Theme.S(1260), Theme.S(760));
-            MinimumSize = new Size(Theme.S(900), Theme.S(560));
+            ClientSize = new Size(Theme.S(1440), Theme.S(800));
+            MinimumSize = new Size(Theme.S(1060), Theme.S(600));
             DoubleBuffered = true;
 
             saveTimer.Interval = 400;
@@ -587,7 +587,9 @@ namespace OscStats
             Panel content = new Panel(); content.Dock = DockStyle.Fill; content.BackColor = Theme.Bg;
             Controls.Add(content);
             Controls.Add(BuildSidebar());
-            Controls.Add(BuildHeader());
+            Control header = BuildHeader();   // also builds the tab rail (nav)
+            Controls.Add(nav);       // docked after the header, so the rail runs down the left under it
+            Controls.Add(header);
 
             pages = new FlowLayoutPanel[tabs.Length];
             for (int i = 0; i < pages.Length; i++) pages[i] = NewPage();
@@ -608,6 +610,7 @@ namespace OscStats
             BuildGamesPage(pages[GamesTab]);
             BuildOverlayRenderingPage(pages[RenderingTab]);
             loading = false;
+            ThemeNativeControls(this);
             SelectTab(0);
 
             BuildTray();
@@ -621,9 +624,32 @@ namespace OscStats
             p.Dock = DockStyle.Fill; p.FlowDirection = FlowDirection.TopDown; p.WrapContents = false;
             p.AutoScroll = true; p.BackColor = Theme.Bg; p.Padding = new Padding(Theme.S(18), Theme.S(16), Theme.S(10), Theme.S(16));
             p.Visible = false;
+            DarkScrollbars(p);
             p.Resize += delegate { FitWidths(p); };
             p.ControlAdded += delegate { FitWidths(p); };
             return p;
+        }
+
+        [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern int SetWindowTheme(IntPtr hwnd, string appName, string idList);
+
+        // Windows' dark scrollbars (instead of the bright default) when the app theme is dark
+        static void DarkScrollbars(Control c)
+        {
+            if (Theme.Bg.GetBrightness() >= 0.5f) return;
+            EventHandler apply = delegate { try { SetWindowTheme(c.Handle, "DarkMode_Explorer", null); } catch { } };
+            if (c.IsHandleCreated) apply(c, EventArgs.Empty); else c.HandleCreated += apply;
+        }
+
+        // Text boxes and lists are Windows controls with bright borders and scrollbars: give them Windows' dark look
+        static void ThemeNativeControls(Control root)
+        {
+            foreach (Control c in root.Controls)
+            {
+                if (c is TextBoxBase) Ui.DarkNative(c, ((TextBoxBase)c).Multiline ? "DarkMode_Explorer" : "DarkMode_CFD");
+                else if (c is ListBox) { ((ListBox)c).BorderStyle = BorderStyle.FixedSingle; Ui.DarkNative(c, "DarkMode_Explorer"); }
+                ThemeNativeControls(c);
+            }
         }
 
         static void FitWidths(FlowLayoutPanel p)
@@ -675,6 +701,7 @@ namespace OscStats
                 popup.ShowIcon = false;
                 popup.MinimizeBox = popup.MaximizeBox = false;
                 popup.KeyPreview = true;
+                popup.HandleCreated += delegate { DarkTitleBar(popup); };
                 popup.KeyDown += delegate (object sender, KeyEventArgs e)
                 {
                     if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; popup.Close(); }
@@ -730,6 +757,7 @@ namespace OscStats
             new[] { "#FCF434", "#FFFFFF", "#9C59D1", "#2C2C2C" }
         };
         Action relayoutHeader;
+        Panel nav;
         static readonly string[] desktopTabKeys = { "stats", "overlay", "devices", "tracking", "playspace", "chat", "vrchat", "discord", "input", "", "streaming", "games", "rendering" };
         static readonly string[] desktopTabNames = { "Stats", "Overlay", "Devices", "Tracking", "Playspace", "Chat", "VRChat", "Discord", "Input", "Options", "Stream", "Games", "Overlay Rendering" };
         static readonly int[] desktopTabDefaults = { 0, 1, 2, 3, 4, 5, 6, GamesTab, 7, RenderingTab, InputTab, 10 };
@@ -787,16 +815,20 @@ namespace OscStats
             h.Controls.Add(small); h.Controls.Add(brand);
             Control pride = CreatePrideButton(); h.Controls.Add(pride);
 
+            // the tabs live in a navigation rail down the left side (13 tabs don't fit one header row)
             string[] names = desktopTabNames;
             tabs = new TabButton[names.Length];
             string[] tabOrder = OrderedTabKeys();
+            nav = new Panel { Dock = DockStyle.Left, Width = Theme.S(204), BackColor = Theme.Header, AutoScroll = true };
+            DarkScrollbars(nav);
+            nav.Paint += delegate (object o, PaintEventArgs e) { using (Pen p = new Pen(Theme.Border)) e.Graphics.DrawLine(p, nav.Width - 1, 0, nav.Width - 1, nav.Height); };
             foreach (string key in tabOrder)
             {
                 int i = Array.IndexOf(desktopTabKeys, key);
-                TabButton t = new TabButton(names[i]);
+                TabButton t = new TabButton(names[i]) { Vertical = true };
                 int idx = i;
                 t.Click += delegate { SelectTab(idx); };
-                h.Controls.Add(t);
+                nav.Controls.Add(t);
                 tabs[i] = t;
             }
 
@@ -843,35 +875,28 @@ namespace OscStats
             relayoutHeader = delegate
             {
                 int right = h.Width - Theme.S(20);
-                int actionsWidth = optionsGear.Width + sendSwitch.Width + sendLbl.PreferredWidth + quitBtn.Width + community.Width + Theme.S(72);
-                int tabLeft = Theme.S(170), tabRight = right - actionsWidth;
+                int tabHeight = Theme.S(64);
+                if (h.Height != tabHeight) h.Height = tabHeight;
+                // the rail, in the chosen tab order
                 string[] ordered = OrderedTabKeys();
-                int totalWidth = tabLeft;
-                foreach (string key in ordered) totalWidth += tabs[Array.IndexOf(desktopTabKeys, key)].Width;
-                bool twoRows = totalWidth > tabRight;
-                int tabHeight = Theme.S(twoRows ? 40 : 64);
-                int tx = tabLeft, ty = 0;
-                for (int slot = 0; slot < ordered.Length; slot++)
+                int ty = Theme.S(12);
+                foreach (string key in ordered)
                 {
-                    int i = Array.IndexOf(desktopTabKeys, ordered[slot]);
-                    TabButton tab = tabs[i];
-                    int requiredWidth = tab.Width + (i == RenderingTab && slot + 1 < ordered.Length && ordered[slot + 1] == "input" ? tabs[InputTab].Width : 0);
-                    if (twoRows && tx > tabLeft && tx + requiredWidth > (ty == 0 ? tabRight : right)) { tx = tabLeft; ty += tabHeight; }
-                    tab.Height = tabHeight;
-                    tab.Location = new Point(tx, ty);
-                    tx += tab.Width;
+                    TabButton tab = tabs[Array.IndexOf(desktopTabKeys, key)];
+                    tab.Bounds = new Rectangle(Theme.S(10), ty - nav.VerticalScroll.Value, nav.ClientSize.Width - Theme.S(20), Theme.S(38));
+                    ty += Theme.S(41);
                 }
-                if (h.Height != ty + tabHeight) h.Height = ty + tabHeight;
                 optionsGear.Location = new Point(right - optionsGear.Width, (tabHeight - optionsGear.Height) / 2);
                 sendSwitch.Location = new Point(optionsGear.Left - Theme.S(12) - sendSwitch.Width, (tabHeight - sendSwitch.Height) / 2);
                 sendLbl.Location = new Point(sendSwitch.Left - Theme.S(10) - sendLbl.PreferredWidth, (tabHeight - sendLbl.PreferredHeight) / 2);
                 quitBtn.Location = new Point(sendLbl.Left - Theme.S(24) - quitBtn.Width, (tabHeight - quitBtn.Height) / 2);
                 community.Location = new Point(quitBtn.Left - Theme.S(8) - community.Width, (tabHeight - community.Height) / 2);
                 pride.Location = new Point(Theme.S(12), (tabHeight - pride.Height) / 2);
-                small.Top = Theme.S(twoRows ? 3 : 12);
-                brand.Top = Theme.S(twoRows ? 13 : 26);
+                small.Top = Theme.S(12);
+                brand.Top = Theme.S(26);
             };
             h.Resize += delegate { relayoutHeader(); };
+            nav.Resize += delegate { relayoutHeader(); };
             relayoutHeader();
             h.Paint += delegate (object s, PaintEventArgs e)
             {
@@ -955,6 +980,7 @@ namespace OscStats
         static Label StatusLine(Card c, int i)
         {
             Label l = Ui.Label("…", Theme.Body, Theme.Muted);
+            l.AutoSize = false;   // a fixed width, so long lines end in "…" instead of running past the card
             l.Location = new Point(Theme.S(14), Theme.S(12) + i * Theme.S(26));
             l.Width = Theme.S(266);
             l.Height = Theme.S(22);
@@ -2170,6 +2196,7 @@ namespace OscStats
             SettingsSection input = new SettingsSection("OSC Stats keyboard",
                 "Opens when you select a text field in the SteamVR dashboard.");
             keyboardLayout = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = Theme.S(190) };
+            keyboardLayout.BackColor = Theme.Input; keyboardLayout.ForeColor = Theme.Text; Ui.DarkNative(keyboardLayout, "DarkMode_CFD");
             keyboardLayout.Items.AddRange(VrKeyboard.LayoutNames);
             keyboardLayout.SelectedIndexChanged += delegate
             {
@@ -2952,7 +2979,18 @@ namespace OscStats
             hotkeyActions.Clear();
         }
 
-        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); RegisterHotkeys(); }
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); DarkTitleBar(this); RegisterHotkeys(); }
+
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+        // Windows' dark title bar to match a dark theme (attribute 20 on Windows 10 20H1+ and 11, 19 on older 10)
+        internal static void DarkTitleBar(Form form)
+        {
+            if (Theme.Bg.GetBrightness() >= 0.5f) return;
+            int on = 1;
+            try { if (DwmSetWindowAttribute(form.Handle, 20, ref on, 4) != 0) DwmSetWindowAttribute(form.Handle, 19, ref on, 4); } catch { }
+        }
 
         protected override void WndProc(ref Message m)
         {
@@ -3309,7 +3347,9 @@ namespace OscStats
             dragSens = new ValueSlider(Config.MinDragSensitivity, Config.MaxDragSensitivity, Config.DragSensitivityStep,
                 2, store.GetNum("playspace.dragSensitivity", 1.0));
             dragSens.ValueChanged += delegate { store.Set("playspace.dragSensitivity", Math.Round(dragSens.Value, 2)); ScheduleSave(); };
-            d.Row("Drag sensitivity", "1 = the world moves exactly with your hand; up to 12 = twelve times as far", dragSens);
+            d.Row("Drag sensitivity", "1 = the world moves exactly with your hand; up to 20 = twenty times as far", dragSens);
+            playspaceController = ControllerCombo("playspace.controller");
+            d.Row("Controller", "For Space Drag and floor calibration. Auto detect uses whichever hand you press with; pick a controller or type to use only that one, even from another tracking system", playspaceController);
             FlatButton reset = new FlatButton("Reset space", true);
             reset.Click += delegate { engine.Space.RequestReset(); };
             d.Row("Reset", "Back to your real space (also a SteamVR keybind: “Playspace: reset the space”)", reset);
@@ -3384,6 +3424,55 @@ namespace OscStats
             page.Controls.Add(f.Finish());
         }
 
+        // ---- Drag / floor controller choices (ControllerCatalog ids; "" = auto detect)
+        ComboBox playspaceController;
+        readonly Dictionary<ComboBox, List<string>> controllerIds = new Dictionary<ComboBox, List<string>>();
+        KeyValuePair<string, string>[] shownControllers;
+        bool fillingControllers;
+
+        ComboBox ControllerCombo(string path)
+        {
+            ComboBox c = Ui.Combo(new string[0], 0);
+            c.Width = Theme.S(330);
+            c.DropDownWidth = Theme.S(420);
+            c.Tag = path;
+            controllerIds[c] = new List<string>();
+            c.SelectedIndexChanged += delegate
+            {
+                if (fillingControllers || c.SelectedIndex < 0 || c.SelectedIndex >= controllerIds[c].Count) return;
+                store.Set(path, controllerIds[c][c.SelectedIndex]);
+                ScheduleSave();
+            };
+            FillControllerCombo(c);
+            return c;
+        }
+
+        void FillControllerCombo(ComboBox c)
+        {
+            string path = (string)c.Tag, saved = store.GetStr(path, store.GetStr("playspace.floorController", store.GetStr("playspace.dragController", "")));
+            var items = new List<KeyValuePair<string, string>>(ControllerCatalog.Items);
+            if (!items.Exists(i => i.Key == saved)) items.Add(new KeyValuePair<string, string>(saved, ControllerCatalog.Label(saved)));
+            fillingControllers = true;
+            try
+            {
+                c.BeginUpdate();
+                c.Items.Clear(); controllerIds[c].Clear();
+                foreach (KeyValuePair<string, string> i in items) { c.Items.Add(i.Value); controllerIds[c].Add(i.Key); }
+                c.SelectedIndex = controllerIds[c].IndexOf(saved);
+                c.EndUpdate();
+            }
+            finally { fillingControllers = false; }
+        }
+
+        void FillControllerCombos(bool force)
+        {
+            if (playspaceController == null) return;
+            KeyValuePair<string, string>[] now = ControllerCatalog.Items;
+            if (!force && ReferenceEquals(now, shownControllers)) return;
+            shownControllers = now;
+            if (!playspaceController.DroppedDown) FillControllerCombo(playspaceController);
+        }
+
         void SetFloorMode(bool auto)
         {
             if (engine.Space.FloorCalibrationActive) return;
@@ -3433,6 +3522,7 @@ namespace OscStats
         void RefreshPlayspace()
         {
             if (spaceStatus == null) return;
+            FillControllerCombos(false);
             string s = !engine.VrConnected ? "SteamVR isn't running" : engine.Space.Status;
             if (spaceStatus.Text != s) { spaceStatus.Text = s; spaceStatus.Size = spaceStatus.PreferredSize; }
             string fs = engine.Space.FixFloorStatus;
@@ -4549,6 +4639,13 @@ namespace OscStats
                 return;
             }
             if (a == "cal:calibrate") { ToggleCalibration(); return; }
+            if (a.StartsWith("space:controller:set:", StringComparison.Ordinal))
+            {
+                store.Set("playspace.controller", Uri.UnescapeDataString(a.Substring("space:controller:set:".Length)));
+                ScheduleSave();
+                FillControllerCombos(true);
+                return;
+            }
             string calPrefix = a.StartsWith("cal:ref:set:", StringComparison.Ordinal) ? "cal:ref:set:" :
                 a.StartsWith("cal:target:set:", StringComparison.Ordinal) ? "cal:target:set:" : null;
             if (calPrefix != null)

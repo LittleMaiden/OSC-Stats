@@ -130,6 +130,7 @@ namespace OscStats
         // Playspace tab
         public bool DragEnabled = true, GravityOn = false, HideBoundary = false, MarkCenter = false, AutoHeightCalibration = false;
         public bool FloorUseBothControllers;
+        public string PlayspaceController = "";   // ControllerCatalog id for Space Drag and floor calibration; "" = auto detect
         public double DragSensitivity = 1.0, Gravity = 9.8, BoundaryFadeBefore = 0.7;
         internal const double MinDragSensitivity = 0.1, MaxDragSensitivity = 20, DragSensitivityStep = 0.05;
         internal const int DragSensitivitySteps = 398;
@@ -382,6 +383,7 @@ namespace OscStats
                 c.MarkCenter = Bool(ps, "markCenter", c.MarkCenter);
                 c.AutoHeightCalibration = Bool(ps, "autoHeightCalibration", c.AutoHeightCalibration);
                 c.FloorUseBothControllers = Bool(ps, "floorUseBothControllers", c.FloorUseBothControllers);
+                c.PlayspaceController = Str(ps, "controller", Str(ps, "floorController", Str(ps, "dragController", c.PlayspaceController))) ?? "";
                 c.SpaceHeight = Math.Max(-2, Math.Min(2, Num(ps, "height", c.SpaceHeight)));
                 c.BedOn = Bool(ps, "bed", c.BedOn);
                 c.BedHeight = Math.Max(0, Math.Min(1.5, Num(ps, "bedHeight", c.BedHeight)));

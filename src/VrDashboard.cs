@@ -80,7 +80,9 @@ namespace OscStats
         // Playspace
         public bool SpDrag, SpGravity, SpHideBoundary, SpCenter; public double SpSens = 1, SpGrav = 9.8, SpBedH = 0.6; public bool SpBed;
         public bool SpCalActive, SpTriggerDetected, SpStandPhase, SpAutoHeight, SpBothFloor, SpCapturingBoth; public int SpCalProgress;
-        public string SpStatus = "", SpFloor = ""; public double SpMeasuredHeight = double.NaN, SpHeightOffset;
+        public string SpStatus = "", SpFloor = "";
+        internal string SpController = "";
+        internal readonly List<CalDevice> SpControllers = new List<CalDevice>(); public double SpMeasuredHeight = double.NaN, SpHeightOffset;
         // VRChat
         public bool VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcPromptInviteRequests, VcReply, VcPromptInvites; public double VcEye = double.NaN; public int VcWhitelistCount;
         public string VcRelaunchStatus = "", VcLastWorld = "", VcAvatarStatus = "", VcAccount = "", VcInviteStatus = "";
@@ -150,6 +152,8 @@ namespace OscStats
             for (int i = 0; i < DesktopResourceBudgets.Keys.Length; i++) b.Append('|').Append(DesktopBudgets[i]);
             b.Append('|').Append(DesktopWidth).Append('|').Append(DesktopCurvature).Append('|').Append(DesktopOpacity).Append('|').Append(DesktopOrigin);
             b.Append('|').Append(DesktopOpenOnStartup);
+            b.Append('|').Append(SpController);
+            foreach (CalDevice d in SpControllers) b.Append('|').Append(d.Serial).Append(':').Append(d.Name);
             return b.ToString();
         }
 
@@ -496,7 +500,8 @@ namespace OscStats
                 MaintenanceAction action;
                 maintenancePrompt = Enum.TryParse(choice, out action) ? (MaintenanceAction?)action : null;
             }
-            else if (a != null && a == pressed && (a.StartsWith("dash:cal:ref:set:") || a.StartsWith("dash:cal:target:set:") || a.StartsWith("dash:cal:quick:set:")))
+            else if (a != null && a == pressed && (a.StartsWith("dash:cal:ref:set:") || a.StartsWith("dash:cal:target:set:") || a.StartsWith("dash:cal:quick:set:") ||
+                a.StartsWith("dash:space:controller:set:")))
             { openMenu = null; lock (Actions) Actions.Enqueue(a); }
             else if (a != null && a == pressed && a.StartsWith("dash:vrc:friend:")) { lock (Actions) Actions.Enqueue(a); }
             else if (a != null && a == pressed) { if (a == "cal:clear") clearArmedUntil = DateTime.MinValue; lock (Actions) Actions.Enqueue(a); }
@@ -753,7 +758,7 @@ namespace OscStats
         const int MenuPageSize = 5;
         int menuOffset;
         float menuScrollRemainder;
-        bool CalibrationMenuOpen { get { return openMenu == "cal:ref" || openMenu == "cal:target" || openMenu == "cal:quick"; } }
+        bool CalibrationMenuOpen { get { return openMenu == "cal:ref" || openMenu == "cal:target" || openMenu == "cal:quick" || openMenu == "space:controller"; } }
         public bool FriendsMenuOpen { get { return Page == "vrchat" && openMenu == "friends"; } }
         string friendQuery = "", streamQuery = "", moderationQuery = "", timeoutText = TwitchStreaming.DefaultTimeout, moderationError = "";
         string grantUsername = "", grantChannel = "", grantError = "";
@@ -1140,12 +1145,12 @@ namespace OscStats
             g.DrawString("FRAME RATE · " + (fps + 30) + " FPS", small, Brush(Text), x, y);
             DrawHeightRail(g, new RectangleF(x, y + 26, width, 34), "desktopfps", fps / (float)desktopFpsSteps, true, 0);
             g.DrawString("Most frames per second (30 to " + DesktopTabMaxFps + "); a frame is only sent when the screen changes.",
-                small, Brush(Muted), new RectangleF(x, y + 66, width, 44));
-            y += 118;
+                small, Brush(Muted), new RectangleF(x, y + 66, width, 54));
+            y += 126;
             y = SwitchRow(g, body, card, y, "Open on desktop on startup", s.DesktopOpenOnStartup, "dash:desktop:startup", 52);
             g.DrawString("The OSC Stats dashboard tab starts on the desktop instead of this menu.", small, Brush(Muted),
-                new RectangleF(x, y, width, 44));
-            y += 50;
+                new RectangleF(x, y, width, 54));
+            y += 60;
             SwitchRow(g, body, card, y, "Prioritize desktop rendering", s.DesktopRenderBoost, "dash:render:desktopboost", 52);
             RenderDesktopLook(g, s, section, small, pill, right.X + 24, right.Y + 22, right.Width - 48);
         }
@@ -1885,6 +1890,7 @@ namespace OscStats
             int visible = Math.Min(MenuPageSize, choices.Count - menuOffset);
             float footer = choices.Count > MenuPageSize ? 50 : 0;
             RectangleF list = new RectangleF(field.X, field.Bottom + 6, field.Width, Math.Max(1, visible) * rowHeight + 12 + footer);
+            if (list.Bottom > H - ContentY - 8 && field.Y - 6 - list.Height >= -ContentY + 8) list.Y = field.Y - 6 - list.Height;   // no room below: open upward
             using (SolidBrush shadow = new SolidBrush(Color.FromArgb(120, 0, 0, 0))) g.FillRectangle(shadow, list.X + 6, list.Y + 8, list.Width, list.Height);
             FillRound(g, list, 12, Card, Accent);
             if (choices.Count == 0)
@@ -1931,12 +1937,12 @@ namespace OscStats
             Button(g, pill, new RectangleF(left.X + 32 + quarter, y + 4, quarter, 52), "RECENTER", false, "space:recenter");
             Button(g, pill, new RectangleF(left.X + 40 + quarter * 2, y + 4, quarter, 52), "GO TO CENTER", false, "space:gocenter");
             Button(g, pill, new RectangleF(left.X + 48 + quarter * 3, y + 4, quarter, 52), "KEYBINDS", false, "bindings");
-            g.DrawString("Hold to drag. Release to stop.", small, Brush(Muted), left.X + 24, y + 61);
-            y += 88;
-            y = SwitchRow(g, body, left, y, "Hide the boundary", s.SpHideBoundary, "dash:space:hideboundary", 46);
-            y = SwitchRow(g, body, left, y, "Mark the center", s.SpCenter, "dash:space:center", 46);
+            RectangleF controllerField = InlineDropdown(g, small, pill, left, y + 64, "CONTROLLER", ControllerName(s, s.SpController), "space:controller");
+            y += 110;
+            y = SwitchRow(g, body, left, y, "Hide the boundary", s.SpHideBoundary, "dash:space:hideboundary", 42);
+            y = SwitchRow(g, body, left, y, "Mark the center", s.SpCenter, "dash:space:center", 42);
             // bed: lowered by the bed's height so lying on it puts you on the game's floor
-            g.DrawString("BED HEIGHT", section, Brush(Muted), left.X + 24, y); y += 40;
+            g.DrawString("BED HEIGHT", section, Brush(Muted), left.X + 24, y); y += 36;
             y = SwitchRow(g, body, left, y, "Use bed height", s.SpBed, "dash:space:bed", 56);
             float bh = (left.Width - 48 - 12) / 2;
             Stepper(g, small, pill, new RectangleF(left.X + 24, y + 4, bh + 40, 52), "FLOOR AT", s.SpBedH, s.SpBedH.ToString("0.00") + " m", "dash:space:bedh:-0.01", "dash:space:bedh:0.01");
@@ -2008,6 +2014,29 @@ namespace OscStats
             else DrawNumberField(g, pill, field, "space:standingheight", standing, sv);
             DrawHeightRail(g, new RectangleF(right.X + 24, ry + 31, right.Width - 48, 28), "standingheight",
                 (step < 0 ? 110 : step) / 200f, !s.SpCalActive, 0);
+            if (openMenu == "space:controller") RenderCalibrationMenu(g, small, pill, new RectangleF(left.X + 24, controllerField.Y, left.Width - 48, controllerField.Height), s.SpControllers, s.SpController);
+        }
+
+        static string ControllerName(DashState s, string id)
+        {
+            CalDevice d = s.SpControllers.Find(c => c.Serial == (id ?? ""));
+            return d == null ? "Auto detect" : d.Name;
+        }
+
+        // A label on the left and a drop-down field filling the rest of the row (38 px high)
+        RectangleF InlineDropdown(Graphics g, Font small, Font pill, RectangleF card, float y, string label, string text, string menu)
+        {
+            SizeF size = g.MeasureString(label, small);
+            g.DrawString(label, small, Brush(Muted), card.X + 24, y + (38 - size.Height) / 2);
+            float x = card.X + 24 + size.Width + 12;
+            RectangleF field = new RectangleF(x, y, card.Right - 24 - x, 38);
+            bool open = openMenu == menu;
+            FillRound(g, field, 10, open || Hover(field) ? CardHover : Bg, open ? Accent : Border);
+            using (StringFormat one = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center })
+                g.DrawString(text, small, Brush(Text), new RectangleF(field.X + 12, field.Y, field.Width - 50, field.Height), one);
+            Center(g, open ? "▴" : "▾", pill, open ? Accent : Muted, new RectangleF(field.Right - 38, field.Y, 34, field.Height));
+            AddHit(field, "menu:" + menu);
+            return field;
         }
 
         void DrawHeightRail(Graphics g, RectangleF hit, string key, float value, bool enabled, float baseline)

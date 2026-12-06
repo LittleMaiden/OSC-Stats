@@ -519,7 +519,7 @@ namespace OscStats
             if (thread != null) thread.Join(4000);
         }
 
-        public static void Log(string s) { Console.WriteLine("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + s); }
+        public static void Log(string s) { Console.WriteLine("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + s); DebugLog.FromMainLog(s); }
 
         public static bool IsAdmin()
         {
@@ -1289,6 +1289,9 @@ namespace OscStats
             s.SpAutoHeight = cfg.AutoHeightCalibration;
             s.SpHeightOffset = Playspace.ManualFloorOffset(cfg);
             s.SpBothFloor = cfg.FloorUseBothControllers; s.SpCapturingBoth = Space.FloorUsesBothControllers;
+            s.SpController = cfg.PlayspaceController ?? "";
+            foreach (KeyValuePair<string, string> c in ControllerCatalog.Items) s.SpControllers.Add(new CalDevice { Serial = c.Key, Name = c.Value });
+            if (!s.SpControllers.Exists(c => c.Serial == s.SpController)) s.SpControllers.Add(new CalDevice { Serial = s.SpController, Name = ControllerCatalog.Label(s.SpController) });
             // VRChat
             s.VcRelaunch = cfg.VrcRelaunch; s.VcRelaunchStatus = Vrc.RelaunchStatus ?? ""; s.VcLastWorld = Vrc.LastWorld ?? "";
             s.GamesBusy = Games.Busy; s.GamesStatus = Games.Status;

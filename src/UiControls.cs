@@ -555,6 +555,7 @@ namespace OscStats
     public class TabButton : ThemedControl
     {
         public bool Selected;
+        public bool Vertical;   // a row in the left navigation rail instead of a tab in the header
         public TabButton(string text)
         {
             Text = text; Font = Theme.Tab;
@@ -563,6 +564,21 @@ namespace OscStats
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics; Theme.Smooth(g);
+            if (Vertical)
+            {
+                g.Clear(Parent != null ? Parent.BackColor : Theme.Side);
+                if (Selected || hover)
+                    using (GraphicsPath p = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Theme.S(8)))
+                    using (SolidBrush b = new SolidBrush(Selected ? Theme.TabSelected : Theme.TabHover))
+                        g.FillPath(b, p);
+                if (Selected)
+                    using (GraphicsPath p = Theme.Round(new RectangleF(Theme.S(4), Theme.S(10), Theme.S(4), Height - Theme.S(20)), Theme.S(2)))
+                    using (SolidBrush b = new SolidBrush(Theme.Accent))
+                        g.FillPath(b, p);
+                TextRenderer.DrawText(g, Text, Font, new Rectangle(Theme.S(18), 0, Width - Theme.S(22), Height), Selected ? Theme.Text : Theme.Muted,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                return;
+            }
             if (Selected || hover)
                 using (SolidBrush b = new SolidBrush(Selected ? Theme.TabSelected : Theme.TabHover))
                     g.FillRectangle(b, ClientRectangle);
@@ -622,6 +638,17 @@ namespace OscStats
             return t;
         }
 
+        [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern int SetWindowTheme(IntPtr hwnd, string appName, string idList);
+
+        // Windows' own dark look for a native control (dropdowns, spin arrows) when the app theme is dark
+        public static void DarkNative(Control c, string theme)
+        {
+            if (Theme.Bg.GetBrightness() >= 0.5f) return;
+            EventHandler apply = delegate { try { SetWindowTheme(c.Handle, theme, null); } catch { } };
+            if (c.IsHandleCreated) apply(c, EventArgs.Empty); else c.HandleCreated += apply;
+        }
+
         public static NumericUpDown Number(double value, double min, double max, double step, int decimals)
         {
             NumericUpDown n = new NumericUpDown();
@@ -630,13 +657,17 @@ namespace OscStats
             n.Value = (decimal)Math.Max(min, Math.Min(max, value));
             n.BorderStyle = BorderStyle.FixedSingle; n.BackColor = Theme.Input; n.ForeColor = Theme.Text; n.Font = Theme.Body;
             n.Width = Theme.S(90); n.TextAlign = HorizontalAlignment.Right;
+            n.BorderStyle = BorderStyle.None;
+            DarkNative(n, "DarkMode_Explorer");
+            if (n.Controls.Count > 0) DarkNative(n.Controls[0], "DarkMode_Explorer");   // the up / down arrows
             return n;
         }
 
         public static ComboBox Combo(string[] items, int selected)
         {
             ComboBox c = new ComboBox();
-            c.DropDownStyle = ComboBoxStyle.DropDownList; c.FlatStyle = FlatStyle.Flat;
+            c.DropDownStyle = ComboBoxStyle.DropDownList; c.FlatStyle = FlatStyle.Standard;
+            DarkNative(c, "DarkMode_CFD");
             c.BackColor = Theme.Input; c.ForeColor = Theme.Text; c.Font = Theme.Body;
             c.Items.AddRange(items);
             if (items.Length > 0) c.SelectedIndex = Math.Max(0, Math.Min(items.Length - 1, selected));

@@ -1,8 +1,20 @@
 # OSC Stats
 
-[A quick guide to OSC Stats features](#feature-guide) · [v1.3.8 changes](#whats-new-in-138) · [Download v1.3.8](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.3.8) · [Full release notes](RELEASE_NOTES_1.3.8.md)
+[A quick guide to OSC Stats features](#feature-guide) · [v1.3.9 changes](#whats-new-in-139) · [Download v1.3.9](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.3.9) · [Full release notes](RELEASE_NOTES_1.3.9.md)
 
 OSC Stats is a Windows companion for VRChat. It puts live stats and activity in the VRChat chatbox and SteamVR, with tools for tracking, playspace, Discord, media, streaming, and more.
+
+## What's new in 1.3.9 ([full notes](RELEASE_NOTES_1.3.9.md))
+
+- **Redesigned desktop window:** the tabs are now a sidebar on the left, so every tab fits without scrolling sideways, and the window opens wider (1440 × 800).
+- **Choose your controller for the playspace:** one **Controller** drop-down (desktop Playspace tab and the VR PLAYSPACE tab) picks the controller for both Space Drag and floor calibration. **Auto detect** is the default. The list shows your connected controllers and every controller type SteamVR knows (Valve, HTC, Meta, Pico and more). A chosen controller is used directly, even when it's from a different tracking system than the one SteamVR gives the hand role to (for example Virtual Desktop hand tracking next to your controllers, or Lighthouse controllers with a Quest).
+- **Playspace changes are never turned down:** drag, Fix Floor, Calibrate Height, Recenter and Measure bed always do what you asked. If SteamVR won't save a change, OSC Stats fills in the room data it wants and tries again, and if it still refuses, applies the change as a preview. Floor and height results are no longer rejected for being far from the old floor, uneven controllers or a moving headset.
+- **Debug logs:** `%APPDATA%\OSCStats\logs\debug` has `playspace.txt` (drag, every playspace write and fallback) and `calibration.txt` (floor, height, bed, controller models and tracking calibration).
+- **More accurate floor:** Fix Floor, Calibrate Height and Measure bed now find the floor from the controller's 3D model, the way it's lying, instead of assuming every controller sits 4 cm off the floor.
+- **Room Setup isn't required:** the Playspace tools work in whatever space SteamVR is using, with or without a saved room, and OSC Stats no longer asks you to run Room Setup.
+- **Dark everywhere:** text boxes, lists, number boxes, drop-downs, scrollbars and the window's title bar follow the dark theme instead of showing white Windows borders.
+- **VR Desktop tab:** the hint text under **Frame rate** and **Open on desktop on startup** is no longer cut off.
+- New screenshots of every desktop tab and every SteamVR dashboard tab.
 
 ## What's new in 1.3.8 ([full notes](RELEASE_NOTES_1.3.8.md))
 
@@ -82,31 +94,37 @@ OSC Stats is a Windows companion for VRChat. It puts live stats and activity in 
 
 | | |
 |---|---|
-| ![Stats](screenshots/desktop-1-stats.png) | ![Overlay](screenshots/desktop-2-overlay.png) |
+| ![Stats](screenshots/desktop-stats.png) | ![Overlay](screenshots/desktop-overlay.png) |
 | **Stats** | **Overlay** |
-| ![Devices](screenshots/desktop-3-devices.png) | ![Tracking](screenshots/desktop-4-tracking.png) |
+| ![Devices](screenshots/desktop-devices.png) | ![Tracking](screenshots/desktop-tracking.png) |
 | **Devices** | **Tracking** |
-| ![Playspace](screenshots/desktop-5-playspace.png) | ![Chat](screenshots/desktop-6-chat.png) |
+| ![Playspace](screenshots/desktop-playspace.png) | ![Chat](screenshots/desktop-chat.png) |
 | **Playspace** | **Chat** |
-| ![VRChat](screenshots/desktop-7-vrchat.png) | ![Discord](screenshots/desktop-8-discord.png) |
-| **VRChat** | **Discord** |
-| ![Options](screenshots/desktop-9-options.png) | |
-| **Options** | |
+| ![VRChat](screenshots/desktop-vrchat.png) | ![Games](screenshots/desktop-games.png) |
+| **VRChat** | **Games** |
+| ![Discord](screenshots/desktop-discord.png) | ![Overlay Rendering](screenshots/desktop-overlay-rendering.png) |
+| **Discord** | **Overlay Rendering** |
+| ![Input](screenshots/desktop-input.png) | ![Stream](screenshots/desktop-stream.png) |
+| **Input** | **Stream** |
 
 ### SteamVR dashboard panel
 
 | | |
 |---|---|
-| ![Stats](screenshots/vr-1-stats.png) | ![Overlay](screenshots/vr-2-overlay.png) |
+| ![STATS](screenshots/vr-stats.png) | ![OVERLAY](screenshots/vr-overlay.png) |
 | **STATS** | **OVERLAY** |
-| ![Devices](screenshots/vr-3-devices.png) | ![Tracking](screenshots/vr-4-tracking.png) |
+| ![DEVICES](screenshots/vr-devices.png) | ![TRACKING](screenshots/vr-tracking.png) |
 | **DEVICES** | **TRACKING** |
-| ![Playspace](screenshots/vr-5-playspace.png) | ![Chat](screenshots/vr-6-chat.png) |
+| ![PLAYSPACE](screenshots/vr-playspace.png) | ![CHAT](screenshots/vr-chat.png) |
 | **PLAYSPACE** | **CHAT** |
-| ![VRChat](screenshots/vr-7-vrchat.png) | ![Discord](screenshots/vr-8-discord.png) |
-| **VRCHAT** | **DISCORD** |
-| ![Options](screenshots/vr-9-options.png) | |
-| **OPTIONS** | |
+| ![VRCHAT](screenshots/vr-vrchat.png) | ![GAMES](screenshots/vr-games.png) |
+| **VRCHAT** | **GAMES** |
+| ![DISCORD](screenshots/vr-discord.png) | ![STREAM](screenshots/vr-streaming.png) |
+| **DISCORD** | **STREAM** |
+| ![DESKTOP](screenshots/vr-desktop.png) | ![OVERLAY RENDERING](screenshots/vr-rendering.png) |
+| **DESKTOP** | **OVERLAY RENDERING** |
+| ![INPUT](screenshots/vr-input.png) |  |
+| **INPUT** |  |
 
 ## Download
 

@@ -59,7 +59,6 @@ namespace OscStats
             return config.AutoHeightCalibration ? 0 : config.SpaceHeight;
         }
         DateTime calibrationListenAt, floorCaptureDeadline, standUntil, standDeadline;
-        const double ControllerFloorOffset = 0.04, MaxFloorCorrection = 0.25;
         bool heightStandPhase;
         double pendingFloorY;
         readonly object floorRequestLock = new object();
@@ -247,8 +246,14 @@ namespace OscStats
             return 1 / (1 + tau / dt);
         }
 
+        Config cfg = new Config();
+        int dragWritesAtStart;
+
         void Tick(Config c, double dt, long now, TrackedDevicePose_t[] poses)
         {
+            cfg = c;
+            ControllerCatalog.Refresh(now);
+            foreach (uint d in FloorDevices()) ControllerCatalog.Prefetch(ControllerCatalog.ShapeFor(c.PlayspaceController, d));
             int revision = vr.PlayspaceRevision;
             if (revision != playspaceRevision)
             {
@@ -306,7 +311,7 @@ namespace OscStats
                 ClearPreview();
                 InvalidateBase();
                 if (markerShown) { OpenVR.Overlay.HideOverlay(marker); markerShown = false; }
-                Status = "Finish SteamVR Room Setup to use the playspace controls";
+                Status = "Paused while SteamVR Room Setup is open";
                 return;
             }
             if (!haveBase) CaptureBase();
@@ -335,14 +340,19 @@ namespace OscStats
             else if (wantBedMeasure) FixFloorStatus = "Put a controller flat on the bed… " + Math.Ceiling((bedMeasureAt - DateTime.Now).TotalSeconds) + " s";
             UpdateFloorRequest(poses);
 
-            ETrackedControllerRole hand = SelectHand(c.DragEnabled && !FloorCalibrationActive);
+            // A chosen drag controller is used directly, whatever tracking system it's from; only its own hand's
+            // drag button moves it. Auto detect: whichever hand's button is held, with SteamVR's controller for that hand.
+            uint chosen = ControllerCatalog.Device(c.PlayspaceController, ETrackedControllerRole.Invalid);
+            bool chosenMissing = !string.IsNullOrEmpty(c.PlayspaceController) && chosen == OpenVR.k_unTrackedDeviceIndexInvalid;
+            ETrackedControllerRole chosenSide = chosenMissing || string.IsNullOrEmpty(c.PlayspaceController) ? ETrackedControllerRole.Invalid : ControllerCatalog.Side(chosen);
+            ETrackedControllerRole hand = SelectHand(c.DragEnabled && !FloorCalibrationActive, chosenSide);
             bool tracked = false;
             changed = false;
             if (hand != ETrackedControllerRole.Invalid)
             {
                 // Like OpenVR Advanced Settings: read the hand in SteamVR's raw space, which the drag never moves, in the
                 // saved room's axes. Each step of the hand moves the playspace the same way, so the world follows the hand.
-                uint device = OpenVR.System.GetTrackedDeviceIndexForControllerRole(hand);
+                uint device = chosen != OpenVR.k_unTrackedDeviceIndexInvalid ? chosen : OpenVR.System.GetTrackedDeviceIndexForControllerRole(hand);
                 OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseRawAndUncalibrated, 0, poses);
                 tracked = device < poses.Length && poses[device].bPoseIsValid;
                 if (tracked)
@@ -370,6 +380,21 @@ namespace OscStats
                 else { haveLastHand = false; vy = 0; }
             }
             else haveLastHand = false;
+            if (hand != activeHand)
+            {
+                if (hand != ETrackedControllerRole.Invalid)
+                {
+                    uint used = chosen != OpenVR.k_unTrackedDeviceIndexInvalid ? chosen : OpenVR.System.GetTrackedDeviceIndexForControllerRole(hand);
+                    dragWritesAtStart = writes;
+                    DebugLog.Write(DebugLog.Playspace, "Drag start: " + (hand == ETrackedControllerRole.LeftHand ? "left" : "right") + " button, device " + used +
+                        " (" + ControllerCatalog.ShapeFor("", used) + "), controller setting \"" + ControllerCatalog.Label(c.PlayspaceController) + "\"" +
+                        (chosenMissing ? " (not connected: auto)" : "") + ", sensitivity " + c.DragSensitivity + (previewFallback ? ", preview fallback" : "") + ".");
+                }
+                else if (activeHand != ETrackedControllerRole.Invalid)
+                    DebugLog.Write(DebugLog.Playspace, string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "Drag stop: {0} writes, now {1:F3} m from the real space{2}.", writes - dragWritesAtStart,
+                        Math.Sqrt(offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]), tracked ? "" : " (controller lost tracking)"));
+            }
             activeHand = hand;
 
             // Gravity follows the standing origin's up axis.
@@ -393,11 +418,12 @@ namespace OscStats
             else
                 Status = falling ? "Falling…" :
                     Moved ? string.Format("Moved {0:F2} m from the real space", Math.Sqrt(offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2])) : "In your real space";
+            if (chosenMissing && hand == ETrackedControllerRole.Invalid) Status += " · drag controller not connected, using either hand";
         }
 
-        ETrackedControllerRole SelectHand(bool enabled)
+        ETrackedControllerRole SelectHand(bool enabled, ETrackedControllerRole only)
         {
-            bool left = vr.DragLeftHeld, right = vr.DragRightHeld;
+            bool left = vr.DragLeftHeld && only != ETrackedControllerRole.RightHand, right = vr.DragRightHeld && only != ETrackedControllerRole.LeftHand;
             ETrackedControllerRole hand = ETrackedControllerRole.Invalid;
             if (!left && !right) suppressDrag = false;
             if (enabled && !suppressDrag)
@@ -468,7 +494,7 @@ namespace OscStats
                 }
                 cs.SetWorkingCollisionBoundsInfo(bounds);
             }
-            CommitLive(cs);
+            CommitLive(cs, "recenter");
             baseZ = z; baseBounds = bounds;
             if (haveSeated) baseSeated = seated;
             if (backupWritten) WriteBackup(baseZ, baseBounds);   // the recentered room is now the real one
@@ -482,35 +508,51 @@ namespace OscStats
 
         void CaptureBase()
         {
+            // Works with whatever space SteamVR is using. Room Setup is up to you and never required: without a saved
+            // room, the standing space SteamVR is using right now (from your headset's own tracking) is the base.
             CVRChaperoneSetup cs = OpenVR.ChaperoneSetup;
-            if (OpenVR.Chaperone.GetCalibrationState() >= ChaperoneCalibrationState.Error)
-            {
-                Status = "SteamVR needs Room Setup";
-                return;
-            }
             cs.RevertWorkingCopy();
             HmdMatrix34_t z = new HmdMatrix34_t();
-            if (!cs.GetWorkingStandingZeroPoseToRawTrackingPose(ref z))
-            {
-                Status = "SteamVR has no playspace set up (run Room Setup)";
-                return;
-            }
+            if (!cs.GetWorkingStandingZeroPoseToRawTrackingPose(ref z) || !IsPose(z)) z = CurrentStandingZeroPose();
             HmdQuad_t[] b;
-            cs.GetWorkingCollisionBoundsInfo(out b);
+            if (!cs.GetWorkingCollisionBoundsInfo(out b)) b = null;
             baseZ = z; baseBounds = b ?? new HmdQuad_t[0];
             haveSeated = cs.GetWorkingSeatedZeroPoseToRawTrackingPose(ref baseSeated);
+            DebugLog.Write(DebugLog.Playspace, "Base captured: chaperone " + OpenVR.Chaperone.GetCalibrationState() + ", standing zero " + DebugLog.Pose(z) +
+                ", " + baseBounds.Length + " boundary walls, seated origin " + (haveSeated ? "set" : "none") + ".");
             // A backup left behind means OSC Stats (or an older build) stopped while you were moved: put the real room back.
             if (LoadBackup(out z, out b))
             {
                 cs.SetWorkingStandingZeroPoseToRawTrackingPose(ref z);
                 cs.SetWorkingCollisionBoundsInfo(b);
-                CommitLive(cs);
+                CommitLive(cs, "restore real room from backup");
                 baseZ = z; baseBounds = b;
                 File.Delete(BackupFile);
                 backupWritten = false;
                 Engine.Log("Playspace: restored your real room from the backup (OSC Stats had stopped while you were moved).");
             }
             haveBase = true;
+        }
+
+        static bool IsPose(HmdMatrix34_t m)
+        {
+            double c0 = m.m0 * m.m0 + m.m4 * m.m4 + m.m8 * m.m8, c1 = m.m1 * m.m1 + m.m5 * m.m5 + m.m9 * m.m9;
+            return Math.Abs(c0 - 1) < 0.05 && Math.Abs(c1 - 1) < 0.05;
+        }
+
+        // The standing zero pose SteamVR is using now: the inverse of raw zero -> standing, or the raw origin
+        static HmdMatrix34_t CurrentStandingZeroPose()
+        {
+            HmdMatrix34_t r = OpenVR.System.GetRawZeroPoseToStandingAbsoluteTrackingPose();
+            if (!IsPose(r))
+                return new HmdMatrix34_t { m0 = 1, m5 = 1, m10 = 1 };
+            // inverse of [R | t] is [R^T | -R^T t]
+            return new HmdMatrix34_t
+            {
+                m0 = r.m0, m1 = r.m4, m2 = r.m8, m3 = -(r.m0 * r.m3 + r.m4 * r.m7 + r.m8 * r.m11),
+                m4 = r.m1, m5 = r.m5, m6 = r.m9, m7 = -(r.m1 * r.m3 + r.m5 * r.m7 + r.m9 * r.m11),
+                m8 = r.m2, m9 = r.m6, m10 = r.m10, m11 = -(r.m2 * r.m3 + r.m6 * r.m7 + r.m10 * r.m11)
+            };
         }
 
         void InvalidateBase()
@@ -594,8 +636,7 @@ namespace OscStats
                 backupWritten = true;
             }
             cs.SetWorkingStandingZeroPoseToRawTrackingPose(ref z);
-            RecordOwnCommit(z);
-            cs.CommitWorkingCopy(EChaperoneConfigFile.Live);
+            CommitLive(cs, atBase ? "back to the real room" : "drag");
             lastCommit = Environment.TickCount;
             commitPending = false;
             if (atBase && backupWritten)
@@ -675,17 +716,61 @@ namespace OscStats
             if (!preview) return;
             CVRChaperoneSetup cs = OpenVR.ChaperoneSetup;
             if (backupWritten) Commit(baseZ, true);   // put the real room back and remove the backup
+            if (previewFallback) { cs.HideWorkingSetPreview(); previewFallback = false; DebugLog.Write(DebugLog.Playspace, "Preview fallback cleared."); }
             cs.RevertWorkingCopy();
             preview = commitPending = false;
         }
 
-        void CommitLive(CVRChaperoneSetup cs)
+        // Every playspace change is applied; none is turned down. SteamVR sometimes won't take a live write (often when no
+        // room was ever saved, e.g. a Quest over Virtual Desktop or Steam Link): then the room data it wants (play area
+        // size, seated origin) is filled in and the change written again, and if SteamVR still refuses, the change is
+        // shown as a chaperone preview, which SteamVR uses the same way. Live writes are tried again every 3 s.
+        bool previewFallback;
+        int nextLiveRetry, writes;
+
+        void CommitLive(CVRChaperoneSetup cs, string what)
         {
             HmdMatrix34_t z = new HmdMatrix34_t();
-            if (cs.GetWorkingStandingZeroPoseToRawTrackingPose(ref z)) RecordOwnCommit(z);
-            if (cs.CommitWorkingCopy(EChaperoneConfigFile.Live)) return;
-            cs.RevertWorkingCopy();
-            throw new InvalidOperationException("SteamVR rejected the floor change. Finish Room Setup and try again.");
+            bool hasZero = cs.GetWorkingStandingZeroPoseToRawTrackingPose(ref z);
+            if (hasZero) RecordOwnCommit(z);
+            writes++;
+            if (!previewFallback || unchecked(Environment.TickCount - nextLiveRetry) >= 0)
+            {
+                if (cs.CommitWorkingCopy(EChaperoneConfigFile.Live))
+                {
+                    if (previewFallback)
+                    {
+                        previewFallback = false;
+                        cs.HideWorkingSetPreview();
+                        DebugLog.Write(DebugLog.Playspace, what + ": SteamVR takes live writes again; preview fallback off.");
+                    }
+                    return;
+                }
+                float w = 0, h = 0;
+                bool area = cs.GetWorkingPlayAreaSize(ref w, ref h) && w > 0 && h > 0;
+                HmdMatrix34_t seated = new HmdMatrix34_t();
+                bool hasSeated = cs.GetWorkingSeatedZeroPoseToRawTrackingPose(ref seated) && IsPose(seated);
+                if (!previewFallback)
+                    DebugLog.Write(DebugLog.Playspace, what + ": SteamVR refused the live write (chaperone " + OpenVR.Chaperone.GetCalibrationState() +
+                        ", play area " + (area ? DebugLog.F(w) + " x " + DebugLog.F(h) : "none") + ", seated origin " + (hasSeated ? "set" : "none") +
+                        ", standing zero " + (hasZero ? DebugLog.Pose(z) : "none") + "). Filling in the missing room data and writing again.");
+                if (!area) cs.SetWorkingPlayAreaSize(2, 2);
+                if (!hasSeated && hasZero) cs.SetWorkingSeatedZeroPoseToRawTrackingPose(ref z);
+                if (cs.CommitWorkingCopy(EChaperoneConfigFile.Live))
+                {
+                    DebugLog.Write(DebugLog.Playspace, what + ": live write accepted with the filled-in room data.");
+                    if (previewFallback) { previewFallback = false; cs.HideWorkingSetPreview(); }
+                    return;
+                }
+                if (!previewFallback)
+                {
+                    DebugLog.Write(DebugLog.Playspace, what + ": still refused; applying it as a chaperone preview (live write retried every 3 s).");
+                    Engine.Log("Playspace: SteamVR won't save this change, so OSC Stats applies it as a preview instead.");
+                }
+                previewFallback = true;
+                nextLiveRetry = Environment.TickCount + 3000;
+            }
+            cs.ShowWorkingSetPreview();
         }
 
         static double[] Rot(HmdMatrix34_t m, double[] v)
@@ -717,7 +802,7 @@ namespace OscStats
                     if (poses[0].bPoseIsValid)
                     {
                         double tall = poses[0].mDeviceToAbsoluteTracking.m7 + RotT(baseZ, Total())[1] - pendingFloorY + 0.11;
-                        if (tall >= 0.71 && tall <= 2.51) heightSamples.Add(tall);
+                        if (tall > 0) heightSamples.Add(tall);
                         if (heightSamples.Count > 8) heightSamples.RemoveAt(0);
                     }
                     if (now < standUntil)
@@ -728,8 +813,9 @@ namespace OscStats
                     if (heightSamples.Count >= 6 && Spread(heightSamples) <= 0.04)
                     {
                         double measured = Median(heightSamples);
+                        DebugLog.Write(DebugLog.Calibration, "Height: " + heightSamples.Count + " samples, median " + DebugLog.F(measured) + " m, spread " + DebugLog.F(Spread(heightSamples)) + " m.");
                         if (!CommitFloor(pendingFloorY)) return;
-                        CalibratedHeightCentimeters = Math.Min(250, (int)Math.Round(measured * 100));
+                        CalibratedHeightCentimeters = Math.Max(1, Math.Min(250, (int)Math.Round(measured * 100)));
                         Interlocked.Exchange(ref pendingMeasuredHeight, CalibratedHeightCentimeters);
                         wantHeightCal = false; heightStandPhase = false;
                         FloorCalibrationActive = FloorStandPhase = false; FloorCalibrationProgress = 100;
@@ -738,11 +824,30 @@ namespace OscStats
                         Engine.Log("Height calibration: " + FixFloorStatus + ".");
                         return;
                     }
-                    if (now >= standDeadline)
+                    if (now >= standDeadline && heightSamples.Count > 0)
                     {
+                        // not perfectly still: use what was measured instead of turning it down
+                        double measured = Median(heightSamples);
+                        DebugLog.Write(DebugLog.Calibration, "Height: headset not fully still (spread " + DebugLog.F(Spread(heightSamples)) + " m over " +
+                            heightSamples.Count + " samples); using the median " + DebugLog.F(measured) + " m.");
+                        if (!CommitFloor(pendingFloorY)) return;
+                        CalibratedHeightCentimeters = Math.Max(1, Math.Min(250, (int)Math.Round(measured * 100)));
+                        Interlocked.Exchange(ref pendingMeasuredHeight, CalibratedHeightCentimeters);
                         wantHeightCal = false; heightStandPhase = false;
-                        FloorCalibrationActive = FloorStandPhase = false; FloorCalibrationProgress = 0;
-                        FixFloorStatus = "Headset was moving or lost tracking: stand straight and try again";
+                        FloorCalibrationActive = FloorStandPhase = false; FloorCalibrationProgress = 100;
+                        FixFloorStatus = string.Format("Your height: about {0:F2} m · floor calibrated", measured);
+                        if (vr != null && vr.Connected) vr.ShowCalibrationMessage("Height calibrated: " + measured.ToString("0.00") + " m");
+                        Engine.Log("Height calibration: " + FixFloorStatus + ".");
+                    }
+                    else if (now >= standDeadline)
+                    {
+                        // the headset gave no height at all: the floor is still done
+                        DebugLog.Write(DebugLog.Calibration, "Height: no headset height samples (headset not tracking); floor applied without a height.");
+                        if (!CommitFloor(pendingFloorY)) return;
+                        wantHeightCal = false; heightStandPhase = false;
+                        FloorCalibrationActive = FloorStandPhase = false; FloorCalibrationProgress = 100;
+                        FixFloorStatus = "Floor calibrated · the headset's height couldn't be read";
+                        Engine.Log("Height calibration: " + FixFloorStatus + ".");
                     }
                     else FixFloorStatus = "Hold still while headset height settles…";
                     return;
@@ -809,6 +914,11 @@ namespace OscStats
         bool TryCaptureControllerPair(TrackedDevicePose_t[] poses, DateTime now, out double floorY)
         {
             floorY = double.NaN;
+            if (now >= floorCaptureDeadline && floorPair.Partial(out floorY))
+            {
+                DebugLog.Write(DebugLog.Calibration, "Floor (both controllers): not fully steady in time; using the average so far, " + DebugLog.F(floorY) + " m.");
+                return true;
+            }
             if (now >= floorCaptureDeadline)
             {
                 wantFixFloor = wantHeightCal = false;
@@ -821,9 +931,16 @@ namespace OscStats
             uint left = system.GetTrackedDeviceIndexForControllerRole(ETrackedControllerRole.LeftHand);
             uint right = system.GetTrackedDeviceIndexForControllerRole(ETrackedControllerRole.RightHand);
             system.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseStanding, 0, poses);
-            FloorPairCapture.Result result = floorPair.Observe(poses, left, right, RotT(baseZ, Total())[1], now, out floorY);
+            double leftLift = left < poses.Length ? ControllerCatalog.Lift(ControllerCatalog.ShapeFor(cfg.PlayspaceController, left), poses[left].mDeviceToAbsoluteTracking) : ControllerCatalog.DefaultLift;
+            double rightLift = right < poses.Length ? ControllerCatalog.Lift(ControllerCatalog.ShapeFor(cfg.PlayspaceController, right), poses[right].mDeviceToAbsoluteTracking) : ControllerCatalog.DefaultLift;
+            FloorPairCapture.Result result = floorPair.Observe(poses, left, right, RotT(baseZ, Total())[1], leftLift, rightLift, now, out floorY);
             FloorCalibrationProgress = floorPair.Progress;
-            if (result == FloorPairCapture.Result.Ready) return true;
+            if (result == FloorPairCapture.Result.Ready)
+            {
+                DebugLog.Write(DebugLog.Calibration, "Floor (both controllers): devices " + left + " / " + right + ", model lifts " + DebugLog.F(leftLift) + " / " +
+                    DebugLog.F(rightLift) + " m, floor " + DebugLog.F(floorY) + " m from the current floor.");
+                return true;
+            }
             FixFloorStatus = result == FloorPairCapture.Result.Tracking ? "Waiting for both controllers to have valid tracking" :
                 result == FloorPairCapture.Result.Place ? "Place both controllers flat on the same floor" : "Keep both controllers still on the floor…";
             return false;
@@ -846,7 +963,6 @@ namespace OscStats
         internal sealed class FloorPairCapture
         {
             internal enum Result { Tracking, Place, Hold, Ready }
-            const double MaxHeightDifference = 0.03;
             const double MaxMotion = 0.015;
             const double SteadySeconds = 1;
             HmdVector3_t leftAnchor, rightAnchor;
@@ -857,15 +973,15 @@ namespace OscStats
             public int Progress { get; private set; }
 
             public void Reset() { count = 0; sum = 0; Progress = 0; }
+            // what was captured so far, for when time runs out
+            public bool Partial(out double floorY) { floorY = count > 0 ? sum / count : double.NaN; return count > 0; }
 
-            internal Result Observe(TrackedDevicePose_t[] poses, uint left, uint right, double offsetY, DateTime now, out double floorY)
+            internal Result Observe(TrackedDevicePose_t[] poses, uint left, uint right, double offsetY, double leftLift, double rightLift, DateTime now, out double floorY)
             {
                 floorY = double.NaN;
                 if (left == right || !Tracked(poses, left) || !Tracked(poses, right)) { Reset(); return Result.Tracking; }
-                HmdVector3_t leftPosition = Position(poses[left].mDeviceToAbsoluteTracking, offsetY);
-                HmdVector3_t rightPosition = Position(poses[right].mDeviceToAbsoluteTracking, offsetY);
-                if (!(Math.Abs(leftPosition.v1) <= MaxFloorCorrection && Math.Abs(rightPosition.v1) <= MaxFloorCorrection &&
-                      Math.Abs(leftPosition.v1 - rightPosition.v1) <= MaxHeightDifference)) { Reset(); return Result.Place; }
+                HmdVector3_t leftPosition = Position(poses[left].mDeviceToAbsoluteTracking, offsetY, leftLift);
+                HmdVector3_t rightPosition = Position(poses[right].mDeviceToAbsoluteTracking, offsetY, rightLift);
 
                 if (count > 0 && (left != leftDevice || right != rightDevice || now < lastSample || (now - lastSample).TotalSeconds > 0.25 ||
                     Moved(leftAnchor, leftPosition) || Moved(rightAnchor, rightPosition))) Reset();
@@ -891,8 +1007,8 @@ namespace OscStats
                     poses[index].eTrackingResult == ETrackingResult.Running_OK;
             }
 
-            static HmdVector3_t Position(HmdMatrix34_t pose, double offsetY)
-            { return new HmdVector3_t { v0 = pose.m3, v1 = (float)(pose.m7 + offsetY - ControllerFloorOffset), v2 = pose.m11 }; }
+            static HmdVector3_t Position(HmdMatrix34_t pose, double offsetY, double lift)
+            { return new HmdVector3_t { v0 = pose.m3, v1 = (float)(pose.m7 + offsetY - lift), v2 = pose.m11 }; }
 
             static bool Moved(HmdVector3_t a, HmdVector3_t b)
             {
@@ -904,24 +1020,49 @@ namespace OscStats
         bool CommitFloor(double floorY)
         {
             try { MoveFloor(floorY); return true; }
-            catch (Exception e) { wantFixFloor = wantHeightCal = heightStandPhase = false; FloorCalibrationActive = FloorTriggerDetected = FloorStandPhase = false; FloorCalibrationProgress = 0; FixFloorStatus = e.Message; Engine.Log("Playspace calibration failed: " + e.Message); return false; }
+            catch (Exception e) { wantFixFloor = wantHeightCal = heightStandPhase = false; FloorCalibrationActive = FloorTriggerDetected = FloorStandPhase = false; FloorCalibrationProgress = 0; FixFloorStatus = e.Message; Engine.Log("Playspace calibration failed: " + e.Message); DebugLog.Write(DebugLog.Calibration, "Floor write failed: " + e); return false; }
         }
 
         bool TryControllerFloorSample(TrackedDevicePose_t[] poses, out double floorY)
         {
             floorY = double.NaN;
             OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseStanding, 0, poses);
-            double lowest = double.MaxValue;
+            double lowest = LowestControllerPoint(poses);
+            if (lowest == double.MaxValue) return false;
+            double shiftY = RotT(baseZ, Total())[1];
+            floorY = lowest + shiftY;
+            DebugLog.Write(DebugLog.Calibration, "Floor (one controller): floor is " + DebugLog.F(floorY) + " m from the current floor.");
+            return true;
+        }
+
+        // The floor controller(s): the chosen one when it's connected (any tracking system), else SteamVR's two hands
+        List<uint> FloorDevices()
+        {
+            var list = new List<uint>();
+            uint chosen = ControllerCatalog.Device(cfg.PlayspaceController, ETrackedControllerRole.Invalid);
+            if (chosen != OpenVR.k_unTrackedDeviceIndexInvalid) { list.Add(chosen); return list; }
             foreach (ETrackedControllerRole role in new[] { ETrackedControllerRole.LeftHand, ETrackedControllerRole.RightHand })
             {
                 uint idx = OpenVR.System.GetTrackedDeviceIndexForControllerRole(role);
-                if (idx < poses.Length && poses[idx].bPoseIsValid)
-                    lowest = Math.Min(lowest, poses[idx].mDeviceToAbsoluteTracking.m7);
+                if (idx < OpenVR.k_unMaxTrackedDeviceCount && !list.Contains(idx)) list.Add(idx);
             }
-            if (lowest == double.MaxValue) return false;
-            double shiftY = RotT(baseZ, Total())[1];
-            floorY = lowest + shiftY - ControllerFloorOffset;
-            return Math.Abs(floorY) <= MaxFloorCorrection;
+            return list;
+        }
+
+        // Lowest point of the floor controller(s) in standing space, from each one's 3D model lying the way it is
+        double LowestControllerPoint(TrackedDevicePose_t[] poses)
+        {
+            double lowest = double.MaxValue;
+            foreach (uint idx in FloorDevices())
+            {
+                if (idx >= poses.Length || !poses[idx].bPoseIsValid) continue;
+                HmdMatrix34_t pose = poses[idx].mDeviceToAbsoluteTracking;
+                string model = ControllerCatalog.ShapeFor(cfg.PlayspaceController, idx);
+                double lift = ControllerCatalog.Lift(model, pose);
+                DebugLog.Write(DebugLog.Calibration, "Floor controller: device " + idx + ", model " + model + ", lift " + DebugLog.F(lift) + " m, " + DebugLog.Pose(pose));
+                lowest = Math.Min(lowest, pose.m7 - lift);
+            }
+            return lowest;
         }
 
         static double Median(List<double> values)
@@ -947,7 +1088,8 @@ namespace OscStats
             cs.SetWorkingStandingZeroPoseToRawTrackingPose(ref floor);
             try
             {
-                CommitLive(cs);
+                DebugLog.Write(DebugLog.Calibration, "Floor: moving the standing origin " + DebugLog.F(floorY) + " m along its up axis. Old " + DebugLog.Pose(baseZ) + ", new " + DebugLog.Pose(floor));
+                CommitLive(cs, "fix floor");
                 baseZ = floor;
                 if (backupWritten) WriteBackup(baseZ, baseBounds);
             }
@@ -957,15 +1099,11 @@ namespace OscStats
         void MeasureBed(TrackedDevicePose_t[] poses)
         {
             OpenVR.System.GetDeviceToAbsoluteTrackingPose(ETrackingUniverseOrigin.TrackingUniverseStanding, 0, poses);
-            double lowest = double.MaxValue;
-            foreach (ETrackedControllerRole role in new[] { ETrackedControllerRole.LeftHand, ETrackedControllerRole.RightHand })
-            {
-                uint idx = OpenVR.System.GetTrackedDeviceIndexForControllerRole(role);
-                if (idx < poses.Length && poses[idx].bPoseIsValid) lowest = Math.Min(lowest, poses[idx].mDeviceToAbsoluteTracking.m7);
-            }
+            double lowest = LowestControllerPoint(poses);
             if (lowest == double.MaxValue) { FixFloorStatus = "No controller found: turn one on and try again"; return; }
-            double bed = lowest + RotT(baseZ, Total())[1] - ControllerFloorOffset;
-            if (bed < 0.1 || bed > 1.5) { FixFloorStatus = string.Format("That's {0:F2} m above the floor: put the controller flat on the bed and try again", bed); return; }
+            double bed = lowest + RotT(baseZ, Total())[1];
+            DebugLog.Write(DebugLog.Calibration, "Bed: measured " + DebugLog.F(bed) + " m above the floor.");
+            bed = Math.Max(0, Math.Min(1.5, bed));   // the bed height setting's range
             MeasuredBed = Math.Round(bed, 2);
             FixFloorStatus = string.Format("Bed height: {0:F2} m", bed);
             Engine.Log("Playspace: " + FixFloorStatus + ".");

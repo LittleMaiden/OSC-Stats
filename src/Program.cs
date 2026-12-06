@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 // The app version. Bump it for every GitHub release (the release tag is "v" + this, e.g. v1.0.0).
-[assembly: System.Reflection.AssemblyVersion("1.3.8.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.3.8.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.9.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.9.0")]
 [assembly: System.Reflection.AssemblyTitle("OSC Stats")]
 [assembly: System.Reflection.AssemblyProduct("OSC Stats")]
 
@@ -205,6 +205,7 @@ namespace OscStats
             Engine.Log("Executable: " + Application.ExecutablePath);
             if (!string.IsNullOrEmpty(log.FileError)) Engine.Log("Could not open " + Path.Combine(logDir, "log.txt") + ": " + log.FileError);
             else Engine.Log("Logging to " + Path.Combine(logDir, "log.txt") + ".");
+            DebugLog.Init(logDir, "OSC Stats " + Updater.CurrentText + " (build " + build + ") started " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
 
             PopupMedia.EnableModernTls();   // every web request in the app (APIs, previews) gets TLS 1.2 / 1.3
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
