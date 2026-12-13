@@ -1023,7 +1023,7 @@ namespace OscStats
             desktop.SettingsView = true;
             try { keyboard.Dispose(); } catch { }
             if (BeforeDisconnect != null) BeforeDisconnect();
-            if (quitting) OpenVR.System.AcknowledgeQuit_Exiting();
+            if (quitting) { OpenVR.System.AcknowledgeQuit_Exiting(); SteamVrQuitCount++; }
             try { OpenVR.Overlay.DestroyOverlay(handle); } catch { }
             try { if (dashMain != 0) OpenVR.Overlay.DestroyOverlay(dashMain); } catch { }
             try { if (dashThumb != 0) OpenVR.Overlay.DestroyOverlay(dashThumb); } catch { }
@@ -1205,6 +1205,7 @@ namespace OscStats
         ulong actKeyboardGripLeft, actKeyboardGripRight;
         public volatile bool DragLeftHeld, DragRightHeld, CalibrationClickPressed;
         public volatile int PlayspaceRevision, ZeroPoseRevision, RoomCommitRevision;
+        public volatile int SteamVrQuitCount;   // times SteamVR closed normally (it sent Quit); "Close with SteamVR" watches it
         int releaseSpaceDrag, resetSpaceRequested;
         readonly SpaceDragButton leftDrag = new SpaceDragButton(), rightDrag = new SpaceDragButton();
 

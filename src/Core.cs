@@ -111,6 +111,10 @@ namespace OscStats
         public bool CalEnabled = false, CalContinuous = false, CalHideTarget = true;
         public int CalCheckSeconds = 5;                       // continuous: how often it checks
         public bool LossPrediction = false;
+        // camera full-body tracking (Body tab)
+        public bool CamOn = false, CamSendOsc = true, CamKnees = true, CamCalibrated = false;
+        public string CamDevice = "";
+        public double CamSmoothing = 50, CamYawDegrees = 0, CamScale = 1;
         public int LossStrength = 100;   // 0 = lost trackers stay where they were, 100 = they fully follow you                   // estimate where trackers are while they've lost tracking
         // colors (window + SteamVR panel)
         public bool LightTheme = true;
@@ -137,11 +141,16 @@ namespace OscStats
         public double SpaceHeight = 0;   // metres you're raised (negative = lowered)
         public bool BedOn = false;       // lying in bed: you're lowered by the bed's height, so the bed is the game's floor
         public double BedHeight = 0.6;   // metres from the floor to the top of the bed
+        public bool RestoreFloor = true;                 // put the saved floor fix back each time SteamVR starts
+        public double SavedFloorHeight = double.NaN;     // the last floor fix: the standing origin's height along its up axis, in SteamVR's raw space
         public int CalibratedHeightCentimeters = -1;
         // VRChat tab
         public bool VrcRelaunch = true, VrcAvatarOsc = true, VrcAutoInvite = false, VrcPromptInviteRequests = false, VrcReplyOthers = false, VrcPromptInvites = true;
         public bool VrcOscQuery = true;
         internal bool VrcSleepEnabled, VrcSleepAutoStatus, VrcSleepMute, VrcSleepChangeResolution, VrcAutoAvatar;
+        // while asleep: reply to invites / invite requests with a message slot; popups when people reply to yours
+        internal bool VrcSleepReplyInvites, VrcSleepReplyRequests, VrcReplyPopups = true;
+        internal int VrcSleepInviteSlot = 11, VrcSleepRequestSlot = 11;
         internal const int MinVrcIdleSeconds = 10, MaxVrcIdleSeconds = 3600, VrcIdleStepSeconds = 5;
         internal static int VrcIdleSeconds(double value)
         {
@@ -249,6 +258,7 @@ namespace OscStats
         public bool OverlayFitToText = true;
         public int OverlayPadding = -1;   // -1 = automatic (60% of the font size)
         public bool SteamVRAutoLaunch = false;
+        public bool CloseWithSteamVR = false;   // quit OSC Stats when SteamVR closes
         public int AutoLaunchSynced = -1; // last "start with SteamVR" value seen in SteamVR: -1 never, 0 off, 1 on
 
         public bool ChatboxEnabled { get { return OutputMode == "chatbox" || OutputMode == "both"; } }
@@ -387,6 +397,9 @@ namespace OscStats
                 c.SpaceHeight = Math.Max(-2, Math.Min(2, Num(ps, "height", c.SpaceHeight)));
                 c.BedOn = Bool(ps, "bed", c.BedOn);
                 c.BedHeight = Math.Max(0, Math.Min(1.5, Num(ps, "bedHeight", c.BedHeight)));
+                c.RestoreFloor = Bool(ps, "restoreFloor", c.RestoreFloor);
+                c.SavedFloorHeight = Num(ps, "savedFloorHeight", double.NaN);
+                if (Math.Abs(c.SavedFloorHeight) > 5) c.SavedFloorHeight = double.NaN;
                 c.CalibratedHeightCentimeters = (int)Math.Max(-1, Math.Min(250, Num(ps, "calibratedHeightCentimeters", c.CalibratedHeightCentimeters)));
                 if (c.CalibratedHeightCentimeters < 50) c.CalibratedHeightCentimeters = -1;
                 c.BoundaryFadeBefore = Num(ps, "boundaryFadeBefore", c.BoundaryFadeBefore);
@@ -412,6 +425,7 @@ namespace OscStats
                 c.VrcReplyOthers = Bool(vc, "replyOthers", c.VrcReplyOthers);
                 c.VrcReplySlot = Math.Max(0, Math.Min(11, (int)Num(vc, "replySlot", c.VrcReplySlot)));
                 c.VrcPromptInvites = Bool(vc, "promptInvites", c.VrcPromptInvites);
+                c.VrcReplyPopups = Bool(vc, "replyPopups", c.VrcReplyPopups);
                 c.VrcWhitelist = Lines(vc, "whitelist");
                 object whitelists;
                 if (vc.TryGetValue("whitelists", out whitelists) && whitelists is Dictionary<string, object>)
@@ -437,6 +451,10 @@ namespace OscStats
                     c.VrcSleepWakeSeconds = Math.Max(5, Math.Min(120, (int)Num(options, "wakeSeconds", 30)));
                     c.VrcSleepStatus = VrcSleepMonitor.StatusKeys[VrcSleepMonitor.StatusIndex(Str(options, "status", "ask me"))];
                     c.VrcSleepText = VrcSleepMonitor.StatusMessage(Str(options, "text", ""));
+                    c.VrcSleepReplyInvites = Bool(options, "replyInvites", false);
+                    c.VrcSleepReplyRequests = Bool(options, "replyRequests", false);
+                    c.VrcSleepInviteSlot = Math.Max(0, Math.Min(11, (int)Num(options, "inviteReplySlot", 11)));
+                    c.VrcSleepRequestSlot = Math.Max(0, Math.Min(11, (int)Num(options, "requestReplySlot", 11)));
                 }
             }
 
@@ -487,6 +505,19 @@ namespace OscStats
             if (d.TryGetValue("tracking", out o) && o is Dictionary<string, object>)
             {
                 Dictionary<string, object> tr = (Dictionary<string, object>)o;
+                object camO;
+                if (tr.TryGetValue("camera", out camO) && camO is Dictionary<string, object>)
+                {
+                    Dictionary<string, object> cm = (Dictionary<string, object>)camO;
+                    c.CamOn = Bool(cm, "enabled", c.CamOn);
+                    c.CamSendOsc = Bool(cm, "sendToVrchat", c.CamSendOsc);
+                    c.CamKnees = Bool(cm, "knees", c.CamKnees);
+                    c.CamCalibrated = Bool(cm, "calibrated", c.CamCalibrated);
+                    c.CamDevice = Str(cm, "device", c.CamDevice);
+                    c.CamSmoothing = Math.Max(0, Math.Min(95, Num(cm, "smoothing", c.CamSmoothing)));
+                    c.CamYawDegrees = Num(cm, "yaw", c.CamYawDegrees);
+                    c.CamScale = Math.Max(0.7, Math.Min(1.4, Num(cm, "scale", c.CamScale)));
+                }
                 c.SmoothingOn = Bool(tr, "smoothing", c.SmoothingOn);
                 c.SmoothHmd = Math.Max(0, Math.Min(100, (int)Num(tr, "hmd", c.SmoothHmd)));
                 c.SmoothControllers = Math.Max(0, Math.Min(100, (int)Num(tr, "controllers", c.SmoothControllers)));
@@ -679,6 +710,7 @@ namespace OscStats
                 c.OverlayFitToText = Bool(ov, "fitToText", c.OverlayFitToText);
                 c.OverlayPadding = (int)Num(ov, "padding", c.OverlayPadding);
                 c.SteamVRAutoLaunch = Bool(ov, "autoLaunchWithSteamVR", c.SteamVRAutoLaunch);
+                c.CloseWithSteamVR = Bool(ov, "closeWithSteamVR", c.CloseWithSteamVR);
                 object syn;
                 if (ov.TryGetValue("autoLaunchSynced", out syn) && syn is bool) c.AutoLaunchSynced = (bool)syn ? 1 : 0;
                 foreach (string key in new string[] { "hmd", "leftHand", "rightHand" })
@@ -824,6 +856,17 @@ namespace OscStats
             WriteStr(ms, Encoding.ASCII.GetBytes(on ? ",T" : ",F"));
             SendPacket(udp, ms.ToArray(), ip, port, traffic);
         }
+
+        // <address> ,fff x y z (VRChat OSC trackers: position in meters, rotation in degrees)
+        public void Vec3(string address, float x, float y, float z)
+        {
+            MemoryStream ms = new MemoryStream();
+            WriteStr(ms, Encoding.ASCII.GetBytes(address));
+            WriteStr(ms, Encoding.ASCII.GetBytes(",fff"));
+            foreach (float v in new[] { x, y, z }) { byte[] b = BitConverter.GetBytes(v); Array.Reverse(b); ms.Write(b, 0, 4); }
+            SendPacket(udp, ms.ToArray(), ip, port, traffic);
+        }
+        public void Vec3(string address, double x, double y, double z) { Vec3(address, (float)x, (float)y, (float)z); }
 
         public void Dispose() { udp.Close(); }
     }

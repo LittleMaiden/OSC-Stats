@@ -29,7 +29,7 @@ if errorlevel 1 ( echo ICON BUILD FAILED & pause & exit /b 1 )
   "/r:%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\WPF\PresentationCore.dll" "/r:%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\WPF\WindowsBase.dll" /r:System.Xaml.dll ^
   "/r:%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\WPF\UIAutomationClient.dll" "/r:%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\WPF\UIAutomationTypes.dll" ^
   "/r:%FACADE%" "/r:%WINRUNTIME%" "/r:%WM%\Windows.Foundation.winmd" "/r:%WM%\Windows.Graphics.winmd" "/r:%WM%\Windows.Media.winmd" ^
-  "/r:%WM%\Windows.Storage.winmd" "/r:%WM%\Windows.Globalization.winmd" "/r:%WM%\Windows.Security.winmd" ^
+  "/r:%WM%\Windows.Storage.winmd" "/r:%WM%\Windows.Globalization.winmd" "/r:%WM%\Windows.Security.winmd" "/r:%WM%\Windows.AI.winmd" "/r:%WM%\Windows.Devices.winmd" ^
   /resource:src\openvr_api.dll,OscStats.openvr_api.dll /resource:OSCStats.ico,OscStats.app.ico /resource:actions.json,OscStats.actions.json ^
   /resource:oscstats.vrmanifest,OscStats.oscstats.vrmanifest ^
   /resource:src\discord-symbol.png,OscStats.discord-symbol.png ^
@@ -46,7 +46,7 @@ if errorlevel 1 ( echo ICON BUILD FAILED & pause & exit /b 1 )
   /resource:native\spacecalibrator-driver\LICENSE,OscStats.SpaceCalibrator.LICENSE ^
   /resource:bindings\pico_controller.json,OscStats.bindings.pico_controller.json /resource:bindings\frame_controller.json,OscStats.bindings.frame_controller.json ^
   src\Program.cs src\AppMaintenance.cs src\Engine.cs src\Core.cs src\ConfigStore.cs src\Stats.cs src\VrOverlay.cs src\VrKeyboardWindow.cs ^
-src\UiControls.cs src\DecisionPopup.cs src\MainForm.cs src\LhmSetup.cs src\ChatGuard.cs src\VdOcr.cs src\WindowCapture.cs src\VrDashboard.cs src\VrDesktop.cs src\DesktopCapture.cs src\VrKeyboard.cs src\OverlayTexture.cs src\NowPlaying.cs src\TwitchStreaming.cs src\TwitchChatDisplay.cs src\Hotkeys.cs src\VrcVideo.cs src\Discord.cs src\DiscordPopups.cs src\DiscordRpcPopups.cs src\PhoneNotifications.cs src\RichPresence.cs src\PopupMedia.cs src\Devices.cs src\Updater.cs src\Tracking.cs src\Calibration.cs src\Chat.cs src\Playspace.cs src\ControllerCatalog.cs src\DebugLog.cs src\SteamVrDriverInstall.cs src\Vrc.cs src\VrcOscQuery.cs src\VrGames.cs src\VrcAutomation.cs src\WindowsClipboard.cs src\PanelPointer.cs src\openvr_api.cs
+src\UiControls.cs src\DecisionPopup.cs src\MainForm.cs src\LhmSetup.cs src\ChatGuard.cs src\VdOcr.cs src\WindowCapture.cs src\VrDashboard.cs src\VrDesktop.cs src\DesktopCapture.cs src\VrKeyboard.cs src\OverlayTexture.cs src\NowPlaying.cs src\TwitchStreaming.cs src\TwitchChatDisplay.cs src\Hotkeys.cs src\VrcVideo.cs src\Discord.cs src\DiscordPopups.cs src\DiscordRpcPopups.cs src\PhoneNotifications.cs src\RichPresence.cs src\PopupMedia.cs src\Devices.cs src\Updater.cs src\Tracking.cs src\Calibration.cs src\Chat.cs src\Playspace.cs src\CameraTracking.cs src\ControllerCatalog.cs src\DebugLog.cs src\SteamVrDriverInstall.cs src\Vrc.cs src\VrcOscQuery.cs src\VrGames.cs src\VrcAutomation.cs src\WindowsClipboard.cs src\PanelPointer.cs src\openvr_api.cs
 if errorlevel 1 ( echo BUILD FAILED & pause & exit /b 1 )
 
 if not exist openvr_api.dll copy /y src\openvr_api.dll . >nul

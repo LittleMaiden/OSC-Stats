@@ -1561,11 +1561,26 @@ namespace OscStats
         }
 
         // ---- the "request invite" reply message (one of your VRChat message slots)
-        public string SaveReplyMessage(int slot, string text)
+        public string SaveReplyMessage(int slot, string text) { return SaveMessage("requestResponse", slot, text); }
+
+        // ---- the reply to an invite (VRChat's "response" message slots)
+        public string SaveInviteReplyMessage(int slot, string text) { return SaveMessage("response", slot, text); }
+
+        string SaveMessage(string kind, int slot, string text)
         {
             if (!LoggedIn) return "Log in first";
-            int code; string r = Call("PUT", "/message/" + UserId + "/requestResponse/" + slot, new Dictionary<string, object> { { "message", text } }, null, out code);
+            int code; string r = Call("PUT", "/message/" + UserId + "/" + kind + "/" + slot, new Dictionary<string, object> { { "message", text } }, null, out code);
             return code == 200 ? null : ErrorOf(r, code);
+        }
+
+        bool Asleep { get { return owner != null && owner.Sleeping; } }
+
+        // replies to an invite or invite request with one of your message slots
+        void ReplyWithSlot(string id, string who, int slot, string what)
+        {
+            int code;
+            string r = Call("POST", "/invite/" + Uri.EscapeDataString(id) + "/response", new Dictionary<string, object> { { "responseSlot", slot } }, null, out code);
+            Note(code == 200 ? "Replied to " + who + "'s " + what + " with your message" : "Couldn't reply to " + who + ": " + ErrorOf(r, code), code == 200);
         }
 
         // ---- notifications: the pipeline (websocket) for instant ones, polling as a fallback
@@ -1635,7 +1650,7 @@ namespace OscStats
         {
             cfg = c; owner = f; location = currentLocation;
             if (!LoggedIn) return;
-            bool wanted = c.VrcAutoInvite || c.VrcReplyOthers || c.VrcPromptInvites;
+            bool wanted = c.VrcAutoInvite || c.VrcReplyOthers || c.VrcPromptInvites || c.VrcReplyPopups || c.VrcSleepReplyInvites || c.VrcSleepReplyRequests;
             // the pipeline can't connect: check notifications every 20 s instead
             if (wanted && !pipeConnected && DateTime.Now >= nextPoll)
             {
@@ -1756,8 +1771,16 @@ namespace OscStats
         {
             string id = S(n, "id"), type = S(n, "type"), from = S(n, "senderUserId");
             if (id == null || from == null || cfg == null) return;
+            if (type == "inviteResponse" || type == "requestInviteResponse")
+            {
+                if (!cfg.VrcReplyPopups) return;
+                lock (seen) { if (!seen.Add(id)) return; }
+                HandleReply(n, type == "inviteResponse", from);
+                return;
+            }
             if (type != "requestInvite" && type != "invite") return;
-            if (type == "invite" && !cfg.VrcPromptInvites) return;
+            bool sleepReplyInvite = type == "invite" && cfg.VrcSleepReplyInvites && Asleep;
+            if (type == "invite" && !cfg.VrcPromptInvites && !sleepReplyInvite) return;
             lock (seen) { if (!seen.Add(id)) return; }
             string iconUrl;
             bool knownEntry = Whitelisted(from, null);
@@ -1774,6 +1797,8 @@ namespace OscStats
                     if (loc == null) { Note("Invite request from " + who + ": you're not in a world right now"); return; }
                     SendRequestedInvite(id, from, who, loc, true);
                 }
+                else if (!listed && cfg.VrcSleepReplyRequests && Asleep)
+                    ReplyWithSlot(id, who, cfg.VrcSleepRequestSlot, "invite request (asleep)");
                 else if (!listed && CanPromptInvite)
                     QueueInviteRequest(id, from, who, iconUrl);
                 else if (!listed && cfg.VrcReplyOthers)
@@ -1784,6 +1809,7 @@ namespace OscStats
             }
             else if (type == "invite")
             {
+                if (sleepReplyInvite) { ReplyWithSlot(id, who, cfg.VrcSleepInviteSlot, "invite (asleep)"); return; }
                 object det; n.TryGetValue("details", out det);
                 Dictionary<string, object> dd = det as Dictionary<string, object> ?? Obj(Convert.ToString(det));
                 string loc = S(dd, "worldId"), world = S(dd, "worldName") ?? "a world";
@@ -1792,6 +1818,20 @@ namespace OscStats
                 if (VrcFeatures.InstanceLaunchUrl(loc) == null) return;
                 QueueInviteNotification(id, from, who, loc, world, iconUrl);
             }
+        }
+
+        // someone replied to an invite you sent or an invite you requested: show their message
+        void HandleReply(Dictionary<string, object> n, bool toInvite, string from)
+        {
+            object det; n.TryGetValue("details", out det);
+            Dictionary<string, object> dd = det as Dictionary<string, object> ?? Obj(Convert.ToString(det));
+            string text = S(dd, "responseMessage");
+            if (string.IsNullOrEmpty(text)) text = S(dd, "requestMessage");
+            if (string.IsNullOrEmpty(text)) text = S(n, "message");
+            string icon;
+            string who = NameOf(from, S(n, "senderUsername"), false, out icon);
+            string what = toInvite ? "replied to your invite" : "replied to your invite request";
+            Note(who + " " + what + (string.IsNullOrEmpty(text) ? "" : ": “" + text.Trim() + "”"), true);
         }
 
         static string InviteInstanceType(string location)

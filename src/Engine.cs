@@ -188,6 +188,7 @@ namespace OscStats
         public readonly Calibrator Calibration = new Calibrator();
         public readonly ChatFeatures Chat = new ChatFeatures();
         public readonly Playspace Space = new Playspace();
+        public readonly CameraTracking Camera = new CameraTracking();
         public readonly VrcFeatures Vrc = new VrcFeatures();
         readonly VrcSleepMonitor sleepMonitor = new VrcSleepMonitor();
         readonly SleepResolutionOverride sleepResolutionOverride = new SleepResolutionOverride();
@@ -676,6 +677,7 @@ namespace OscStats
                     if (vr.Connected) { try { vr.UpdateTwitchChat(Twitch.State); } catch { } }
                     UpdateSmoothing(vr, cfg);
                     if (vr.Connected) { Space.Start(vr, () => cfg); ApplyBoundary(cfg); }
+                    Camera.Start(() => cfg, () => vr);   // camera full-body tracking (Body tab); idles while off
                     int calibratedHeight = Space.TakeMeasuredHeight();
                     if (calibratedHeight >= 50) UiRequests.Enqueue("playspace:calibratedHeight:" + calibratedHeight);
                     Vrc.Start(() => cfg, () => vrcVideo.Instance, () => VrchatStatus);
@@ -715,7 +717,7 @@ namespace OscStats
                         // Now Playing: its own overlay, shown right away
                         vr.UpdateMusicPopup(cfg.NowPlayingOverlay);
                         Popup song = Interlocked.Exchange(ref pendingMusic, null);
-                        if (song != null && (cfg.NowPlayingOverlay || song.Preview || song.Seconds >= 12))
+                        if (song != null && (cfg.NowPlayingOverlay || song.Preview))
                             try { vr.ShowMusicPopup(song); } catch (Exception e) { Log("Now Playing popup failed: " + e.Message); }
                         if (!vr.PopupShowing)
                         {
@@ -758,6 +760,14 @@ namespace OscStats
                     }
                     if (!vr.AutoLaunchKnown) autoLaunchChecked = false;
 
+                    // "Close with SteamVR": SteamVR closed normally, and not because OSC Stats is restarting it
+                    int quits = vr.SteamVrQuitCount;
+                    if (quits != seenSteamVrQuits)
+                    {
+                        seenSteamVrQuits = quits;
+                        if (cfg.CloseWithSteamVR && !Games.Busy) { Log("SteamVR closed, so OSC Stats is closing too (Close with SteamVR is on)."); QuitRequested = true; }
+                    }
+
                     // SteamVR dashboard panel: clicks, then redraw while it's open
                     SteamVrAutoLaunch = vr.AutoLaunchKnown ? (vr.AutoLaunch ? 1 : 0) : -1;
                     if (vr.Connected)
@@ -796,6 +806,7 @@ namespace OscStats
                             else if (act == "space:recenter") Space.RequestRecenter();
                             else if (act == "space:fixfloor" || act == "space:heightcal") UiRequests.Enqueue("dash:" + act);
                             else if (act == "space:bedmeasure") Space.RequestBedMeasure();
+                            else if (act == "cam:calibrate") Camera.RequestCalibrate();
                             else if (act == "vrc:rejoin") Vrc.RequestRejoin();
                             else if (act == "dash:vrc:sleepmanual:on" || act == "dash:vrc:sleepmanual:off")
                                 SetManualSleep(act.EndsWith(":on", StringComparison.Ordinal));
@@ -1077,7 +1088,7 @@ namespace OscStats
 
         internal void PreviewNowPlaying()
         {
-            EnqueueMusicPopup(new Popup { Title = "Now playing", Content = "Sample track · Sample artist", Music = true, Seconds = 12 });
+            EnqueueMusicPopup(new Popup { Title = "Now playing", Content = "Sample track · Sample artist", Music = true, Seconds = 12, Preview = true });
         }
 
         // songs go to their own overlay (not the notification queue); only the newest one waits
@@ -1094,6 +1105,7 @@ namespace OscStats
         }
         public volatile bool QuitRequested;   // "Close OSC Stats" clicked in the SteamVR dashboard panel
         bool autoLaunchChecked;
+        int seenSteamVrQuits;
 
         static string NextDashAction(VrOverlay vr)
         {
@@ -1192,7 +1204,7 @@ namespace OscStats
             s.DesktopRenderBoost = cfg.DesktopRenderBoost;
             s.DesktopOpenOnStartup = cfg.DesktopOpenOnStartup;
             s.DesktopBudgets = CurrentDesktopBudgets(cfg);
-            s.DesktopAdmin = cfg.DesktopAdmin;
+            s.DesktopAdmin = cfg.DesktopAdmin; s.CloseWithSteamVr = cfg.CloseWithSteamVR; s.SpRestoreFloor = cfg.RestoreFloor;
             s.SleepEnabled = cfg.VrcSleepEnabled; s.SleepStatusEnabled = cfg.VrcSleepAutoStatus; s.SleepMute = cfg.VrcSleepMute;
             s.Sleeping = Vrc.Sleeping; s.SleepGameRunning = Vrc.Running;
             s.IdleSeconds = cfg.VrcSleepIdleSeconds; s.WakeSeconds = cfg.VrcSleepWakeSeconds;
@@ -1364,6 +1376,9 @@ namespace OscStats
             s.InstallingDriver = InstallingDriver;
             s.DriverInstallStatus = DriverInstallStatus;
             s.UpdatePrompt = UpdatePromptVisible; s.UpdateTag = UpdatePromptTag ?? ""; s.UpdateNotes = UpdatePromptNotes ?? "";
+            s.CamOn = cfg.CamOn; s.CamKnees = cfg.CamKnees; s.CamSend = cfg.CamSendOsc; s.CamSmoothing = (int)Math.Round(cfg.CamSmoothing);
+            s.CamModel = CameraTracking.ModelInstalled; s.CamStatus = Camera.Status ?? ""; s.CamCal = Camera.CalibrationStatus ?? "";
+            s.CamSkeleton = Camera.Skeleton; s.CamPreview = Camera.Preview;
             s.LossOn = cfg.LossPrediction; s.LossStrength = cfg.LossStrength; s.LossStatus = Calibration.DriverFound ? (Calibration.LossStatus ?? "") : "Needs Space Calibrator's driver";
             s.CalRefSerial = cfg.CalRefSerial; s.CalTargetSerial = cfg.CalTargetSerial;
             s.CalRef = CalDevice.OfflineName(s.CalRefSerial, cfg.DeviceAlias(s.CalRefSerial));

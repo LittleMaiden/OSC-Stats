@@ -100,6 +100,13 @@ namespace OscStats
         uint lastHandDevice;
         double vy;                              // falling speed (gravity)
         bool wasLeft, wasRight, suppressDrag, roomSetup;
+        // Saved floor fix (Playspace > "Restore floor on SteamVR start"): the floor's height is saved after each fix and put
+        // back a few seconds after SteamVR starts, and again whenever SteamVR resets the room (a Quest re-detecting its floor).
+        bool floorCheckDue, floorSaveCleared; long floorCheckAt = -1, roomSetupSince = -1;
+        double lastSavedFloor = double.NaN;   // this run's latest save (the config can lag behind the window saving it)
+        internal sealed class FloorSave { public double Meters; }
+        FloorSave pendingFloorSave;   // the window saves it (Meters = NaN clears it)
+        internal FloorSave TakeFloorSave() { return Interlocked.Exchange(ref pendingFloorSave, null); }
         int playspaceRevision, zeroPoseRevision, roomCommitRevision;
         // the drag preview's recent zero poses (fast drags move it every tick, and the check can see a slightly older one)
         readonly double[][] appliedZ = new double[32][];
@@ -175,6 +182,7 @@ namespace OscStats
                     {
                         CancelPairedFloorCapture("SteamVR disconnected");
                         InvalidateBase();
+                        floorCheckDue = false; floorCheckAt = roomSetupSince = -1;
                         roomSetup = false;
                         nextRoomCheck = 0;
                         marker = 0; markerShown = false;
@@ -305,8 +313,17 @@ namespace OscStats
                 nextRoomCheck = now + 500;
                 roomSetup = OpenVR.Applications.GetApplicationProcessId("openvr.tool.steamvr_room_setup") != 0;
             }
+            if (!roomSetup) roomSetupSince = -1;
             if (roomSetup)
             {
+                // Only a Room Setup that stays open (a real one, not a moment's flicker some headsets cause) clears the saved floor.
+                if (roomSetupSince < 0) roomSetupSince = now;
+                else if (now - roomSetupSince >= 3000 && !floorSaveCleared && !(double.IsNaN(lastSavedFloor) && double.IsNaN(c.SavedFloorHeight)))
+                {
+                    floorSaveCleared = true; lastSavedFloor = double.NaN;
+                    Interlocked.Exchange(ref pendingFloorSave, new FloorSave { Meters = double.NaN });
+                    Engine.Log("Playspace: Room Setup is open, so the saved floor fix was cleared.");
+                }
                 CancelPairedFloorCapture("SteamVR Room Setup is open");
                 ClearPreview();
                 InvalidateBase();
@@ -338,6 +355,7 @@ namespace OscStats
             if (changed) Apply();
             if (wantBedMeasure && DateTime.Now >= bedMeasureAt) { wantBedMeasure = false; MeasureBed(poses); }
             else if (wantBedMeasure) FixFloorStatus = "Put a controller flat on the bed… " + Math.Ceiling((bedMeasureAt - DateTime.Now).TotalSeconds) + " s";
+            CheckSavedFloor(c, now);
             UpdateFloorRequest(poses);
 
             // A chosen drag controller is used directly, whatever tracking system it's from; only its own hand's
@@ -531,6 +549,7 @@ namespace OscStats
                 backupWritten = false;
                 Engine.Log("Playspace: restored your real room from the backup (OSC Stats had stopped while you were moved).");
             }
+            floorCheckDue = true; floorCheckAt = -1;   // SteamVR started or reset the room: check the floor once it settles
             haveBase = true;
         }
 
@@ -1078,6 +1097,35 @@ namespace OscStats
             return max - min;
         }
 
+        // The standing origin's height along its own up axis, in SteamVR's raw space: what a floor fix changes.
+        static double FloorHeight(HmdMatrix34_t z) { return z.m1 * z.m3 + z.m5 * z.m7 + z.m9 * z.m11; }
+
+        // Saves the floor's height now (after a fix); the window writes it to the config.
+        void SaveFloorFix()
+        {
+            double height = FloorHeight(baseZ);
+            lastSavedFloor = height; floorSaveCleared = false;
+            Interlocked.Exchange(ref pendingFloorSave, new FloorSave { Meters = height });
+            DebugLog.Write(DebugLog.Calibration, "Floor fix saved: standing origin " + DebugLog.F(height) + " m up.");
+        }
+
+        // A few seconds after SteamVR starts or resets the room (tracking settles first): if the floor isn't where the
+        // last fix put it, move it back there.
+        void CheckSavedFloor(Config c, long now)
+        {
+            if (!floorCheckDue || FloorCalibrationActive || !haveBase) return;
+            if (floorCheckAt < 0) { floorCheckAt = now + 3000; return; }
+            if (now < floorCheckAt) return;
+            floorCheckDue = false;
+            double saved = floorSaveCleared ? double.NaN : !double.IsNaN(lastSavedFloor) ? lastSavedFloor : c.SavedFloorHeight;
+            if (!c.RestoreFloor || double.IsNaN(saved)) return;
+            double move = saved - FloorHeight(baseZ);
+            if (Math.Abs(move) < 0.005) return;
+            MoveFloor(move);
+            FixFloorStatus = "Restored your saved floor (" + (move * 100).ToString("+0.0;−0.0;0.0", System.Globalization.CultureInfo.InvariantCulture) + " cm).";
+            Engine.Log("Playspace: restored your saved floor (moved " + DebugLog.F(move) + " m).");
+        }
+
         // new standing = old standing - (0, floorY, 0): Z' = Z * T(0, floorY, 0) -> position += R * (0, floorY, 0)
         void MoveFloor(double floorY)
         {
@@ -1091,6 +1139,7 @@ namespace OscStats
                 DebugLog.Write(DebugLog.Calibration, "Floor: moving the standing origin " + DebugLog.F(floorY) + " m along its up axis. Old " + DebugLog.Pose(baseZ) + ", new " + DebugLog.Pose(floor));
                 CommitLive(cs, "fix floor");
                 baseZ = floor;
+                SaveFloorFix();
                 if (backupWritten) WriteBackup(baseZ, baseBounds);
             }
             finally { Apply(); }

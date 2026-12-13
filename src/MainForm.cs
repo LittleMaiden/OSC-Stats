@@ -609,6 +609,7 @@ namespace OscStats
             BuildStreamingPage(pages[10]);
             BuildGamesPage(pages[GamesTab]);
             BuildOverlayRenderingPage(pages[RenderingTab]);
+            BuildCameraPage(pages[CameraTab]);
             loading = false;
             ThemeNativeControls(this);
             SelectTab(0);
@@ -758,9 +759,10 @@ namespace OscStats
         };
         Action relayoutHeader;
         Panel nav;
-        static readonly string[] desktopTabKeys = { "stats", "overlay", "devices", "tracking", "playspace", "chat", "vrchat", "discord", "input", "", "streaming", "games", "rendering" };
-        static readonly string[] desktopTabNames = { "Stats", "Overlay", "Devices", "Tracking", "Playspace", "Chat", "VRChat", "Discord", "Input", "Options", "Stream", "Games", "Overlay Rendering" };
-        static readonly int[] desktopTabDefaults = { 0, 1, 2, 3, 4, 5, 6, GamesTab, 7, RenderingTab, InputTab, 10 };
+        static readonly string[] desktopTabKeys = { "stats", "overlay", "devices", "tracking", "playspace", "chat", "vrchat", "discord", "input", "", "streaming", "games", "rendering", "camera" };
+        static readonly string[] desktopTabNames = { "Stats", "Overlay", "Devices", "Tracking", "Playspace", "Chat", "VRChat", "Discord", "Input", "Options", "Stream", "Games", "Overlay Rendering", "Body Tracking" };
+        static readonly int[] desktopTabDefaults = { 0, 1, 2, 3, CameraTab, 4, 5, 6, GamesTab, 7, RenderingTab, InputTab, 10 };
+        const int CameraTab = 13;
 
         string[] OrderedTabKeys()
         {
@@ -2730,6 +2732,7 @@ namespace OscStats
             SettingsSection a = new SettingsSection("App", null);
             BoolSetting(a, "Close to tray", "The X button keeps it running in the tray", "ui.closeToTray", true);
             BoolSetting(a, "Start minimized", null, "ui.startMinimized", false);
+            BoolSetting(a, "Close with SteamVR", "When SteamVR closes, OSC Stats closes too (not when OSC Stats restarts SteamVR itself). Also on the VR panel.", "overlay.closeWithSteamVR", false);
             FlatButton folder = new FlatButton("Open folder", false);
             folder.Click += delegate { try { Process.Start("explorer.exe", "\"" + engine.BaseDir + "\""); } catch { } };
             a.Row("App folder", "config.json, actions.json and the exe live here", folder);
@@ -3336,6 +3339,116 @@ namespace OscStats
         FlatButton manualFloor, autoFloor;
         ValueSlider dragSens, gravSlider, bedHeight;
 
+        // ------------------------------------------------------------ Body Tracking page: camera full-body tracking
+        Label camStatus, camCalStatus, camDownloadStatus;
+        Control camSkeleton;
+        FlatButton camDownload;
+
+        // the live camera picture with the body's skeleton drawn over it
+        class SkeletonView : Control
+        {
+            public Func<CameraTracking> Source; public Func<bool> Knees;
+            public SkeletonView()
+            {
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                BackColor = Theme.Input;
+            }
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                e.Graphics.Clear(BackColor);
+                CameraTracking c = Source != null ? Source() : null;
+                if (c == null) return;
+                float[] sk = c.Skeleton; Bitmap pv = c.Preview;
+                RectangleF r = new RectangleF(0, 0, Width, Height);
+                if (pv == null && sk == null)
+                {
+                    TextRenderer.DrawText(e.Graphics, "The camera picture and your skeleton show here while body tracking is on.", Theme.Small, Rectangle.Round(r), Theme.Muted,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
+                    return;
+                }
+                CameraTracking.DrawSkeleton(e.Graphics, r, sk, pv, Theme.Accent, Theme.Text, Color.FromArgb(251, 191, 36), BackColor, Knees != null && Knees());
+            }
+        }
+
+        void BuildCameraPage(FlowLayoutPanel page)
+        {
+            SettingsSection a = new SettingsSection("Camera full-body tracking",
+                "A webcam watches your whole body and sends hip, feet and knee trackers to VRChat (VRChat's own OSC trackers: no SteamVR driver needed). Uses Google's BlazePose model, run by Windows on your graphics card. Stand back so your whole body is in view, with one person in the picture.");
+            camDownload = new FlatButton(CameraTracking.ModelInstalled ? "Model installed ✓" : "Download pose model (12.8 MB)", !CameraTracking.ModelInstalled);
+            camDownload.Enabled = !CameraTracking.ModelInstalled;
+            camDownload.Click += delegate
+            {
+                camDownload.Enabled = false;
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate { engine.Camera.DownloadModel(); });
+            };
+            a.Row("Pose model", "Google's BlazePose (full), converted to ONNX, Apache-2.0; checked after download. Saved in %LOCALAPPDATA%\\OSC Stats\\models", camDownload);
+            camDownloadStatus = Ui.Label("", Theme.Small, Theme.Muted); a.Wide(camDownloadStatus);
+            BoolSetting(a, "Body tracking", "Turns the camera on and starts following your body (also on the VR panel)", "tracking.camera.enabled", false);
+            ComboBox cam = Ui.Combo(new string[0], 0); cam.Width = Theme.S(330);
+            bool camFilling = false;
+            Action fillCams = delegate
+            {
+                camFilling = true;
+                try
+                {
+                    string want = store.GetStr("tracking.camera.device", "");
+                    cam.Items.Clear(); cam.Items.Add("First camera found");
+                    int sel = 0;
+                    foreach (var c in CameraTracking.Cameras()) { cam.Items.Add(c.Value); if (c.Value == want) sel = cam.Items.Count - 1; }
+                    cam.SelectedIndex = sel;
+                }
+                finally { camFilling = false; }
+            };
+            fillCams();
+            cam.DropDown += delegate { fillCams(); };
+            cam.SelectedIndexChanged += delegate { if (camFilling) return; store.Set("tracking.camera.device", cam.SelectedIndex <= 0 ? "" : (string)cam.SelectedItem); ScheduleSave(); };
+            a.Row("Camera", "Put it about 2–3 m in front of you, around waist height", cam);
+            camStatus = Ui.Label("", Theme.Body, Theme.Accent); camStatus.MaximumSize = new Size(Theme.S(760), 0); a.Wide(camStatus);
+            page.Controls.Add(a.Finish());
+
+            SettingsSection v = new SettingsSection("What the camera sees", "Your skeleton over the camera picture. The big yellow dots are the trackers sent to VRChat.");
+            camSkeleton = new SkeletonView { Source = () => engine.Camera, Knees = () => store.GetBool("tracking.camera.knees", true), Height = Theme.S(360) };
+            v.Wide(camSkeleton);
+            Timer skTimer = new Timer { Interval = 66 };
+            skTimer.Tick += delegate { if (camSkeleton.Visible && camSkeleton.FindForm() != null && WindowState != FormWindowState.Minimized) camSkeleton.Invalidate(); };
+            skTimer.Start();
+            page.Controls.Add(v.Finish());
+
+            SettingsSection c2 = new SettingsSection("Calibration and trackers",
+                "Calibrate once per camera position: face the camera in a T-pose with your headset on. It learns which way the camera points and your size, so the trackers line up with your headset.");
+            FlatButton cal = new FlatButton("Calibrate (5 s, T-pose)", true);
+            cal.Click += delegate { engine.Camera.RequestCalibrate(); };
+            c2.Row("Calibrate", "Click, then stand in a T-pose facing the camera until it finishes", cal);
+            camCalStatus = Ui.Label("", Theme.Small, Theme.Muted); c2.Wide(camCalStatus);
+            BoolSetting(c2, "Send trackers to VRChat", "Off = only show the skeleton", "tracking.camera.sendToVrchat", true);
+            BoolSetting(c2, "Knee trackers", "Hip and feet, plus both knees (5 trackers)", "tracking.camera.knees", true);
+            ValueSlider sm = new ValueSlider(0, 95, 1, 0, store.GetNum("tracking.camera.smoothing", 50));
+            sm.ValueChanged += delegate { store.Set("tracking.camera.smoothing", Math.Round(sm.Value)); ScheduleSave(); };
+            c2.Row("Smoothing", "Higher = steadier but slower trackers (50 = default)", sm);
+            c2.Text("In VRChat: turn OSC on, then in the Quick Menu → Settings → Tracking, use OSC trackers and calibrate full-body (T-pose) as usual.");
+            page.Controls.Add(c2.Finish());
+        }
+
+        void RefreshCamera()
+        {
+            if (camStatus == null) return;
+            CameraTracking c = engine.Camera;
+            Action<Label, string> set = (l, t) => { if (l.Text != t) { l.Text = t; l.Size = l.PreferredSize; } };
+            set(camStatus, c.Status);
+            set(camCalStatus, c.CalibrationStatus);
+            set(camDownloadStatus, c.DownloadStatus);
+            if (CameraTracking.ModelInstalled && camDownload.Enabled == false && camDownload.Text != "Model installed ✓") camDownload.Text = "Model installed ✓";
+            if (!CameraTracking.ModelInstalled && !camDownload.Enabled && c.DownloadStatus.StartsWith("Download") && !c.DownloadStatus.StartsWith("Downloading")) camDownload.Enabled = true;
+            // a finished calibration: save it
+            if (!double.IsNaN(c.CalYaw))
+            {
+                store.Set("tracking.camera.yaw", Math.Round(c.CalYaw, 2)); store.Set("tracking.camera.scale", Math.Round(c.CalScale, 3));
+                store.Set("tracking.camera.calibrated", true);
+                c.CalYaw = double.NaN; c.CalScale = double.NaN;
+                ScheduleSave();
+            }
+        }
+
         void BuildPlayspacePage(FlowLayoutPanel page)
         {
             SettingsSection d = new SettingsSection("Space drag",
@@ -3399,6 +3512,7 @@ namespace OscStats
             FlatButton fix = new FlatButton("Fix floor", false);
             fix.Click += delegate { BeginFloorCalibration(false); };
             f.Row("Fix floor", "Capture the floor only.", fix);
+            BoolSetting(f, "Restore floor on SteamVR start", "Your last Fix floor is saved and put back when SteamVR starts or resets the floor (like a headset re-detecting it). Room Setup clears it.", "playspace.restoreFloor", true);
             BoolSetting(f, "Use both controllers for the floor", "Place both flat and still. Two-controller tracking may be slightly inaccurate.", "playspace.floorUseBothControllers", false);
             FlatButton hcal = new FlatButton("Calibrate height", false);
             hcal.Click += delegate { BeginFloorCalibration(true); };
@@ -3534,6 +3648,13 @@ namespace OscStats
             if (centimeters >= 50 && calibratedHeight.Value != centimeters / 100.0)
                 calibratedHeight.SetSilently(centimeters / 100.0);
             standingHeightStatus.Text = centimeters < 50 ? "Standing height hasn’t been measured." : " ";
+            Playspace.FloorSave fsave = engine.Space.TakeFloorSave();   // a floor fix happened (or Room Setup cleared it): save it
+            if (fsave != null)
+            {
+                store.Set("playspace.savedFloorHeight", double.IsNaN(fsave.Meters) ? null : (object)Math.Round(fsave.Meters, 4));
+                store.Set("playspace.savedFloor", null); store.Set("playspace.savedFloorPose", null);   // the old relative save (wrong after a tracking reset)
+                ScheduleSave();
+            }
             double mb = engine.Space.MeasuredBed;   // a bed measurement finished: save it
             if (!double.IsNaN(mb))
             {
@@ -3634,6 +3755,39 @@ namespace OscStats
             sleepVrResolutionValue = sleep.Text("Current SteamVR resolution · Unavailable");
             vrcAutomationStatus = sleep.Text("");
             page.Controls.Add(sleep.Finish());
+
+            var replies = new SettingsSection("Replies while asleep",
+                "While Sleep Mode is on, OSC Stats answers invites and invite requests with your own messages. Requires VRChat sign-in. People on your auto invite whitelist still get invited.");
+            Label replyStatus = Ui.Label("", Theme.Small, Theme.Muted);
+            Action<string, string, Func<int, string, string>, TextBox> saveTo = (slotPath, kind, save, box) =>
+            {
+                string text = box.Text.Trim(); int slot = (int)store.GetNum(slotPath, 11);
+                if (text.Length == 0) { replyStatus.Text = "Type a message first"; return; }
+                replyStatus.Text = "Saving…";
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                {
+                    string err = save(slot, text);
+                    BeginInvoke((Action)delegate
+                    {
+                        replyStatus.Text = err == null ? "Saved your " + kind + " to slot " + slot : "Not saved: " + err + " (VRChat allows a change once an hour)";
+                        replyStatus.Size = replyStatus.PreferredSize;
+                    });
+                });
+            };
+            BoolSetting(replies, "Reply to invites while asleep", "Instead of the Join or Decline prompt", "vrchat.sleep.replyInvites", false);
+            TextBox inviteReply = TextSetting(replies, "Invite reply", "e.g. “Sleeping right now, catch you tomorrow!”", "vrchat.sleep.inviteReply", "", 320);
+            NumSetting(replies, "Invite reply slot", "Which of your 12 VRChat invite reply slots it's saved in (0–11)", "vrchat.sleep.inviteReplySlot", 11, 0, 11, 1, 0);
+            var saveInvite = new FlatButton("Save invite reply to VRChat", false);
+            saveInvite.Click += delegate { saveTo("vrchat.sleep.inviteReplySlot", "invite reply", engine.Vrc.Api.SaveInviteReplyMessage, inviteReply); };
+            replies.Row("", "Needed once after changing the message", saveInvite);
+            BoolSetting(replies, "Reply to invite requests while asleep", "Instead of the prompt or your normal reply", "vrchat.sleep.replyRequests", false);
+            TextBox requestReply = TextSetting(replies, "Invite request reply", "e.g. “I'm asleep, ask me again later!”", "vrchat.sleep.requestReply", "", 320);
+            NumSetting(replies, "Request reply slot", "Which of your 12 VRChat “request invite” reply slots it's saved in (0–11)", "vrchat.sleep.requestReplySlot", 11, 0, 11, 1, 0);
+            var saveRequest = new FlatButton("Save request reply to VRChat", false);
+            saveRequest.Click += delegate { saveTo("vrchat.sleep.requestReplySlot", "invite request reply", engine.Vrc.Api.SaveReplyMessage, requestReply); };
+            replies.Row("", "Needed once after changing the message. Use a different slot from Auto invite's reply message.", saveRequest);
+            replies.Wide(replyStatus);
+            page.Controls.Add(replies.Finish());
 
             var avatar = new SettingsSection("Exit avatar", "Select an avatar when leaving an instance or closing VRChat. Requires VRChat sign-in.");
             BoolSetting(avatar, "Switch avatar on exit", null, "vrchat.autoAvatar", false);
@@ -3900,6 +4054,7 @@ namespace OscStats
             BoolSetting(ai, "Auto invite the whitelist", "When someone on the list requests an invite", "vrchat.autoInvite", false);
             BoolSetting(ai, "Ask about other invite requests", "While Auto Invite is on, choose whether to invite people outside the list", "vrchat.promptInviteRequests", false);
             BoolSetting(ai, "Show incoming invite prompts", "Choose Join or Decline when someone invites you", "vrchat.promptInvites", true);
+            BoolSetting(ai, "Show reply popups", "A popup with their message when someone replies to your invite or invite request", "vrchat.replyPopups", true);
             FlatButton pick = new FlatButton("Choose people  ▾", false);
             ai.Row("Whitelist", "Tick your friends in the list (with search); they get auto invited", pick);
             Label picked = Ui.Label("", Theme.Small, Theme.Muted); picked.MaximumSize = new Size(Theme.S(760), 0);
@@ -4672,11 +4827,14 @@ namespace OscStats
                 new[] { "dc:popups", "discord.popups", "1" }, new[] { "dc:emotes", "discord.customEmotes7tv", "1" },
                 new[] { "opt:updates", "ui.autoUpdates", "1" },
                 new[] { "opt:desktopadmin", "ui.desktopAdmin", "0" },
+                new[] { "opt:closewithsteamvr", "overlay.closeWithSteamVR", "0" },
 
                 new[] { "chat:status", "chat.status.enabled", "1" },
                 new[] { "space:drag", "playspace.drag", "1" }, new[] { "space:gravity", "playspace.gravity", "0" },
                 new[] { "space:hideboundary", "playspace.hideBoundary", "0" }, new[] { "space:center", "playspace.markCenter", "0" },
                 new[] { "space:bed", "playspace.bed", "0" },
+                new[] { "space:restorefloor", "playspace.restoreFloor", "1" },
+                new[] { "cam:on", "tracking.camera.enabled", "0" }, new[] { "cam:send", "tracking.camera.sendToVrchat", "1" }, new[] { "cam:knees", "tracking.camera.knees", "1" },
                 new[] { "space:bothfloor", "playspace.floorUseBothControllers", "0" },
                 new[] { "vrc:relaunch", "vrchat.relaunch", "1" }, new[] { "vrc:irlheight", "vrchat.irlHeight", "0" },
                 new[] { "vrc:heighton", "vrchat.heightParamOn", "0" },
@@ -4828,6 +4986,12 @@ namespace OscStats
                 double step; if (!double.TryParse(a.Substring(11), NumberStyles.Float, CultureInfo.InvariantCulture, out step)) return;
                 if (!double.IsNaN(step) && !double.IsInfinity(step)) SetVrcHeight(store.GetNum("vrchat.heightValueMeters", 1.6) + step);
                 return;
+            }
+            if (a.StartsWith("cam:smooth:"))
+            {
+                int step; if (!int.TryParse(a.Substring(11), out step)) return;
+                store.Set("tracking.camera.smoothing", Math.Max(0, Math.Min(95, (int)store.GetNum("tracking.camera.smoothing", 50) + step)));
+                ScheduleSave(); return;
             }
             if (a.StartsWith("space:bedh:"))
             {
@@ -5228,6 +5392,7 @@ namespace OscStats
             RefreshDiscord();
             RefreshDevices();
             RefreshTracking();
+            RefreshCamera();
             RefreshChat();
             RefreshPlayspace();
             RefreshVrchat();

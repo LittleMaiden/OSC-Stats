@@ -68,6 +68,9 @@ namespace OscStats
         public bool CalBusy, CalEnabled, CalContinuous, CalHide;
         public int CalCheck = 5; public double CalMm = 5, CalQuickContactCm = 6;
         public bool LossOn; public string LossStatus = ""; public int LossStrength = 100;
+        // Body (camera full-body tracking)
+        public bool CamOn, CamKnees, CamSend, CamModel; public string CamStatus = "", CamCal = ""; public float[] CamSkeleton; public Bitmap CamPreview;
+        public int CamSmoothing = 50;
         // Discord
         public bool DcVoiceEnabled, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcEmotes, DcRpc;
         public string DcPopupStatus = "", DcVoiceStatus = "";
@@ -78,7 +81,7 @@ namespace OscStats
         public List<string> ChatLines = new List<string>();
         public int StatusSeconds = 10;
         // Playspace
-        public bool SpDrag, SpGravity, SpHideBoundary, SpCenter; public double SpSens = 1, SpGrav = 9.8, SpBedH = 0.6; public bool SpBed;
+        public bool SpDrag, SpGravity, SpHideBoundary, SpCenter; public bool SpRestoreFloor = true, CloseWithSteamVr; public double SpSens = 1, SpGrav = 9.8, SpBedH = 0.6; public bool SpBed;
         public bool SpCalActive, SpTriggerDetected, SpStandPhase, SpAutoHeight, SpBothFloor, SpCapturingBoth; public int SpCalProgress;
         public string SpStatus = "", SpFloor = "";
         internal string SpController = "";
@@ -131,11 +134,13 @@ namespace OscStats
                 StreamChannel, StreamModerationStatus, StreamRoleAccess, StreamRedeemAuthorization, StreamHeight, StreamAlertPopups, Twitch.Chatters.Length, Twitch.Revision,
                 StreamPlacement.X, StreamPlacement.Y, StreamPlacement.Z, StreamPlacement.Pitch, StreamPlacement.Yaw, StreamPlacement.Roll, StreamPlacement.Width,
                 SmoothOn, SmoothHmd, SmoothCtrl, SmoothTrk, SmoothStatus, CalStatus, CalRef, CalTarget, CalRefSerial, CalTargetSerial, CalBusy, CalQuick, CalEnabled, CalContinuous, CalHide,
-                CalCheck, CalMm, CalQuickContactCm, CalOffsetSystem, string.Join(",", CalOffset), LossOn, LossStatus, LossStrength, DcVoiceEnabled, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcPopupSource, DcEmotes, DcRpc, DcPopupStatus, DcVoiceStatus,
+                CalCheck, CalMm, CalQuickContactCm, CalOffsetSystem, string.Join(",", CalOffset), LossOn, LossStatus, LossStrength, CamOn, CamKnees, CamSend, CamModel, CamStatus, CamCal, CamSmoothing,
+                CamSkeleton == null ? "" : CamSkeleton[46].ToString("0.00") + CamSkeleton[47].ToString("0.00") + CamSkeleton[54].ToString("0.00") + CamSkeleton[55].ToString("0.00"),
+                DcVoiceEnabled, DcMuted, DcDeafened, DcPttActive, DcTalking, DcPtt, DcAutoPtt, DcPttFollowsSteamVr, DcPopups, DcPopupSource, DcEmotes, DcRpc, DcPopupStatus, DcVoiceStatus,
                 CheckUpdates, Version, UpdateStatus, UpdatePrompt, UpdateTag, UpdateNotes, KeyboardLayout, KeyboardScale, KeyboardColor, KeyboardRotation,
                 string.Join(",", KeyboardOffset), KeyboardSavedPin,
                 OverlayRenderScale, OverlayAntialiasing, OverlayLowLatency, MenuPanels60Fps, DesktopFps, DesktopMaxFps, DesktopAdmin, DesktopRenderBoost, string.Join(",", OverlayProfiles), CalibrationDriverInstalled, CalibrationDriverOutdated, InstallingDriver, DriverInstallStatus,
-                StatusOn, StatusNow, string.Join("¦", ChatLines.ToArray()), StatusSeconds, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpStatus, SpFloor, SpMeasuredHeight, SpHeightOffset, SpBed, SpBedH, SpCalActive, SpTriggerDetected, SpStandPhase, SpAutoHeight, SpBothFloor, SpCapturingBoth, SpCalProgress,
+                StatusOn, StatusNow, string.Join("¦", ChatLines.ToArray()), StatusSeconds, SpDrag, SpGravity, SpHideBoundary, SpCenter, SpSens, SpGrav, SpStatus, SpFloor, SpMeasuredHeight, SpHeightOffset, SpBed, SpBedH, SpRestoreFloor, CloseWithSteamVr, SpCalActive, SpTriggerDetected, SpStandPhase, SpAutoHeight, SpBothFloor, SpCapturingBoth, SpCalProgress,
                 VcRelaunch, VcAvatar, VcLoggedIn, VcAutoInvite, VcPromptInviteRequests, VcReply, VcPromptInvites, VcEye, VcWhitelistCount, VcRelaunchStatus, VcLastWorld, VcAvatarStatus, VcAccount, VcInviteStatus, VcHeightOn, VcHeightMeters, VcHeightStatus, VcIrlHeight, VcIrlMeters,
                 VcUserId, string.Join("¦", Array.ConvertAll(VcSavedAccounts, a => a.Key + ":" + a.Value)),
                 string.Join("¦", Array.ConvertAll(RosterPlayers, p => p.Id + ":" + p.Name + ":" + p.Avatar)),
@@ -215,7 +220,7 @@ namespace OscStats
 
         public static readonly string[][] Pages = {
             new[] { "stats", "STATS" }, new[] { "overlay", "OVERLAY" }, new[] { "devices", "DEVICES" },
-            new[] { "tracking", "TRACKING" }, new[] { "playspace", "PLAYSPACE" }, new[] { "chat", "CHAT" }, new[] { "vrchat", "VRCHAT" }, new[] { "games", "GAMES" }, new[] { "discord", "DISCORD" }, new[] { "streaming", "STREAM" }, new[] { "desktop", "DESKTOP" },
+            new[] { "tracking", "TRACKING" }, new[] { "camera", "BODY" }, new[] { "playspace", "PLAYSPACE" }, new[] { "chat", "CHAT" }, new[] { "vrchat", "VRCHAT" }, new[] { "games", "GAMES" }, new[] { "discord", "DISCORD" }, new[] { "streaming", "STREAM" }, new[] { "desktop", "DESKTOP" },
             new[] { "rendering", "OVERLAY RENDERING" }, new[] { "input", "INPUT" } };
         static readonly string[] AllPageKeys = Array.ConvertAll(Pages, page => page[0]);
         public string Page = "stats";
@@ -955,6 +960,7 @@ namespace OscStats
                         case "rendering": RenderOverlayRendering(g, s, section, body, small, pill); break;
                         case "devices": RenderDevices(g, s, section, body, small, pill); break;
                         case "tracking": RenderTracking(g, s, section, body, small, pill); break;
+                        case "camera": RenderCamera(g, s, section, body, small, pill); break;
                         case "playspace": RenderPlayspace(g, s, section, body, small, pill); break;
                         case "chat": RenderChat(g, s, section, body, small, pill); break;
                         case "vrchat": RenderVrchat(g, s, section, body, small, pill); break;
@@ -1914,6 +1920,41 @@ namespace OscStats
         }
 
         // ---- PLAYSPACE: space drag (left), gravity + space fix (right)
+        // ---- BODY: what the camera sees (left), camera tracking switches + calibration (right)
+        void RenderCamera(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
+        {
+            RectangleF left = LeftCard;
+            FillRound(g, left, 18, Card, Border);
+            g.DrawString("WHAT THE CAMERA SEES", section, Brush(Muted), left.X + 24, left.Y + 18);
+            RectangleF view = new RectangleF(left.X + 24, left.Y + 62, left.Width - 48, left.Height - 86);
+            FillRound(g, view, 12, Bg, Border);
+            if (s.CamSkeleton == null && s.CamPreview == null)
+                using (StringFormat c = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                    g.DrawString(s.CamOn ? "Looking for you: stand fully in view of the camera" : "Body tracking is off", body, Brush(Muted), view, c);
+            else CameraTracking.DrawSkeleton(g, new RectangleF(view.X + 6, view.Y + 6, view.Width - 12, view.Height - 12), s.CamSkeleton, s.CamPreview,
+                Accent, Text, Warn, Bg, s.CamKnees);
+
+            RectangleF right = RightCard;
+            FillRound(g, right, 18, Card, Border);
+            float ry = right.Y + 18;
+            g.DrawString("CAMERA BODY TRACKING", section, Brush(Muted), right.X + 24, ry); ry += 44;
+            ry = SwitchRow(g, body, right, ry, "Body tracking", s.CamOn, "dash:cam:on", 56);
+            ry = SwitchRow(g, body, right, ry, "Send trackers to VRChat", s.CamSend, "dash:cam:send", 56);
+            ry = SwitchRow(g, body, right, ry, "Knee trackers", s.CamKnees, "dash:cam:knees", 56);
+            Stepper(g, small, pill, new RectangleF(right.X + 24, ry + 4, right.Width - 48, 52), "SMOOTHING", s.CamSmoothing, s.CamSmoothing + "", "dash:cam:smooth:-10", "dash:cam:smooth:10");
+            ry += 70;
+            Button(g, pill, new RectangleF(right.X + 24, ry, right.Width - 48, 60), "CALIBRATE (5 S, T-POSE FACING THE CAMERA)", true, "cam:calibrate");
+            ry += 74;
+            using (StringFormat wrap = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+            {
+                g.DrawString(s.CamCal.Length > 0 ? s.CamCal : "Calibrate once per camera position.", small, Brush(s.CamCal.StartsWith("T-pose") ? Warn : Muted),
+                    new RectangleF(right.X + 24, ry, right.Width - 48, 48), wrap);
+                ry += 54;
+                g.DrawString(s.CamModel ? s.CamStatus : "Download the pose model on the desktop window's Body Tracking tab first.", small, Brush(s.CamStatus.StartsWith("Tracking") ? Accent : Muted),
+                    new RectangleF(right.X + 24, ry, right.Width - 48, right.Bottom - ry - 12), wrap);
+            }
+        }
+
         void RenderPlayspace(Graphics g, DashState s, Font section, Font body, Font small, Font pill)
         {
             sliderRects.Clear();
@@ -1939,15 +1980,16 @@ namespace OscStats
             Button(g, pill, new RectangleF(left.X + 48 + quarter * 3, y + 4, quarter, 52), "KEYBINDS", false, "bindings");
             RectangleF controllerField = InlineDropdown(g, small, pill, left, y + 64, "CONTROLLER", ControllerName(s, s.SpController), "space:controller");
             y += 110;
-            y = SwitchRow(g, body, left, y, "Hide the boundary", s.SpHideBoundary, "dash:space:hideboundary", 42);
-            y = SwitchRow(g, body, left, y, "Mark the center", s.SpCenter, "dash:space:center", 42);
+            y = SwitchRow(g, body, left, y, "Hide the boundary", s.SpHideBoundary, "dash:space:hideboundary", 40);
+            y = SwitchRow(g, body, left, y, "Mark the center", s.SpCenter, "dash:space:center", 40);
             // bed: lowered by the bed's height so lying on it puts you on the game's floor
             g.DrawString("BED HEIGHT", section, Brush(Muted), left.X + 24, y); y += 36;
-            y = SwitchRow(g, body, left, y, "Use bed height", s.SpBed, "dash:space:bed", 56);
+            y = SwitchRow(g, body, left, y, "Use bed height", s.SpBed, "dash:space:bed", 48);
             float bh = (left.Width - 48 - 12) / 2;
             Stepper(g, small, pill, new RectangleF(left.X + 24, y + 4, bh + 40, 52), "FLOOR AT", s.SpBedH, s.SpBedH.ToString("0.00") + " m", "dash:space:bedh:-0.01", "dash:space:bedh:0.01");
             Button(g, pill, new RectangleF(left.X + 24 + bh + 52, y + 4, bh - 40, 52), "MEASURE", false, "space:bedmeasure");
-            y += 62;
+            y += 58;
+            y = SwitchRow(g, body, left, y, "Restore floor on SteamVR start", s.SpRestoreFloor, "dash:space:restorefloor", 42);
 
             RectangleF right = RightCard;
             FillRound(g, right, 18, Card, Border);
@@ -2516,9 +2558,10 @@ namespace OscStats
             FillRound(g, left, 18, Card, Border);
             float y = left.Y + 18;
             g.DrawString("APP", section, Brush(Muted), left.X + 24, y); y += 44;
-            y = SwitchRow(g, body, left, y, "Start with SteamVR", s.AutoLaunch, "autolaunch", 52);
-            y = SwitchRow(g, body, left, y, "Automatic updates", s.CheckUpdates, "dash:opt:updates", 52);
-            y = SwitchRow(g, body, left, y, "Desktop administrator mode", s.DesktopAdmin, "dash:opt:desktopadmin", 52);
+            y = SwitchRow(g, body, left, y, "Start with SteamVR", s.AutoLaunch, "autolaunch", 46);
+            y = SwitchRow(g, body, left, y, "Close with SteamVR", s.CloseWithSteamVr, "dash:opt:closewithsteamvr", 46);
+            y = SwitchRow(g, body, left, y, "Automatic updates", s.CheckUpdates, "dash:opt:updates", 46);
+            y = SwitchRow(g, body, left, y, "Desktop administrator mode", s.DesktopAdmin, "dash:opt:desktopadmin", 46);
             g.DrawString("Restart OSC Stats to apply", small, Brush(Muted), left.X + 24, y);
             y += 30;
             Button(g, pill, new RectangleF(left.X + 24, y, left.Width - 48, 48), "CHECK FOR UPDATES NOW", false, "dash:opt:checknow");

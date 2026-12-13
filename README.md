@@ -1,8 +1,13 @@
 # OSC Stats
 
-[A quick guide to OSC Stats features](#feature-guide) · [v1.4.0 changes](#whats-new-in-140) · [Download v1.4.0](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.4.0) · [Full release notes](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.4.0)
+[A quick guide to OSC Stats features](#feature-guide) · [v1.4.1 changes](#whats-new-in-141) · [Download v1.4.1](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.4.1) · [Full release notes](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.4.1)
 
 OSC Stats is a Windows companion for VRChat. It puts live stats and activity in the VRChat chatbox and SteamVR, with tools for tracking, playspace, Discord, media, streaming, and more.
+
+## What's new in 1.4.1 ([full notes](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.4.1))
+
+- **Replies while asleep:** while Sleep Mode is on, OSC Stats can answer invites and invite requests with your own messages. Turn them on in **VRChat → Replies while asleep**, type each message, and choose **Save … to VRChat** (VRChat keeps replies in your message slots and allows a change about once an hour). People on your auto invite whitelist still get invited.
+- **Reply popups:** when someone replies to an invite you sent or an invite you requested, a popup shows who it was and their message. Turn it off with **Show reply popups** in the Auto invite section.
 
 ## What's new in 1.4.0 ([full notes](https://github.com/LittleMaiden/OSC-Stats/releases/tag/v1.4.0))
 
@@ -57,6 +62,14 @@ OSC Stats is a Windows companion for VRChat. It puts live stats and activity in 
 - Smooth headset, controller, and tracker movement; estimate tracker movement during tracking loss; and calibrate mixed tracking systems continuously or manually.
 - Hide a calibration tracker from games while still using it for calibration. Align a tracker set and recover automatically from calibration drift.
 - Drag the playspace or go to its center, adjust drag sensitivity and floor height, use gravity or bed height, fix the floor, calibrate standing height, hide the boundary, and mark the room center.
+
+### Body Tracking (camera full-body tracking)
+
+- Use a webcam for full-body tracking: OSC Stats follows your body with Google's BlazePose model, run by Windows on your graphics card, and sends **hip, feet and knee** trackers to VRChat as OSC trackers. No SteamVR driver is needed.
+- Click **Download pose model** once (12.8 MB, Google's BlazePose "full" model converted to ONNX, Apache-2.0). It's saved in `%LOCALAPPDATA%\OSC Stats\models` and checked after download.
+- Pick your camera, turn on **Body tracking**, then **Calibrate**: stand facing the camera in a T-pose with your headset on. That tells OSC Stats which way the camera points and your size, so the trackers line up with your headset. Recalibrate when you move the camera.
+- The tab shows the camera picture with your **skeleton** drawn over it, and the trackers sent to VRChat as yellow dots. Smoothing and knee trackers can be adjusted. The VR panel has a **BODY** tab with the same skeleton view, switches and calibrate button.
+- In VRChat, turn OSC on and calibrate full-body (T-pose) as usual. Keep your whole body in view, about 2–3 m from the camera, with one person in the picture.
 
 ### Devices and battery
 

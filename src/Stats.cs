@@ -320,10 +320,9 @@ namespace OscStats
     {
         int pid;
         TimeSpan lastCpu; DateTime lastTime;
-        PerformanceCounter ramCounter;
-        bool useWorkingSet;
         List<KeyValuePair<string, PerformanceCounter>> engines = new List<KeyValuePair<string, PerformanceCounter>>();
-        List<PerformanceCounter> vram = new List<PerformanceCounter>();
+        List<KeyValuePair<string, PerformanceCounter>> vram = new List<KeyValuePair<string, PerformanceCounter>>();   // adapter luid -> counter
+        Dictionary<string, PerformanceCounter> adapterUse = new Dictionary<string, PerformanceCounter>();          // adapter luid -> its total use
         DateTime nextRefresh = DateTime.MinValue;
 
         public double? Cpu, Gpu, RamGb, VramGb;
@@ -348,18 +347,12 @@ namespace OscStats
                         if (secs > 0) Cpu = Math.Min(100, (cpu - lastCpu).TotalSeconds / secs / Environment.ProcessorCount * 100);
                     }
                     lastCpu = cpu; lastTime = now;
-                    if (!useWorkingSet)
-                    {
-                        try
-                        {
-                            if (ramCounter == null) ramCounter = new PerformanceCounter("Process", "Working Set - Private", p.ProcessName + InstanceSuffix(p), true);
-                            RamGb = ramCounter.NextValue() / (1024.0 * 1024 * 1024);
-                        }
-                        catch (InvalidOperationException) { useWorkingSet = true; }
-                        catch (System.ComponentModel.Win32Exception) { useWorkingSet = true; }
-                        catch (UnauthorizedAccessException) { useWorkingSet = true; }
-                    }
-                    if (useWorkingSet) RamGb = p.WorkingSet64 / (1024.0 * 1024 * 1024);
+                    // Task Manager's "Memory" column: the private working set, read straight from the process. (The
+                    // "Process" performance counter is looked up by name, which can land on another process.)
+                    long ram = PrivateWorkingSet(p);
+                    double ramGb = (ram > 0 ? ram : p.WorkingSet64) / (1024.0 * 1024 * 1024);
+                    long physical = CpuRamSampler.PhysicalMemoryBytes();
+                    RamGb = physical > 0 ? Math.Min(ramGb, physical / (1024.0 * 1024 * 1024)) : ramGb;
                 }
             }
             catch { Reset(0); return; }
@@ -377,28 +370,57 @@ namespace OscStats
                 double max = 0; bool any = false;
                 foreach (double v in perType.Values) { any = true; if (v > max) max = v; }
                 if (any) Gpu = Math.Min(100, max);
-                double mem = 0; any = false;
-                foreach (PerformanceCounter c in vram) { try { mem += c.NextValue(); any = true; } catch { } }
-                if (any) VramGb = mem / (1024.0 * 1024 * 1024);
+                // VRAM: Windows lists the process once per graphics adapter, and virtual display adapters (Virtual Desktop,
+                // Parsec, other virtual monitors) can repeat the real GPU's memory, so adding them up over-counts. Use the
+                // adapter the process uses most, never more than that whole adapter has in use.
+                double best = -1;
+                foreach (KeyValuePair<string, PerformanceCounter> c in vram)
+                {
+                    double v; try { v = c.Value.NextValue(); } catch { continue; }
+                    PerformanceCounter cap;
+                    if (adapterUse.TryGetValue(c.Key, out cap)) { try { double a = cap.NextValue(); if (a > 0) v = Math.Min(v, a); } catch { } }
+                    if (v > best) best = v;
+                }
+                if (best >= 0) VramGb = best / (1024.0 * 1024 * 1024);
             }
             catch { }
         }
 
-        // "VRChat" or "VRChat#1" when several processes share the name
-        static string InstanceSuffix(Process p)
+        // "luid_0x00000000_0x0001a9ef" from "pid_123_luid_0x00000000_0x0001a9ef_phys_0_..." or "luid_..._phys_0"
+        static string Luid(string instance)
         {
+            int i = instance.IndexOf("luid_", StringComparison.OrdinalIgnoreCase);
+            if (i < 0) return instance;
+            int end = instance.IndexOf("_phys", i, StringComparison.OrdinalIgnoreCase);
+            return end < 0 ? instance.Substring(i) : instance.Substring(i, end - i);
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MemoryCounters   // PROCESS_MEMORY_COUNTERS_EX2
+        {
+            public uint cb, PageFaultCount;
+            public UIntPtr PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage,
+                QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage, PrivateUsage, PrivateWorkingSetSize;
+            public ulong SharedCommitUsage;
+        }
+        [DllImport("psapi.dll", SetLastError = true)] static extern bool GetProcessMemoryInfo(IntPtr process, ref MemoryCounters counters, uint size);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+
+        // The private working set in bytes (Windows 10 21H2 and later), or 0 when it can't be read
+        static long PrivateWorkingSet(Process p)
+        {
+            IntPtr h = OpenProcess(0x1000, false, p.Id);   // PROCESS_QUERY_LIMITED_INFORMATION
+            if (h == IntPtr.Zero) return 0;
             try
             {
-                PerformanceCounterCategory cat = new PerformanceCounterCategory("Process");
-                foreach (string inst in cat.GetInstanceNames())
-                {
-                    if (!inst.StartsWith(p.ProcessName, StringComparison.OrdinalIgnoreCase)) continue;
-                    using (PerformanceCounter c = new PerformanceCounter("Process", "ID Process", inst, true))
-                        if ((int)c.RawValue == p.Id) return inst.Substring(p.ProcessName.Length);
-                }
+                MemoryCounters m = new MemoryCounters();
+                m.cb = (uint)Marshal.SizeOf(typeof(MemoryCounters));
+                if (!GetProcessMemoryInfo(h, ref m, m.cb)) return 0;
+                return (long)m.PrivateWorkingSetSize.ToUInt64();
             }
-            catch { }
-            return "";
+            catch { return 0; }
+            finally { CloseHandle(h); }
         }
 
         void RefreshGpuCounters()
@@ -414,14 +436,25 @@ namespace OscStats
                     int t = inst.IndexOf("engtype_");
                     PerformanceCounter c = new PerformanceCounter("GPU Engine", "Utilization Percentage", inst, true);
                     c.NextValue();
-                    engines.Add(new KeyValuePair<string, PerformanceCounter>(t >= 0 ? inst.Substring(t) : "other", c));
+                    // per adapter and engine type, so a virtual adapter's copy of the same work isn't added on top
+                    engines.Add(new KeyValuePair<string, PerformanceCounter>(Luid(inst) + "|" + (t >= 0 ? inst.Substring(t) : "other"), c));
                 }
             }
             catch { }
             try
             {
                 foreach (string inst in new PerformanceCounterCategory("GPU Process Memory").GetInstanceNames())
-                    if (inst.StartsWith(prefix)) vram.Add(new PerformanceCounter("GPU Process Memory", "Dedicated Usage", inst, true));
+                    if (inst.StartsWith(prefix))
+                        vram.Add(new KeyValuePair<string, PerformanceCounter>(Luid(inst), new PerformanceCounter("GPU Process Memory", "Dedicated Usage", inst, true)));
+            }
+            catch { }
+            try
+            {
+                foreach (string inst in new PerformanceCounterCategory("GPU Adapter Memory").GetInstanceNames())
+                {
+                    string luid = Luid(inst);
+                    if (!adapterUse.ContainsKey(luid)) adapterUse[luid] = new PerformanceCounter("GPU Adapter Memory", "Dedicated Usage", inst, true);
+                }
             }
             catch { }
         }
@@ -429,15 +462,14 @@ namespace OscStats
         void DisposeGpu()
         {
             foreach (KeyValuePair<string, PerformanceCounter> e in engines) e.Value.Dispose();
-            foreach (PerformanceCounter c in vram) c.Dispose();
-            engines.Clear(); vram.Clear();
+            foreach (KeyValuePair<string, PerformanceCounter> c in vram) c.Value.Dispose();
+            foreach (PerformanceCounter c in adapterUse.Values) c.Dispose();
+            engines.Clear(); vram.Clear(); adapterUse.Clear();
         }
 
         void Reset(int newPid)
         {
             pid = newPid; lastTime = DateTime.MinValue; nextRefresh = DateTime.MinValue; startTime = DateTime.MinValue;
-            useWorkingSet = false;
-            if (ramCounter != null) { ramCounter.Dispose(); ramCounter = null; }
             DisposeGpu();
         }
 
